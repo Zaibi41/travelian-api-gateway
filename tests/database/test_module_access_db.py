@@ -65,3 +65,13 @@ def test_auth_me_returns_the_roles_modules(client):
     _signed_in(connection, "m-staff3", 4)
     me = http.get("/v1/auth/me").json()
     assert me["role"] == "staff" and me["modules"]["bookings"] == "edit" and "users" not in me["modules"]
+
+
+@pytest.mark.parametrize("host", ["testserver/v1/auth/me?", "testserver/x#", "testserver?"])
+def test_a_crafted_host_header_cannot_skip_the_check(client, host):
+    """The check uses the path the router matches, never one rebuilt from the Host header."""
+    http, connection = client
+    _signed_in(connection, "m-host", 4)
+    connection.execute(text("DELETE FROM role_module_access WHERE role_id=4 AND module='customers'"))
+    response = http.get("/v1/admin/customers", headers={"Host": host})
+    assert response.status_code == 403 and response.json() == {"detail": "Your role can't open Customers & Travelers."}

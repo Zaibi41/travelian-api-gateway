@@ -119,14 +119,15 @@ async def _enforce(request: Request, credentials, module: str) -> None:
     # The same sign-in check the route itself uses (an app may replace it, e.g. in tests).
     verify = request.app.dependency_overrides.get(require_authenticated_user, require_authenticated_user)
     identity = verify() if verify is not require_authenticated_user else await verify(request, credentials)
-    await run_in_threadpool(_check, identity, module, required_level(request.method, request.url.path))
+    await run_in_threadpool(_check, identity, module, required_level(request.method, request.scope["path"]))
 
 
 async def module_guard(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> None:
-    module = module_for_path(request.url.path)
+    # The path the router matches. request.url is rebuilt from the Host header, which the caller controls.
+    module = module_for_path(request.scope["path"])
     if module is None or request.method.upper() == "OPTIONS":
         return
     await _enforce(request, credentials, module)
