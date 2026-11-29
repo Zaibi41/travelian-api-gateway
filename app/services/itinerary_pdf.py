@@ -55,6 +55,15 @@ BANNER = {  # state: (background, border, text)
 }
 TRAVELIAN = {"name": "Travelian", "phone": "+92 324 4440014", "email": "travelian.pk@gmail.com", "website": "www.travelian.pk"}
 
+
+def _travelian() -> dict[str, str]:
+    """Website > Branding's phone and email when saved, else the PDF's built-in ones (read when a PDF is made)."""
+    from app.services import site_contact
+
+    value = site_contact.saved()
+    return {**TRAVELIAN, "phone": value.phone, "email": value.email} if value else TRAVELIAN
+
+
 #: Airline code -> name, for flights whose data has only the code. Logos come from the website's shared manifest
 #: (app/services/airline_logos, gateway#62); the gateway keeps no logo copies.
 AIRLINES = {
@@ -289,7 +298,7 @@ def _booked_by(doc: Itinerary, width: float) -> Table:
     left = [_p(TRAVELIAN["name"], size=10, bold=True, color=NAVY), _line("Booked on", pkt(doc.created_at))]
     if doc.customer:
         left.append(_line("Customer", doc.customer))
-    right = [_p(TRAVELIAN["phone"], size=10, bold=True, color=NAVY), _p(f"{TRAVELIAN['email']}  ·  {TRAVELIAN['website']}", size=9)]
+    right = [_p(_travelian()["phone"], size=10, bold=True, color=NAVY), _p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9)]
     return _card([[left, right]], [width / 2, width / 2], [("LINEAFTER", (0, 0), (0, 0), 0.6, LINE)])
 
 
@@ -378,7 +387,7 @@ def render(doc: Itinerary, now: datetime) -> bytes:
         canvas.rect(6 * mm, 6 * mm, page_w - 12 * mm, 11 * mm, fill=1, stroke=0)
         canvas.setFillColor(colors.white)
         canvas.setFont(regular, 8.5)
-        canvas.drawCentredString(page_w / 2, 10.5 * mm, f"{TRAVELIAN['phone']}   ·   {TRAVELIAN['email']}   ·   {TRAVELIAN['website']}")
+        canvas.drawCentredString(page_w / 2, 10.5 * mm, f"{_travelian()['phone']}   ·   {_travelian()['email']}   ·   {TRAVELIAN['website']}")
         canvas.setFillColor(MUTED)
         canvas.setFont(regular, 7)
         canvas.drawString(margin, 19.5 * mm, f"Generated {pkt(now)}. Flight times are local at each airport.")

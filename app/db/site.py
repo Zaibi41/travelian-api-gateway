@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from app.db.agencies import transaction
 from app.db.finance import Actor, audit
+from app.services import site_contact
 
 _LOCK = "SELECT pg_advisory_xact_lock(73411924)"
 
@@ -58,6 +59,7 @@ def save_contact(viewer, value: dict | None) -> dict | None:
                      " updated_at=clock_timestamp()"), {**value, "a": viewer.user_id})
         audit(connection, Actor(viewer.user_id, viewer.role), "site_contact_reset" if value is None else "site_contact_saved",
               "site_contact", "1", before=dict(before) if before else None, after=value)
+    site_contact.forget()
     return value
 
 

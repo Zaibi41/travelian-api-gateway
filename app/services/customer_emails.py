@@ -177,7 +177,7 @@ def ses_send(to: str, email: t.Email) -> tuple[bool, str]:
         import boto3
 
         answer = boto3.client("ses", region_name=settings.ses_region).send_email(
-            Source=settings.notify_email_from, Destination={"ToAddresses": [to]}, ReplyToAddresses=[t.EMAIL],
+            Source=settings.notify_email_from, Destination={"ToAddresses": [to]}, ReplyToAddresses=[t.contact().email],
             Message={"Subject": {"Data": email.subject[:200], "Charset": "UTF-8"},
                      "Body": {"Html": {"Data": email.html, "Charset": "UTF-8"}, "Text": {"Data": email.text, "Charset": "UTF-8"}}})
         message_id = (answer or {}).get("MessageId") if isinstance(answer, dict) else None

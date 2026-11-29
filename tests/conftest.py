@@ -109,3 +109,12 @@ def module_access_allows_by_default(request, monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "module_access: run the real role module access check (app.core.modules)")
+
+
+@pytest.fixture(autouse=True)
+def contact_details_not_cached_between_tests():
+    from app.services import site_contact
+
+    site_contact.forget()
+    yield
+    site_contact.forget()
