@@ -151,13 +151,14 @@ def test_site_logo_route_saves_only_an_uploaded_logo_key():
     """Website & CMS > Site logo: PUT /v1/admin/site-assets/site_logo keeps the key and its public URL; the public site reads it
     back from /v1/public/payment-methods (logo_url)."""
     from app.api.routes import admin_uploads
-    from app.core.field_visibility import ALL, BackOfficeUser, require_finance_accounts
+    from app.core.field_visibility import ALL, BackOfficeUser, require_super_admin
+    from app.db import site
 
     saved = []
-    app.dependency_overrides[require_finance_accounts] = lambda: BackOfficeUser("u1", "super_admin", ALL)
+    app.dependency_overrides[require_super_admin] = lambda: BackOfficeUser("u1", "super_admin", ALL)
     try:
         with patch.object(settings, "assets_public_base_url", "https://assets.example"), \
-             patch.object(admin_uploads, "_save", lambda slot, key, url, actor: saved.append((slot, key, url))):
+             patch.object(site, "save_image", lambda viewer, slot, key, url: saved.append((slot, key, url))):
             ok = client.put("/v1/admin/site-assets/site_logo", json={"asset_key": "site/abc.png"})
             wrong_folder = client.put("/v1/admin/site-assets/site_logo", json={"asset_key": "payment-qr/abc.png"})
             with patch.object(settings, "assets_public_base_url", None):

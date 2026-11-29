@@ -3728,6 +3728,61 @@
         "title": "BookingStatuses",
         "type": "object"
       },
+      "Branding": {
+        "properties": {
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteContact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "favicon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Favicon Url"
+          },
+          "logo_dark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Dark Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          }
+        },
+        "required": [
+          "logo_url",
+          "logo_dark_url",
+          "favicon_url",
+          "contact"
+        ],
+        "title": "Branding",
+        "type": "object"
+      },
       "BusinessResults": {
         "description": "Follows all filters. Money is summed per currency, never converted.",
         "properties": {
@@ -12289,6 +12344,29 @@
         "title": "PublicMoney",
         "type": "object"
       },
+      "PublicPage": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "PublicPage",
+        "type": "object"
+      },
       "ReceivableRow": {
         "properties": {
           "booking_reference": {
@@ -15502,6 +15580,8 @@
           "purpose": {
             "enum": [
               "site_logo",
+              "site_logo_dark",
+              "favicon",
               "payment_qr",
               "payment_proof",
               "bank_logo"
@@ -15561,28 +15641,69 @@
         "title": "SignedUploadView",
         "type": "object"
       },
-      "SiteAssetRequest": {
+      "SiteConfig": {
         "properties": {
-          "asset_key": {
-            "maxLength": 300,
-            "minLength": 5,
-            "title": "Asset Key",
+          "branding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Branding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "umrah_enabled": {
+            "description": "Show Umrah anywhere on the site (D39). Off: every Umrah entry point and URL is hidden.",
+            "title": "Umrah Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "umrah_enabled"
+        ],
+        "title": "SiteConfig",
+        "type": "object"
+      },
+      "SiteContact": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "phone": {
+            "maxLength": 24,
+            "title": "Phone",
+            "type": "string"
+          },
+          "whatsapp": {
+            "maxLength": 24,
+            "title": "Whatsapp",
             "type": "string"
           }
         },
         "required": [
-          "asset_key"
+          "phone",
+          "whatsapp",
+          "email"
         ],
-        "title": "SiteAssetRequest",
+        "title": "SiteContact",
         "type": "object"
       },
-      "SiteAssetView": {
+      "SiteImage": {
         "properties": {
           "asset_key": {
             "title": "Asset Key",
             "type": "string"
           },
           "slot": {
+            "enum": [
+              "site_logo",
+              "site_logo_dark",
+              "favicon"
+            ],
             "title": "Slot",
             "type": "string"
           },
@@ -15596,21 +15717,120 @@
           "asset_key",
           "url"
         ],
-        "title": "SiteAssetView",
+        "title": "SiteImage",
         "type": "object"
       },
-      "SiteConfig": {
+      "SiteImageChange": {
+        "additionalProperties": false,
         "properties": {
-          "umrah_enabled": {
-            "description": "Show Umrah anywhere on the site (D39). Off: every Umrah entry point and URL is hidden.",
-            "title": "Umrah Enabled",
-            "type": "boolean"
+          "asset_key": {
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Asset Key",
+            "type": "string"
           }
         },
         "required": [
-          "umrah_enabled"
+          "asset_key"
         ],
-        "title": "SiteConfig",
+        "title": "SiteImageChange",
+        "type": "object"
+      },
+      "SitePage": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the website shows its built-in text.",
+            "title": "Content"
+          },
+          "slug": {
+            "enum": [
+              "about",
+              "terms",
+              "privacy",
+              "refund"
+            ],
+            "title": "Slug",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "slug",
+          "content",
+          "updated_at"
+        ],
+        "title": "SitePage",
+        "type": "object"
+      },
+      "SitePageChange": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Content",
+            "type": "object"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "updated_at of the version being edited.",
+            "title": "Expected Updated At"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "SitePageChange",
+        "type": "object"
+      },
+      "SitePageReset": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          }
+        },
+        "title": "SitePageReset",
         "type": "object"
       },
       "SlipLink": {
@@ -27624,8 +27844,59 @@
       }
     },
     "/v1/admin/site-assets/{slot}": {
+      "delete": {
+        "description": "Back to the website's built-in image.",
+        "operationId": "reset_site_asset_v1_admin_site_assets__slot__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "enum": [
+                "site_logo",
+                "site_logo_dark",
+                "favicon"
+              ],
+              "title": "Slot",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Site Asset",
+        "tags": [
+          "website"
+        ]
+      },
       "put": {
-        "description": "Website & CMS: point a site slot (the logo) at an uploaded image.",
+        "description": "Point a site image (logo, white logo, favicon) at an uploaded image.",
         "operationId": "set_site_asset_v1_admin_site_assets__slot__put",
         "parameters": [
           {
@@ -27633,7 +27904,11 @@
             "name": "slot",
             "required": true,
             "schema": {
-              "const": "site_logo",
+              "enum": [
+                "site_logo",
+                "site_logo_dark",
+                "favicon"
+              ],
               "title": "Slot",
               "type": "string"
             }
@@ -27643,7 +27918,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SiteAssetRequest"
+                "$ref": "#/components/schemas/SiteImageChange"
               }
             }
           },
@@ -27654,7 +27929,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SiteAssetView"
+                  "$ref": "#/components/schemas/SiteImage"
                 }
               }
             },
@@ -27678,7 +27953,280 @@
         ],
         "summary": "Set Site Asset",
         "tags": [
-          "admin uploads"
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-branding": {
+      "get": {
+        "operationId": "get_branding_v1_admin_site_branding_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Branding",
+        "tags": [
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-branding/contact": {
+      "delete": {
+        "operationId": "reset_contact_v1_admin_site_branding_contact_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Contact",
+        "tags": [
+          "website"
+        ]
+      },
+      "put": {
+        "operationId": "save_contact_v1_admin_site_branding_contact_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteContact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Contact",
+        "tags": [
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-pages/{slug}": {
+      "get": {
+        "operationId": "get_page_v1_admin_site_pages__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Page",
+        "tags": [
+          "website"
+        ]
+      },
+      "put": {
+        "operationId": "save_page_v1_admin_site_pages__slug__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SitePageChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Page",
+        "tags": [
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-pages/{slug}/reset": {
+      "post": {
+        "operationId": "reset_page_v1_admin_site_pages__slug__reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SitePageReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Page",
+        "tags": [
+          "website"
         ]
       }
     },
@@ -34513,6 +35061,59 @@
           }
         ],
         "summary": "Search Groups",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/pages/{slug}": {
+      "get": {
+        "operationId": "public_page_v1_public_pages__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Page",
         "tags": [
           "public website"
         ]
