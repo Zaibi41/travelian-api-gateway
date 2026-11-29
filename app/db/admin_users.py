@@ -2,6 +2,7 @@
 accounts or grant those roles. Every change is also written to finance_audit_log (Logs > Audit). The only Cognito
 side effect is Reset password (app.core.cognito_admin); nothing here moves money."""
 
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -342,21 +343,13 @@ def invite(identity, email: str, name: str, role: str, agency_id: str | None, re
         if role_id in AGENCY_ROLE_IDS:
             agency_admin.add_user(identity, agency_id, email, role, reason)
         else:
-            if str(person["id"]) == actor.id:
-                raise HTTPException(403, "Self-modification is not permitted.")
             with transaction() as connection:
-                _require_reach(actor, person["role_id"])
                 if connection.scalar(text("SELECT 1 FROM agency_cognito_assignments WHERE user_id = :u"), {"u": person["id"]}):
                     raise HTTPException(409, "This person belongs to an agency. Agency users can't also be Travelian staff.")
-                previous = person["role_id"]
-                connection.execute(text("UPDATE users SET role_id = :r, revision = revision + 1, updated_at = now() WHERE id = :u"),
-                                   {"r": role_id, "u": person["id"]})
-                connection.execute(text("INSERT INTO user_role_events (id, user_id, previous_role_id, new_role_id, reason)"
-                                        " VALUES (:e, :u, :p, :r, :reason)"),
-                                   {"e": str(uuid4()), "u": person["id"], "p": previous, "r": role_id, "reason": reason})
-                names = {v: k for k, v in ROLE_IDS.items()}
-                audit(connection, Actor(actor.id, actor.role), "user_role_changed", "user", str(person["id"]),
-                      before={"role": names.get(previous)}, after={"role": role}, reason=reason)
+                revision = connection.scalar(text("SELECT revision FROM users WHERE id = :u"), {"u": person["id"]})
+            # The same path as Users > Edit: lock, actor recheck, reach on the current and new role, the last active
+            # Super Admin rule, the history row and the audit entry.
+            return change_user(identity, person["id"], SimpleNamespace(role_id=role_id, expected_revision=revision, reason=reason), "role_changed")
         with transaction() as connection:
             return detail(connection, person["id"])
     username, sub = cognito_admin.invite_user(email, name)

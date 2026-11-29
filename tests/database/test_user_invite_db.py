@@ -107,3 +107,18 @@ def test_staff_and_agency_roles_cannot_invite(invites):
         who, _ = person(connection, f"inv-r{role_id}", role_id)
         app.dependency_overrides[require_authenticated_user] = lambda who=who: who
         assert invite(http, email="z@t.pk", role="staff").status_code == 403
+
+
+def test_inviting_an_existing_super_admin_goes_through_the_role_change_rules(invites):
+    """The only active Super Admin can't be demoted through Add user (the same rule as Users > Edit)."""
+    http, connection, created = invites
+    connection.execute(text("UPDATE users SET email='boss@travelian.pk' WHERE cognito_sub='inv-super'"))
+    assert invite(http, email="boss@travelian.pk", role="staff").status_code == 403  # self
+    other, _ = person(connection, "inv-super-2", 3)
+    app.dependency_overrides[require_authenticated_user] = lambda: other
+    connection.execute(text("UPDATE users SET active=false WHERE cognito_sub='inv-super-2'"))
+    connection.execute(text("UPDATE users SET active=true WHERE cognito_sub='inv-super-2'"))
+    _, target = person(connection, "inv-staff-x", 4, "x@travelian.pk")
+    assert invite(http, email="x@travelian.pk", role="admin").json()["role"] == "admin"
+    events = connection.scalar(text("SELECT count(*) FROM user_admin_events WHERE user_id = :u"), {"u": target})
+    assert events == 1 and created == []
