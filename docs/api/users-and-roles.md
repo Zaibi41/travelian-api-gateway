@@ -7,6 +7,9 @@ PostgreSQL is now the authority for human roles. Cognito verifies signup/login i
 | 1 | customer | Default verified account, including pending applicants |
 | 2 | agency_owner | Agency application approved |
 | 3 | super_admin | Explicitly assigned administrator |
+| 4 | staff | Travelian staff (migration 0009) |
+| 5 | admin | Travelian administrator (migration 0042): sees supplier names, cost and margin; its actions (record payments, issue tickets, manage/merge people, finance) are granted per role or person with `app.cli.set_user_permission`, as for staff; its menus come from its module access; can't change Super Admin or Admin accounts |
+| 6 | agency_staff | A person working for an agency (migration 0042); needs an approved agency assignment, like agency_owner |
 
 `users` has a canonical UUID ID, unique `(cognito_issuer, cognito_sub)`, `role_id`, active flag and timestamps. `agency_cognito_assignments.user_id` is unique and references the same issuer/subject identity. Existing mappings remain unchanged. Roles are not writable through registration or profile APIs. Names are used in permission code instead of scattered numeric comparisons.
 
@@ -53,3 +56,32 @@ GROUP BY r.id, r.name ORDER BY r.id;
 These counts include local profiles/backfilled assignments, not every registered Cognito account. Profiles are created when supported verified API flows observe the user; signup-event synchronization and reconciliation are needed for complete registration reporting. Pending applicants remain customers and can be counted separately by joining application records. No email, phone or password is inferred from unverified token contents.
 
 Production still requires audited operational provisioning, restricted database permissions, signup synchronization/reconciliation and complete booking safety. No AWS changes are performed by this implementation.
+
+## Users & Roles (migration 0042, admin menu cleanup)
+
+**Names and emails.** After sign-in the frontend calls `POST /v1/auth/me/profile` with `{"id_token": "<Cognito ID token>"}`. The gateway verifies it (same pool keys, `aud` = this app client, `token_use` = `id`, same `sub` as the access token) and saves only `email`, `name` (or given + family name) and `cognito:username` on the user. A user's name stays empty until they sign in once after this release.
+
+**Module access.** `role_module_access` holds, per role, a level for each admin menu module: `dashboard`, `bookings`, `customers`, `finance`, `b2b`, `pricing`, `integrations`, `users`, `reports`, `website`, `system`. Levels: `view` or `edit` (no row = no access). Super Admin is never stored or checked: it always has full access. Customers are not managed here.
+
+- `app.core.modules.module_guard` runs on every request and checks only the admin paths listed in `PATH_MODULES` (for example `/v1/admin/finance/*` → finance). A read (GET, or a search/price-check POST) needs `view`; anything else needs `edit`. Refusal: 403 "Your role can't open Finance." / "Your role can only view Finance." It is in addition to each route's own role check, never instead of it.
+- Seeded levels match what each role could open before 0042, so nothing changes until a Super Admin edits them.
+- `GET /v1/auth/me` returns the caller's `modules` so the portal can show only the menus it may open (display only; the gateway decides).
+- `GET /v1/admin/roles/access` lists Super Admin (locked), Admin, Staff, Agency Owner and Agency Staff with every module's level. `PUT /v1/admin/roles/{role}/access` (Super Admin only) sets every module at once (`none`, `view`, `edit`) with an optional reason; the changed modules are written to `finance_audit_log` (`role_permissions_changed`, before and after).
+
+**User administration** (`/v1/admin/users*`): Super Admin and Admin (an Admin also needs the Users module).
+
+- `GET /v1/admin/users?audience=staff|agency|all&q=` adds `email`, `display_name` and `agency_name`. `staff` = Super Admin, Admin, Staff; `agency` = Agency Owner, Agency Staff.
+- Role change and Disable/Enable as before (one role per user; no delete, history is kept), now also written to `finance_audit_log` (`user_role_changed`, `user_disabled`, `user_enabled`). An Admin can't change a Super Admin or Admin account or grant those roles. Agency roles need an approved agency: agency users are added inside their agency.
+- `POST /v1/admin/users/{id}/reset-password` `{"reason"}`: Cognito `AdminResetUserPassword` on the user's saved Cognito username; Cognito emails them a code and they choose a new password at sign-in. Audited as `user_password_reset`. 409 if the user hasn't signed in since 0042 (username unknown).
+
+**AWS permission needed for Reset password.** The gateway uses the server's AWS credentials. Add to their IAM policy (pool from `COGNITO_ISSUER`):
+
+```json
+{
+  "Effect": "Allow",
+  "Action": "cognito-idp:AdminResetUserPassword",
+  "Resource": "arn:aws:cognito-idp:<region>:<account-id>:userpool/<pool-id>"
+}
+```
+
+Without it, Reset password answers 503 "Password reset isn't set up on the server yet." and nothing changes.

@@ -4148,11 +4148,25 @@
             "title": "Issuer",
             "type": "string"
           },
+          "modules": {
+            "additionalProperties": {
+              "enum": [
+                "view",
+                "edit"
+              ],
+              "type": "string"
+            },
+            "title": "Modules",
+            "type": "object"
+          },
           "role": {
             "enum": [
               "customer",
               "agency_owner",
-              "super_admin"
+              "super_admin",
+              "staff",
+              "admin",
+              "agency_staff"
             ],
             "title": "Role",
             "type": "string"
@@ -10405,6 +10419,47 @@
         "title": "MismatchView",
         "type": "object"
       },
+      "ModuleAccess": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "none",
+              "view",
+              "edit"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "module": {
+            "enum": [
+              "dashboard",
+              "bookings",
+              "customers",
+              "finance",
+              "b2b",
+              "pricing",
+              "integrations",
+              "users",
+              "reports",
+              "website",
+              "system"
+            ],
+            "title": "Module",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "label",
+          "level"
+        ],
+        "title": "ModuleAccess",
+        "type": "object"
+      },
       "NeedsAction": {
         "description": "Not affected by the date filter.",
         "properties": {
@@ -10877,6 +10932,22 @@
         "title": "PassengerPrice",
         "type": "object"
       },
+      "PasswordReset": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "PasswordReset",
+        "type": "object"
+      },
       "PasswordResetMessage": {
         "properties": {
           "message": {
@@ -11228,6 +11299,22 @@
           "total_sales"
         ],
         "title": "ProductResults",
+        "type": "object"
+      },
+      "ProfileSync": {
+        "additionalProperties": false,
+        "properties": {
+          "id_token": {
+            "maxLength": 16384,
+            "minLength": 20,
+            "title": "Id Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id_token"
+        ],
+        "title": "ProfileSync",
         "type": "object"
       },
       "ProfitView": {
@@ -13102,6 +13189,105 @@
           "result"
         ],
         "title": "ReturnResult",
+        "type": "object"
+      },
+      "RoleAccess": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleAccess"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "super_admin",
+              "admin",
+              "staff",
+              "agency_owner",
+              "agency_staff"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "role",
+          "label",
+          "locked",
+          "modules"
+        ],
+        "title": "RoleAccess",
+        "type": "object"
+      },
+      "RoleAccessChange": {
+        "additionalProperties": false,
+        "properties": {
+          "modules": {
+            "additionalProperties": {
+              "enum": [
+                "none",
+                "view",
+                "edit"
+              ],
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "dashboard",
+                "bookings",
+                "customers",
+                "finance",
+                "b2b",
+                "pricing",
+                "integrations",
+                "users",
+                "reports",
+                "website",
+                "system"
+              ]
+            },
+            "title": "Modules",
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "modules"
+        ],
+        "title": "RoleAccessChange",
         "type": "object"
       },
       "RoleRecord": {
@@ -17291,6 +17477,17 @@
             ],
             "title": "Agency Id"
           },
+          "agency_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Name"
+          },
           "cognito_issuer": {
             "title": "Cognito Issuer",
             "type": "string"
@@ -17304,6 +17501,28 @@
             "title": "Created At",
             "type": "string"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -17313,7 +17532,9 @@
               "customer",
               "agency_owner",
               "super_admin",
-              "staff"
+              "staff",
+              "admin",
+              "agency_staff"
             ],
             "title": "Role",
             "type": "string"
@@ -17359,7 +17580,9 @@
               1,
               2,
               3,
-              4
+              4,
+              5,
+              6
             ],
             "title": "Role Id",
             "type": "integer"
@@ -26705,6 +26928,95 @@
         ]
       }
     },
+    "/v1/admin/roles/access": {
+      "get": {
+        "description": "Users > Roles: each role's access per admin menu module. Super Admin is locked to full access.",
+        "operationId": "role_access_v1_admin_roles_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoleAccess"
+                  },
+                  "title": "Response Role Access V1 Admin Roles Access Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Role Access",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/roles/{role}/access": {
+      "put": {
+        "description": "Super Admin only. Sets every module's level (\"none\", \"view\" or \"edit\") for one role; written to the audit log.",
+        "operationId": "change_role_access_v1_admin_roles__role__access_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleAccessChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Role Access",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
     "/v1/admin/site-assets/{slot}": {
       "put": {
         "description": "Website & CMS: point a site slot (the logo) at an uploaded image.",
@@ -30015,6 +30327,7 @@
     },
     "/v1/admin/users": {
       "get": {
+        "description": "Users > Users. `audience`: staff (Super Admin, Admin, Staff), agency (Agency Owner, Agency Staff) or all.\n`q` matches name, email or agency name.",
         "operationId": "list_users_v1_admin_users_get",
         "parameters": [
           {
@@ -30048,7 +30361,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maximum": 3,
+                  "maximum": 6,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -30073,6 +30386,44 @@
                 }
               ],
               "title": "Active"
+            }
+          },
+          {
+            "in": "query",
+            "name": "audience",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "staff",
+                    "agency",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Audience"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           }
         ],
@@ -30232,6 +30583,65 @@
           }
         ],
         "summary": "User History",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}/reset-password": {
+      "post": {
+        "description": "Cognito emails the user a code to choose a new password at their next sign-in. No password is shown here.",
+        "operationId": "reset_password_v1_admin_users__user_id__reset_password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Password",
         "tags": [
           "user administration"
         ]
@@ -30688,6 +31098,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Forgot Password",
         "tags": [
           "identity"
@@ -30753,6 +31168,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login",
         "tags": [
           "identity"
@@ -30787,6 +31207,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Logout",
         "tags": [
           "identity"
@@ -30814,6 +31239,46 @@
           }
         ],
         "summary": "Current Identity",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
+    "/v1/auth/me/profile": {
+      "post": {
+        "description": "Saves the signed-in user's name, email and Cognito username from their own Cognito ID token (verified: same\npool, this app, same user). Called by the frontend after sign-in so Users can list people by name.",
+        "operationId": "sync_profile_v1_auth_me_profile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileSync"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sync Profile",
         "tags": [
           "identity"
         ]
@@ -30854,6 +31319,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Refresh",
         "tags": [
           "identity"
@@ -30895,6 +31365,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Reset Password",
         "tags": [
           "identity"
@@ -31787,6 +32262,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Health",
         "tags": [
           "operations"
@@ -32271,6 +32751,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Logo",
         "tags": [
           "logos"
@@ -32322,6 +32807,11 @@
             "description": "Too many requests."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Booking By Link",
         "tags": [
           "public website"
@@ -32370,6 +32860,11 @@
             "description": "Too many lookups."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Lookup Booking",
         "tags": [
           "public website"
@@ -32423,6 +32918,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Get Booking",
         "tags": [
           "public website"
@@ -32485,6 +32985,11 @@
             "description": "Too Many Requests"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Choose Account",
         "tags": [
           "public website"
@@ -32557,6 +33062,11 @@
             "description": "Too Many Requests"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Change Contact",
         "tags": [
           "public website"
@@ -32629,6 +33139,11 @@
             "description": "Too Many Requests"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Submit Slip",
         "tags": [
           "public website"
@@ -32701,6 +33216,11 @@
             "description": "Service Unavailable"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Sign Slip Upload",
         "tags": [
           "public website"
@@ -32755,6 +33275,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Start Alfalah",
         "tags": [
           "public website"
@@ -32809,6 +33334,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Start Payfast",
         "tags": [
           "public website"
@@ -32854,6 +33384,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Card Fee Quote",
         "tags": [
           "public website"
@@ -32895,6 +33430,11 @@
             "description": "It couldn't be sent; nothing was saved."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Contact",
         "tags": [
           "public website"
@@ -32937,6 +33477,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Flight Calendar",
         "tags": [
           "public website"
@@ -32988,6 +33533,11 @@
             "description": "The airline's rules couldn't be read; the booking route still checks them."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Flight Documents",
         "tags": [
           "public website"
@@ -33036,6 +33586,11 @@
             "description": "Too many requests."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Flight Payment Options",
         "tags": [
           "public website"
@@ -33083,6 +33638,11 @@
             "description": "The fare couldn't be held; nothing was charged."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Request Flight",
         "tags": [
           "public website"
@@ -33126,6 +33686,11 @@
             "description": "Too many searches."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Search Flights",
         "tags": [
           "public website"
@@ -33167,6 +33732,11 @@
             "description": "Too many bookings."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Book Group",
         "tags": [
           "public website"
@@ -33207,6 +33777,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Group Calendar",
         "tags": [
           "public website"
@@ -33253,6 +33828,11 @@
             "description": "Suppliers unavailable."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Search Groups",
         "tags": [
           "public website"
@@ -33275,6 +33855,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Payment Methods",
         "tags": [
           "public website"
@@ -33323,6 +33908,11 @@
             "description": "The image couldn't be read."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Payment Qr",
         "tags": [
           "public website"
@@ -33345,6 +33935,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Alfalah Return",
         "tags": [
           "public website"
@@ -33367,6 +33962,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Payfast Return",
         "tags": [
           "public website"
@@ -33389,6 +33989,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Site Config",
         "tags": [
           "public website"
@@ -33411,6 +34016,11 @@
             "description": "Application is not ready"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Ready",
         "tags": [
           "operations"
@@ -33436,6 +34046,11 @@
             "description": "Not signed by SNS for our topic."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Ses Feedback Webhook",
         "tags": [
           "webhooks"

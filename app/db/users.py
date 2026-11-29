@@ -44,11 +44,27 @@ def profile(identity):
         return ensure_user(connection, identity)
 
 
+#: Roles that may use the user and agency administration endpoints. What an Admin may open there is further limited
+#: by its module access (app.core.modules), and app.db.admin_users keeps Super Admin accounts out of its reach.
+ADMINISTRATION_ROLES = ("super_admin", "admin")
+
+
 def require_admin(identity):
     result = profile(identity)
-    if result.role != "super_admin":
+    if result.role not in ADMINISTRATION_ROLES:
         raise HTTPException(403, "Agency administration access denied.")
     return identity
+
+
+def save_profile(identity, email: str | None, display_name: str | None, username: str | None) -> None:
+    """Name, email and Cognito username from the user's verified ID token (POST /v1/auth/me/profile)."""
+    with transaction() as connection:
+        local = ensure_user(connection, identity)
+        connection.execute(
+            text("UPDATE users SET email=:email, display_name=:name, cognito_username=:username,"
+                 " profile_synced_at=now() WHERE id=:id"),
+            {"id": local.id, "email": email, "name": display_name, "username": username},
+        )
 
 
 def local_identity(identity):
@@ -64,7 +80,10 @@ def local_identity(identity):
             .mappings()
             .one_or_none()
         )
+        from app.core.modules import levels_for_role
+
         return {
+            "modules": levels_for_role(connection, local.role),
             "subject": identity.subject,
             "issuer": identity.issuer,
             "client_id": identity.client_id,
@@ -88,7 +107,7 @@ def authorize_agency_operation(identity, permission):
 
     with transaction() as connection:
         local = ensure_user(connection, identity)
-        if local.role != "agency_owner":
+        if local.role not in ("agency_owner", "agency_staff"):
             raise HTTPException(403, "Booking access denied.")
         agency_id = connection.scalar(
             text(

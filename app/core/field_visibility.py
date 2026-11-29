@@ -3,12 +3,12 @@
 The gateway decides what each role receives; the page never hides data as a
 protection. Sensitive fields are left OUT of the response (not sent as null):
 
-- super_admin: supplier/provider names, supplier cost and margin.
+- super_admin, admin: supplier/provider names, supplier cost and margin.
 - staff: neither by default. Grantable per role or per user:
   "see_supplier_names" and "see_cost_and_margin".
 - agency_owner, customer (and any other role): never, and grants are ignored.
 
-Use `require_back_office` on admin endpoints: it admits super_admin and staff
+Use `require_back_office` on admin endpoints: it admits super_admin, admin and staff
 (agency and customer roles get 403) and returns the caller's visibility.
 """
 
@@ -25,7 +25,7 @@ from app.core.authentication import AuthenticatedUser, require_authenticated_use
 
 SEE_SUPPLIER_NAMES = "see_supplier_names"
 SEE_COST_AND_MARGIN = "see_cost_and_margin"
-#: Action permissions (what a user may do, not see): super_admin always; staff when granted.
+#: Action permissions (what a user may do, not see): super_admin always; admin and staff when granted.
 RECORD_PAYMENTS = "record_payments"
 ISSUE_TICKETS = "issue_tickets"
 MANAGE_PEOPLE = "manage_people"
@@ -36,14 +36,18 @@ ACTIONS = (RECORD_PAYMENTS, ISSUE_TICKETS, MANAGE_PEOPLE, MERGE_PEOPLE, FINANCE)
 PERMISSIONS = (SEE_SUPPLIER_NAMES, SEE_COST_AND_MARGIN, *ACTIONS)  # reveal_identity is gone: nothing is masked
 
 FULL_ACCESS_ROLES = {"super_admin"}
-GRANTABLE_ROLES = {"staff"}
-BACK_OFFICE_ROLES = FULL_ACCESS_ROLES | GRANTABLE_ROLES
+#: Admin (migration 0042) sees supplier names, cost and margin like super_admin, but its actions (ACTIONS) are granted
+#: one by one, as for staff. Its menus are limited by its module access (app.core.modules) and Super-Admin-only
+#: consoles (require_super_admin) stay closed to it.
+FULL_VISIBILITY_ROLES = FULL_ACCESS_ROLES | {"admin"}
+GRANTABLE_ROLES = {"admin", "staff"}
+BACK_OFFICE_ROLES = FULL_VISIBILITY_ROLES | GRANTABLE_ROLES
 #: Finance > Accounts & Ledgers (receiving accounts: list all, add, deactivate). The spec gives this
 #: to Finance and Super Admin; there is no Finance role yet, so Super Admin only. Add "finance" here
 #: when that role exists. Staff, agency and customer roles get 403.
 FINANCE_ACCOUNT_ROLES = {"super_admin"}
 #: Roles that may search supplier inventory (Group Ticketing, flights).
-SEARCH_ROLES = BACK_OFFICE_ROLES | {"agency_owner"}
+SEARCH_ROLES = BACK_OFFICE_ROLES | {"agency_owner", "agency_staff"}
 
 
 @dataclass(frozen=True)
@@ -58,7 +62,7 @@ ALL = FieldVisibility(supplier_names=True, cost_and_margin=True)
 
 def resolve_visibility(role: str, granted: set[str] | frozenset[str]) -> FieldVisibility:
     """Pure rule: role plus granted permissions -> what the caller may receive."""
-    if role in FULL_ACCESS_ROLES:
+    if role in FULL_VISIBILITY_ROLES:
         return ALL
     if role in GRANTABLE_ROLES:
         return FieldVisibility(
@@ -80,7 +84,7 @@ def granted_permissions(connection, user_id: str, role_id: int) -> set[str]:
 
 
 def resolve_actions(role: str, granted: set[str] | frozenset[str]) -> frozenset[str]:
-    """Pure rule for action permissions: super_admin all, staff what is granted, others none."""
+    """Pure rule for action permissions: super_admin all, admin and staff what is granted, others none."""
     if role in FULL_ACCESS_ROLES:
         return frozenset(ACTIONS)
     if role in GRANTABLE_ROLES:
