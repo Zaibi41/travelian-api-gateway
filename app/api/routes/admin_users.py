@@ -10,6 +10,7 @@ from app.db import admin_users as store
 from app.schemas.admin_users import (
     AdminOverview,
     PasswordReset,
+    UserInvite,
     RoleAccess,
     RoleAccessChange,
     RoleRecord,
@@ -60,6 +61,13 @@ async def change_status(user_id: UUID, body: UserStatusChange, user: Admin):
     return await run_in_threadpool(
         store.change_user, user, user_id, body, "status_changed"
     )
+
+
+@router.post("/users/invite", response_model=UserRecord, status_code=201)
+async def invite_user(body: UserInvite, user: Admin):
+    """Add user: a verified account with this email gets the role; anyone else gets a Cognito invite email with a
+    temporary password and is listed straight away. Agency roles need agency_id. Audited."""
+    return await run_in_threadpool(store.invite, user, str(body.email), body.name, body.role, body.agency_id, body.reason)
 
 
 @router.post("/users/{user_id}/reset-password", response_model=UserRecord)

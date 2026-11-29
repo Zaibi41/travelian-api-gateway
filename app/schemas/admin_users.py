@@ -2,7 +2,7 @@ import unicodedata
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class UserRecord(BaseModel):
@@ -115,3 +115,21 @@ class RoleAccessChange(BaseModel):
         Literal["none", "view", "edit"],
     ]
     reason: str | None = Field(default=None, max_length=1000)
+
+
+class UserInvite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr = Field(max_length=254)
+    name: str = Field(min_length=1, max_length=200)
+    role: Literal["super_admin", "admin", "staff", "agency_owner", "agency_staff"]
+    #: Required for Agency Owner and Agency Staff; must be empty for Travelian staff roles.
+    agency_id: str | None = Field(None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("name", "reason")
+    @classmethod
+    def plain(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value or any(unicodedata.category(c).startswith("C") for c in value):
+            raise ValueError("Use plain text.")
+        return value

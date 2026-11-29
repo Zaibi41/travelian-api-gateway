@@ -79,9 +79,11 @@ Production still requires audited operational provisioning, restricted database 
 ```json
 {
   "Effect": "Allow",
-  "Action": "cognito-idp:AdminResetUserPassword",
+  "Action": ["cognito-idp:AdminResetUserPassword", "cognito-idp:AdminCreateUser"],
   "Resource": "arn:aws:cognito-idp:<region>:<account-id>:userpool/<pool-id>"
 }
 ```
 
 Without it, Reset password answers 503 "Password reset isn't set up on the server yet." and nothing changes.
+
+**Add user (invite)** (`POST /v1/admin/users/invite` `{email, name, role, agency_id?, reason}`): a verified account with this email gets the role; anyone else is created in Cognito (`AdminCreateUser`, email marked verified, Cognito emails a temporary password) and listed straight away; they choose their own password at the first sign-in. Agency roles need `agency_id` (an approved agency). Admins can't invite Super Admins or Admins. Audited as `user_invited`. Needs IAM `cognito-idp:AdminCreateUser`; without it the answer is 503 and nothing is saved.
