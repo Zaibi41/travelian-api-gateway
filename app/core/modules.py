@@ -27,8 +27,8 @@ Level = Literal["view", "edit"]
 MODULES: tuple[str, ...] = ("dashboard", "bookings", "customers", "finance", "b2b", "pricing", "integrations", "users",
                             "reports", "website", "system")
 MODULE_LABELS = {
-    "dashboard": "Dashboard", "bookings": "Bookings", "customers": "Customers & Travelers", "finance": "Finance",
-    "b2b": "B2B Partners", "pricing": "Pricing", "integrations": "Integrations", "users": "Users", "reports": "Reports",
+    "dashboard": "Dashboard", "bookings": "Bookings", "customers": "Customers", "finance": "Finance",
+    "b2b": "Agencies", "pricing": "Pricing", "integrations": "Integrations", "users": "Users", "reports": "Reports",
     "website": "Website", "system": "System",
 }
 #: Roles whose module access can be edited, in the order Users > Roles lists them.

@@ -144,7 +144,7 @@ def change_user(identity, user_id, body, action):
             ):
                 raise HTTPException(
                     409,
-                    "Agency roles need an approved agency: add the user inside their agency (B2B Partners).",
+                    "Agency roles need an approved agency: add the user inside their agency (Agencies).",
                 )
         else:
             active = body.active
