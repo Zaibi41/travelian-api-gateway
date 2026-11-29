@@ -309,3 +309,66 @@ def change_role_access(identity, role: str, modules: dict[str, str], reason: str
               before={m: before[m] for m in sorted(changed)}, after={m: modules[m] for m in sorted(changed)},
               reason=(reason or "").strip() or None)
         return _role_access(connection, role)
+
+
+STAFF_ROLE_IDS = (3, 5, 4)
+
+
+def invite(identity, email: str, name: str, role: str, agency_id: str | None, reason: str):
+    """Users > Add user, and an agency's Users > Add user. A verified account with this email gets the role; anyone
+    else is created in Cognito (an emailed temporary password) and listed straight away. Audited."""
+    from app.core.config import settings
+    from app.db import agency_admin
+
+    role_id = ROLE_IDS[role]
+    email = email.strip().lower()
+    with transaction() as connection:
+        actor = ensure_user(connection, identity)
+        _require_administrator(actor)
+        _require_reach(actor, role_id)
+        if role_id in AGENCY_ROLE_IDS:
+            if not agency_id:
+                raise HTTPException(422, "Choose the agency for an agency role.")
+            agency = agency_admin._one(connection, agency_id)
+            if agency["application_status"] != "approved":
+                raise HTTPException(409, "Approve the agency before adding its users.")
+        elif agency_id:
+            raise HTTPException(422, "Travelian staff roles don't belong to an agency.")
+        existing = connection.execute(text("SELECT id, role_id FROM users WHERE lower(email) = :e"), {"e": email}).mappings().all()
+    if len(existing) > 1:
+        raise HTTPException(409, "More than one account uses this email. Ask Travelian support to merge them first.")
+    if existing:
+        person = existing[0]
+        if role_id in AGENCY_ROLE_IDS:
+            agency_admin.add_user(identity, agency_id, email, role, reason)
+        else:
+            if str(person["id"]) == actor.id:
+                raise HTTPException(403, "Self-modification is not permitted.")
+            with transaction() as connection:
+                _require_reach(actor, person["role_id"])
+                if connection.scalar(text("SELECT 1 FROM agency_cognito_assignments WHERE user_id = :u"), {"u": person["id"]}):
+                    raise HTTPException(409, "This person belongs to an agency. Agency users can't also be Travelian staff.")
+                previous = person["role_id"]
+                connection.execute(text("UPDATE users SET role_id = :r, revision = revision + 1, updated_at = now() WHERE id = :u"),
+                                   {"r": role_id, "u": person["id"]})
+                connection.execute(text("INSERT INTO user_role_events (id, user_id, previous_role_id, new_role_id, reason)"
+                                        " VALUES (:e, :u, :p, :r, :reason)"),
+                                   {"e": str(uuid4()), "u": person["id"], "p": previous, "r": role_id, "reason": reason})
+                names = {v: k for k, v in ROLE_IDS.items()}
+                audit(connection, Actor(actor.id, actor.role), "user_role_changed", "user", str(person["id"]),
+                      before={"role": names.get(previous)}, after={"role": role}, reason=reason)
+        with transaction() as connection:
+            return detail(connection, person["id"])
+    username, sub = cognito_admin.invite_user(email, name)
+    with transaction() as connection:
+        user_id = str(uuid4())
+        connection.execute(
+            text("INSERT INTO users (id, cognito_issuer, cognito_sub, role_id, email, display_name, cognito_username, profile_synced_at)"
+                 " VALUES (:id, :issuer, :sub, :role, :email, :name, :username, now())"),
+            {"id": user_id, "issuer": settings.cognito_issuer, "sub": sub, "role": role_id, "email": email, "name": name, "username": username})
+        if agency_id:
+            connection.execute(text("INSERT INTO agency_cognito_assignments (agency_id, issuer, subject, user_id) VALUES (:a, :i, :s, :u)"),
+                               {"a": agency_id, "i": settings.cognito_issuer, "s": sub, "u": user_id})
+        audit(connection, Actor(actor.id, actor.role), "user_invited", "user", user_id,
+              after={"email": email, "name": name, "role": role, "agency_id": agency_id}, reason=reason)
+        return detail(connection, user_id)
