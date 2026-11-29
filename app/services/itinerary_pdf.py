@@ -53,7 +53,7 @@ BANNER = {  # state: (background, border, text)
     "issued": ("#e8f6ee", "#1f8a4c", "#14532d"),
     "closed": ("#fdecec", "#c0392b", "#7f1d1d"),
 }
-TRAVELIAN = {"name": "Travelian", "phone": "+92 324 4440014", "email": "travelian.pk@gmail.com", "website": "www.travelian.pk"}
+TRAVELIAN = {"name": "Travelian", "phone": "+92 324 4440014", "email": "info@travelian.pk", "website": "www.travelian.pk"}
 
 
 def _travelian() -> dict[str, str]:
