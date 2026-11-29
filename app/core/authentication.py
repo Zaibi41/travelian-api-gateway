@@ -233,7 +233,10 @@ def verify_id_token(user: AuthenticatedUser, token: str) -> IdTokenProfile:
     if claims.get("token_use") != "id" or claims.get("sub") != user.subject:
         raise unauthorized()
     email = _text_claim(claims, "email", 320)
-    if email and ("@" not in email or " " in email):
+    # Only an address Cognito has verified is kept: the admin adds people to an agency by email, so an unverified one
+    # (anyone can type someone else's) must never match. Federated sign-ins send the flag as the text "true".
+    verified = claims.get("email_verified")
+    if email and ("@" not in email or " " in email or not (verified is True or verified == "true")):
         email = None
     name = _text_claim(claims, "name", 200) or " ".join(
         part for part in (_text_claim(claims, "given_name", 100), _text_claim(claims, "family_name", 100)) if part
