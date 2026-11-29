@@ -10,11 +10,15 @@ class UserRecord(BaseModel):
     cognito_issuer: str
     cognito_sub: str
     role_id: int
-    role: Literal["customer", "agency_owner", "super_admin", "staff"]
+    role: Literal["customer", "agency_owner", "super_admin", "staff", "admin", "agency_staff"]
     active: bool
     revision: int
     created_at: datetime
     agency_id: str | None = None
+    agency_name: str | None = None
+    #: From the user's own Cognito ID token at sign-in; empty until they sign in once after migration 0042.
+    email: str | None = None
+    display_name: str | None = None
 
 
 class AdminChange(BaseModel):
@@ -34,7 +38,8 @@ class AdminChange(BaseModel):
 
 
 class UserRoleChange(AdminChange):
-    role_id: Literal[1, 2, 3, 4]
+    #: 1 customer, 2 agency_owner, 3 super_admin, 4 staff, 5 admin, 6 agency_staff.
+    role_id: Literal[1, 2, 3, 4, 5, 6]
 
     @field_validator("role_id", mode="before")
     @classmethod
@@ -78,3 +83,35 @@ class AdminOverview(BaseModel):
     suspended_agencies: int
     pending_applications: int
     rejected_applications: int
+
+
+class PasswordReset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(strict=True, min_length=1, max_length=1000)
+
+
+class ModuleAccess(BaseModel):
+    module: Literal["dashboard", "bookings", "customers", "finance", "b2b", "pricing", "integrations", "users",
+                    "reports", "website", "system"]
+    label: str
+    level: Literal["none", "view", "edit"]
+
+
+class RoleAccess(BaseModel):
+    role: Literal["super_admin", "admin", "staff", "agency_owner", "agency_staff"]
+    label: str
+    #: Super Admin always has full access and can't be edited.
+    locked: bool
+    modules: list[ModuleAccess]
+    updated_at: datetime | None = None
+
+
+class RoleAccessChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    #: Every module, each "none", "view" or "edit".
+    modules: dict[
+        Literal["dashboard", "bookings", "customers", "finance", "b2b", "pricing", "integrations", "users", "reports",
+                "website", "system"],
+        Literal["none", "view", "edit"],
+    ]
+    reason: str | None = Field(default=None, max_length=1000)

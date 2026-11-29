@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.core.modules import module_guard
 
 from app.api.routes.admin_announcements import router as admin_announcements_router
 from app.api.routes.admin_bookings import router as admin_bookings_router
@@ -33,7 +35,8 @@ from app.api.routes.ses_webhook import router as ses_webhook_router
 from app.api.routes.saved_people import booking_router as saved_people_booking_router
 from app.api.routes.saved_people import router as saved_people_router, travelers_router as saved_travelers_router
 
-router = APIRouter()
+# Module access per role (Users > Roles) on the admin paths in app.core.modules.PATH_MODULES; other paths pass.
+router = APIRouter(dependencies=[Depends(module_guard)])
 router.include_router(operations_router)
 router.include_router(ses_webhook_router)
 router.include_router(identity_router)

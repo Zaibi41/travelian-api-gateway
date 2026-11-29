@@ -90,3 +90,22 @@ def _no_real_airline_logo_site(monkeypatch):
     monkeypatch.setattr(airline_logos, "_get", offline)
     yield
     airline_logos.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def module_access_allows_by_default(request, monkeypatch):
+    """Route tests that stub the database don't also stub role module access (app.core.modules): the check passes
+    unless a test is marked `module_access`, which runs the real check (tests/core/test_module_access.py and the
+    database tests that set levels)."""
+    if request.node.get_closest_marker("module_access"):
+        return
+    from app.core import modules
+
+    async def allow(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(modules, "_enforce", allow)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "module_access: run the real role module access check (app.core.modules)")
