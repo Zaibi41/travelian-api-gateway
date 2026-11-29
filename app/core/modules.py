@@ -54,6 +54,7 @@ PATH_MODULES: dict[str, str] = {
     "/admin/users": "users",
     "/admin/roles": "users",
     "/admin/site-assets": "website",
+    "/admin/blog": "website",
 }
 # The super-admin user overview stays with Users, not the Dashboard.
 PATH_MODULES["/admin/dashboard/overview"] = "users"
