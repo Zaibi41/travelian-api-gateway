@@ -21,7 +21,7 @@ _USER = """SELECT u.id AS user_id,u.cognito_issuer,u.cognito_sub,u.role_id,r.nam
     LEFT JOIN agencies a ON a.id=x.agency_id"""
 
 ROLE_IDS = {"customer": 1, "agency_owner": 2, "super_admin": 3, "staff": 4, "admin": 5, "agency_staff": 6}
-ROLE_LABELS = {"customer": "Customer", "agency_owner": "Agency Owner", "super_admin": "Super Admin", "staff": "Staff",
+ROLE_LABELS = {"customer": "Customer", "agency_owner": "Agency Owner", "super_admin": "Super Admin", "staff": "Travelian Staff",
                "admin": "Admin", "agency_staff": "Agency Staff"}
 #: Users > Users filter: Travelian staff (the default) or agency users.
 AUDIENCES = {"staff": (3, 5, 4), "agency": (2, 6)}
