@@ -50,7 +50,7 @@ def test_removing_a_module_closes_it_for_that_role(client):
     _signed_in(connection, "m-staff2", 4)
     connection.execute(text("DELETE FROM role_module_access WHERE role_id=4 AND module='customers'"))
     response = http.get("/v1/admin/customers")
-    assert response.status_code == 403 and response.json() == {"detail": "Your role can't open Customers & Travelers."}
+    assert response.status_code == 403 and response.json() == {"detail": "Your role can't open Customers."}
 
 
 def test_super_admin_is_never_module_checked(client):
@@ -74,4 +74,4 @@ def test_a_crafted_host_header_cannot_skip_the_check(client, host):
     _signed_in(connection, "m-host", 4)
     connection.execute(text("DELETE FROM role_module_access WHERE role_id=4 AND module='customers'"))
     response = http.get("/v1/admin/customers", headers={"Host": host})
-    assert response.status_code == 403 and response.json() == {"detail": "Your role can't open Customers & Travelers."}
+    assert response.status_code == 403 and response.json() == {"detail": "Your role can't open Customers."}

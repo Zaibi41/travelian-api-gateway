@@ -271,7 +271,7 @@ def test_role_access_lists_roles_and_changes_are_super_admin_only_and_audited(ad
     assert roles[0]["locked"] is True and {m["level"] for m in roles[0]["modules"]} == {"edit"}
     staff = {m["module"]: m["level"] for m in roles[2]["modules"]}
     assert [m["label"] for m in roles[2]["modules"]] == [
-        "Dashboard", "Bookings", "Customers & Travelers", "Finance", "B2B Partners", "Pricing", "Integrations", "Users",
+        "Dashboard", "Bookings", "Customers", "Finance", "Agencies", "Pricing", "Integrations", "Users",
         "Reports", "Website", "System"]
     assert staff["bookings"] == "edit" and staff["users"] == "none"
     new = {**staff, "reports": "edit", "website": "view"}
