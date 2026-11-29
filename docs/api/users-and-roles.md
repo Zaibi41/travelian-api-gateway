@@ -8,7 +8,7 @@ PostgreSQL is now the authority for human roles. Cognito verifies signup/login i
 | 2 | agency_owner | Agency application approved |
 | 3 | super_admin | Explicitly assigned administrator |
 | 4 | staff | Travelian staff (migration 0009) |
-| 5 | admin | Travelian administrator (migration 0042): sees supplier names, cost and margin; its menus come from its module access; can't change Super Admin or Admin accounts |
+| 5 | admin | Travelian administrator (migration 0042): sees supplier names, cost and margin; its actions (record payments, issue tickets, manage/merge people, finance) are granted per role or person with `app.cli.set_user_permission`, as for staff; its menus come from its module access; can't change Super Admin or Admin accounts |
 | 6 | agency_staff | A person working for an agency (migration 0042); needs an approved agency assignment, like agency_owner |
 
 `users` has a canonical UUID ID, unique `(cognito_issuer, cognito_sub)`, `role_id`, active flag and timestamps. `agency_cognito_assignments.user_id` is unique and references the same issuer/subject identity. Existing mappings remain unchanged. Roles are not writable through registration or profile APIs. Names are used in permission code instead of scattered numeric comparisons.
