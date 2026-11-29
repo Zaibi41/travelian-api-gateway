@@ -8,6 +8,7 @@ from app.api.routes.admin_dashboard import router as admin_dashboard_router
 from app.api.routes.admin_notifications import router as admin_notifications_router
 from app.api.routes.admin_uploads import router as admin_uploads_router
 from app.api.routes.admin_users import router as admin_users_router
+from app.api.routes.agency_admin import router as agency_admin_router
 from app.api.routes.agencies import router as agencies_router
 from app.api.routes.agency_applications import router as agency_applications_router
 from app.api.routes.agency_integrations import router as agency_integrations_router
@@ -50,6 +51,8 @@ router.include_router(ratehawk_supplier_router)
 
 router.include_router(agency_applications_router)
 
+# Before agencies_router: its /admin/agencies/{agency_id} would otherwise match /admin/agencies/list.
+router.include_router(agency_admin_router)
 router.include_router(agencies_router)
 
 router.include_router(auth_sessions_router)
