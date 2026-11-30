@@ -116,16 +116,30 @@ def supplier_cost(ticket: GroupTicket) -> GroupMoney | None:
     return GroupMoney(amount_minor=int((amount * 100).quantize(Decimal("1"), ROUND_HALF_UP)), currency=currency)
 
 
-def selling_price(cost: GroupMoney | None) -> GroupMoney | None:
-    """Listing price + percent + fixed, rounded up to a whole unit. An unset markup counts as 0.
-    None only when there is no listing price."""
+def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, channel: str = "b2c") -> GroupMoney | None:
+    """Listing price + percent + fixed, rounded up to a whole unit, then the pricing rule for the ticket's supplier, airline
+    and channel (Rs per passenger, may be negative). An unset markup counts as 0. None when there is no listing price, or a
+    rule would leave nothing to pay."""
     if cost is None:
         return None
     percent = settings.group_ticketing_markup_percent or Decimal("0")
     fixed = settings.group_ticketing_markup_fixed_minor or 0
     raw = Decimal(cost.amount_minor) * (1 + percent / 100) + fixed
     whole = (raw / 100).quantize(Decimal("1"), ROUND_CEILING) * 100
-    return GroupMoney(amount_minor=int(whole), currency=cost.currency)
+    amount = int(whole) + (pricing_rule(ticket, cost.currency, channel) if ticket is not None else 0)
+    return GroupMoney(amount_minor=amount, currency=cost.currency) if amount > 0 else None
+
+
+_FLIGHT_AIRLINE = re.compile(r"^\s*([A-Z][A-Z0-9]|[0-9][A-Z])[\s-]*\d", re.IGNORECASE)
+
+
+def pricing_rule(ticket: GroupTicket, currency: str, channel: str) -> int:
+    """The pricing rule's amount per passenger for a group ticket (0 when none applies)."""
+    from app.services import flight_pricing_rules
+
+    first = next((leg for leg in _legs(ticket) if leg.direction == "outbound"), None)
+    match = _FLIGHT_AIRLINE.match(str((first.flight_number if first else None) or ""))
+    return flight_pricing_rules.adjustment(ticket.vendor, None, match.group(1).upper() if match else None, currency, product="groups", channel=channel)
 
 
 def _kilos(value: str | int | None) -> Decimal | None:
@@ -178,7 +192,7 @@ def ticket_source(ticket: GroupTicket) -> GroupSource | None:
     return GroupSource.of(ticket.vendor, ticket.pnr, ticket.supplier_group_id, ticket.supplier_ticket_id)
 
 
-def ticket_view(ticket: GroupTicket, visibility: FieldVisibility) -> GroupTicketView:
+def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str = "b2c") -> GroupTicketView:
     cost = supplier_cost(ticket)
     legs = _legs(ticket)
     first = next((leg for leg in legs if leg.direction == "outbound"), legs[0] if legs else None)
@@ -190,7 +204,7 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility) -> GroupTicket
         remaining=ticket.remaining, baggage=ticket.baggage, hand_carry=ticket.hand_carry,
         baggage_label=group_baggage(ticket.baggage, ticket.hand_carry).short(), baggage_detail=group_baggage(ticket.baggage, ticket.hand_carry).detail(),
         meal=meal_text(ticket.meal) or (first.meal if first else None),
-        ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost),
+        ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost, ticket, channel),
         stock=stock_label(ticket.vendor), **suppliers.group_labels(ticket.vendor),
     )
     view.hold_unavailable_reason = hold_unavailable_reason(ticket.vendor, view.selling_price, visibility)
@@ -226,12 +240,12 @@ def hold_unavailable_reason(vendor: str, price: GroupMoney | None, visibility: F
     return None
 
 
-def inventory_view(groups: list[GroupInventory], visibility: FieldVisibility) -> GroupInventoryView:
+def inventory_view(groups: list[GroupInventory], visibility: FieldVisibility, channel: str = "b2c") -> GroupInventoryView:
     return GroupInventoryView(data=[
         GroupView(
             id=str(uuid5(NAMESPACE_URL, f"travelian:group-ticketing:{group.vendor}:{group.id}")),
             sector=group.sector, airline=group.airline, logo_url=supplier_logos.register(group.airline_logo, group.airline),
-            tickets=[ticket_view(ticket, visibility) for ticket in group.tickets],
+            tickets=[ticket_view(ticket, visibility, channel) for ticket in group.tickets],
         )
         for group in groups
     ])
