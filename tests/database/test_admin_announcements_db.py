@@ -40,7 +40,7 @@ def test_super_admin_posts_and_all_staff_see_it(admin):
     assert response.status_code == 201
     created = response.json()
     assert created["message"] == "New group seats on LHE-JED" and created["status"] == "active"
-    assert set(created) == {"id", "message", "created_at", "starts_at", "ends_at", "status", "ended_at"}
+    assert set(created) == {"id", "message", "created_at", "starts_at", "ends_at", "status", "ended_at", "audience"}
     staff, _ = client_as(connection, "staff")
     listed = staff.get(PATH)
     assert listed.status_code == 200
@@ -75,13 +75,13 @@ def test_only_super_admin_may_post_end_or_delete(admin, role):
     assert [item["id"] for item in client.get(PATH).json()["items"]] == [created["id"]]   # still live
 
 
-@pytest.mark.parametrize("role", ["agency_owner", "customer"])
-def test_agency_and_customer_roles_cannot_read_staff_announcements(admin, role):
+@pytest.mark.parametrize("role,status", [("agency_owner", 200), ("agency_staff", 200), ("customer", 403)])
+def test_agency_and_customer_roles_cannot_read_staff_announcements(admin, role, status):
     connection, client, _ = admin
     client.post(PATH, json={"message": "Staff only"})
     other, _ = client_as(connection, role)
     response = other.get(PATH)
-    assert response.status_code == 403 and "Staff only" not in response.text
+    assert response.status_code == status and "Staff only" not in response.text
 
 
 def test_end_takes_it_off_the_top_bar_and_is_audited(admin):

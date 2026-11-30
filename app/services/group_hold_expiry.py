@@ -88,12 +88,16 @@ async def run_once(now: datetime | None = None) -> dict[str, list[str]]:
 
 async def run_forever(stop: asyncio.Event) -> None:
     """Run until `stop` is set. A failing pass (database down, etc.) is logged and tried again."""
+    from app.services import jobs
+
     while not stop.is_set():
         try:
             await run_once()
+            await jobs.finished("hold_expiry", True)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - the job must outlive one bad pass
+        except Exception as error:  # noqa: BLE001 - the job must outlive one bad pass
+            await jobs.finished("hold_expiry", False, jobs.message_of(error))
             logger.warning("Group hold expiry pass failed", exc_info=True)
         try:
             await asyncio.wait_for(stop.wait(), timeout=settings.group_hold_job_interval_seconds)

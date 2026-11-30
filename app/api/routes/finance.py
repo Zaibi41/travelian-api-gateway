@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Literal, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -20,7 +20,7 @@ from app.core.field_visibility import FINANCE, BackOfficeUser, _back_office_user
 from app.db import finance as store
 from app.schemas.booking_common import BookingMoney
 from app.schemas.finance import (
-    AddPaymentFeeRequest, AddSupplierChargeRequest, AuditEntryView, AuditLogPage, BookingFinanceView, FinanceAccess, MarkRefundPaidRequest,
+    AddPaymentFeeRequest, AddSupplierChargeRequest, AuditEntryView, AuditLogPage, AuditPerson, BookingFinanceView, FinanceAccess, MarkRefundPaidRequest,
     PaymentFeeView, ProfitView, RefundList, RefundView, RejectRefundRequest, RequestRefundRequest, SupplierChargeView,
 )
 from app.services.finance_profit import ProfitInputs, calculate
@@ -59,21 +59,27 @@ async def finance_access(user: Annotated[AuthenticatedUser, Depends(require_auth
 
 @router.get("/audit-log", response_model=AuditLogPage)
 async def audit_log(viewer: Annotated[BackOfficeUser, Depends(require_finance)],
+                    kind: Literal["people", "automatic"] | None = None, who: str | None = Query(None, max_length=36),
                     action: str | None = Query(None, max_length=64), entity_type: str | None = Query(None, max_length=40),
                     booking_reference: str | None = Query(None, max_length=64),
                     date_from: date | None = None, date_to: date | None = None,
                     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> AuditLogPage:
-    """Every finance action, newest first. Read-only. Dates are whole days in Pakistan time."""
+    """Every recorded action (finance, users, roles, agencies, suppliers, pricing, settings, website), newest first.
+    kind: done by people, or automatic; who: one person. Read-only. Dates are whole days in Pakistan time."""
     start, end = day_range(date_from, date_to)
-    entries, total = await run_in_threadpool(lambda: store.list_audit(action=action, entity_type=entity_type, booking_reference=booking_reference,
+    entries, total = await run_in_threadpool(lambda: store.list_audit(kind=kind, actor_user_id=who, action=action, entity_type=entity_type, booking_reference=booking_reference,
                                                                       date_from=start, date_to=end, limit=limit, offset=offset))
     views = []
     for entry in entries:
         view = AuditEntryView(**entry.__dict__)
         if hides_cost(entry.entity_type, entry.entity_id) and not viewer.visibility.cost_and_margin:
             view.before = view.after = None
+        if not viewer.visibility.supplier_names:
+            view.subject_supplier = None
         views.append(view)
-    return AuditLogPage(entries=views, total=total)
+    names = await run_in_threadpool(store.audit_names, views)
+    people = [AuditPerson(id=person_id, name=name) for person_id, name in await run_in_threadpool(store.audit_people)]
+    return AuditLogPage(entries=views, total=total, names=names, people=people)
 
 
 def _charge(c: store.SupplierCharge) -> SupplierChargeView:

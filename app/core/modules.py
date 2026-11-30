@@ -51,6 +51,7 @@ PATH_MODULES: dict[str, str] = {
     "/admin/agencies": "b2b",
     "/admin/flight-pricing": "pricing",
     "/admin/suppliers": "integrations",
+    "/admin/system": "system",
     "/admin/users": "users",
     "/admin/roles": "users",
     "/admin/site-assets": "website",

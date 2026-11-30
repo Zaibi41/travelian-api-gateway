@@ -109,17 +109,21 @@ def issue_warning(provider: str | None, cost_minor: int | None, show_amounts: bo
 async def run_forever(stop: asyncio.Event) -> None:
     """Scheduled Southair balance check (read-only). Skipped quietly when Southair isn't configured."""
     from app.core.config import settings
+    from app.services import jobs
 
     while not stop.is_set():
         if settings.southair_base_url and settings.southair_username:
             try:
                 await refresh_southair(finance.SYSTEM)
+                await jobs.finished("supplier_balances", True, force=True)
             except asyncio.CancelledError:
                 raise
             except BalanceUnavailable as error:
                 logger.warning("Scheduled Southair balance check: %s", error.message)
-            except Exception:  # noqa: BLE001 - the job must outlive one bad pass
+                await jobs.finished("supplier_balances", False, error.message, force=True)
+            except Exception as error:  # noqa: BLE001 - the job must outlive one bad pass
                 logger.warning("Scheduled Southair balance check failed", exc_info=True)
+                await jobs.finished("supplier_balances", False, jobs.message_of(error), force=True)
         try:  # SooperFare: calculated from records; tickets issued since the last pass may have taken it below its alert
             await check_low("sooperfare")
         except asyncio.CancelledError:

@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.db import agencies
+from app.services import notification_settings
 
 logger = logging.getLogger(__name__)
 
@@ -56,12 +57,18 @@ def _mark_emailed(notification_id: str) -> None:
 
 
 def recipients() -> list[str]:
-    return [address.strip() for address in settings.notify_emails.split(",") if "@" in address]
+    """System > Settings, or NOTIFY_EMAILS until it is saved there."""
+    return list(notification_settings.current()["emails"])
+
+
+def email_on() -> bool:
+    """The server's master switch, and not turned off in System > Settings."""
+    return settings.notify_email_enabled and bool(notification_settings.current()["email_enabled"])
 
 
 def email_configured() -> bool:
     """Email alerts are switched on and have someone to go to (SES itself is only known when a send is tried)."""
-    return bool(settings.notify_email_enabled and recipients())
+    return bool(email_on() and recipients())
 
 
 def _message(subject: str, body: str, html: str | None) -> dict:
@@ -72,7 +79,7 @@ def _message(subject: str, body: str, html: str | None) -> dict:
 
 
 def _send_email(subject: str, body: str, html: str | None = None) -> bool:
-    if not settings.notify_email_enabled or not recipients():
+    if not email_on() or not recipients():
         return False
     try:
         import boto3
@@ -129,6 +136,8 @@ def _send_email_reporting(subject: str, body: str, html: str | None = None) -> t
     """Send through SES; (sent, why not). Every skip or refusal is logged in words, so a missing SES setup is visible."""
     if not settings.notify_email_enabled:
         return False, "skipped: NOTIFY_EMAIL_ENABLED is off"
+    if not email_on():
+        return False, "skipped: email is off in System > Settings"
     if not recipients():
         return False, "skipped: no NOTIFY_EMAILS recipients"
     try:
