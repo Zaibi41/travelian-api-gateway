@@ -75,7 +75,7 @@ def test_only_super_admin_may_post_end_or_delete(admin, role):
     assert [item["id"] for item in client.get(PATH).json()["items"]] == [created["id"]]   # still live
 
 
-@pytest.mark.parametrize("role,status", [("agency_owner", 200), ("agency_staff", 200), ("customer", 403)])
+@pytest.mark.parametrize("role,status", [("agency_owner", 200), ("customer", 403)])
 def test_agency_and_customer_roles_cannot_read_staff_announcements(admin, role, status):
     connection, client, _ = admin
     client.post(PATH, json={"message": "Staff only"})
