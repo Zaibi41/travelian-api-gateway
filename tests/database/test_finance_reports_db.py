@@ -40,3 +40,48 @@ def test_report_booking_and_dashboard_use_the_same_profit(database):
                                             profit_loader=finance_reports.profits)
     pkr = next(a for a in summary.business.gross_profit if a.currency == "PKR")
     assert (pkr.amount_minor, pkr.profit_not_known) == (1_400, 1)
+
+
+def test_channel_agency_and_missing_cost_filters(database):
+    connection, metadata, _ = database
+    connection.execute(text("INSERT INTO agencies (id, name, status) VALUES ('a1', 'Al Haider', 'active'), ('a2', 'Sky', 'active')"))
+    direct, first, second = fresh(connection, metadata), fresh(connection, metadata, pnr="AGN111"), fresh(connection, metadata, pnr="AGN222")
+    for reference, agency in ((first, "a1"), (second, "a2")):
+        connection.execute(text("UPDATE bookings SET agency_id = :a WHERE reference = :r"), {"a": agency, "r": reference})
+    for number, reference in enumerate((direct, first, second)):
+        pay(reference, 46_700, f"TXN-{number}")
+        finance.add_supplier_charge(reference, WHO, amount_minor=45_000, reason="Portal")
+    unknown = fresh(connection, metadata, pnr="OLD999", supplier_total_minor=46_700)
+    pay(unknown, 46_700, "TXN-OLD")
+    connection.execute(text("UPDATE bookings SET cost_known = false WHERE reference = :r"), {"r": unknown})
+
+    def report(**kw):
+        return build_report(ADMIN, None, None, "day", None, **kw)
+
+    def references(r):
+        return {b.booking_reference for b in r.by_booking}
+
+    everything = report()
+    assert [(a.id, a.name) for a in everything.agencies] == [("a1", "Al Haider"), ("a2", "Sky")]
+    assert references(everything) == {direct, first, second, unknown}
+    b2b, b2c, one = report(channel="b2b"), report(channel="b2c"), report(agency_id="a1")
+    assert references(b2b) == {first, second} and references(b2c) == {direct, unknown} and references(one) == {first}
+    assert report(channel="b2c", agency_id="a1").totals.bookings == 0
+    assert sum(m.amount.amount_minor for m in one.payments_by_method) == 46_700
+    assert sum(s.ticket_charges.amount_minor for s in b2b.supplier_spend) == 2 * 45_000
+    assert len(one.agencies) == 2  # the filter keeps every choice
+    missing = report(missing_cost=True)
+    assert references(missing) == {unknown} and missing.totals.bookings == 4  # only the list is narrowed
+
+
+def test_marking_issued_by_hand_needs_the_supplier_cost(database):
+    from app.db import issuance
+
+    connection, metadata, _ = database
+    reference = fresh(connection, metadata)
+    assert issuance.cost_known(reference) is True
+    connection.execute(text("UPDATE bookings SET cost_known = false WHERE reference = :r"), {"r": reference})
+    assert issuance.cost_known(reference) is False
+    finance.add_supplier_charge(reference, WHO, amount_minor=45_000, reason="Portal")
+    assert issuance.cost_known(reference) is True
+    assert issuance.cost_known("TRV-NOTHING") is False

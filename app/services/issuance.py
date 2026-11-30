@@ -562,6 +562,8 @@ async def resolve(reference: str, viewer: BackOfficeUser, outcome: str, reason: 
         positions = {position for position, _ in target.traveler_types}
         if not positions or set(tickets) != positions:
             raise IssuanceRefused(422, "Give a ticket number for every traveler.")
+        if not await run_in_threadpool(store.cost_known, reference):
+            raise IssuanceRefused(409, "Record the supplier cost first (the booking's Fare tab, Supplier charge), then mark it as issued.")
         await run_in_threadpool(store.mark_issued, target, viewer.user_id, tickets, "issuance_resolved", details, None, ("unknown",))
         return Outcome("issued", "issued", "Marked as issued.", tickets)
     await run_in_threadpool(store.resolve_not_issued, target, viewer.user_id, "issuance_resolved", details)

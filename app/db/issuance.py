@@ -83,6 +83,15 @@ def is_test_name(name: str | None) -> bool:
 TEST_BOOKING = "This booking is set to \"Do not issue\" (a traveler is named \"Test\", or staff marked it), so it can't be issued."
 
 
+def cost_known(reference: str) -> bool:
+    """The booking has a supplier cost of its own, or a supplier charge was recorded (otherwise its profit isn't known)."""
+    with agencies.application_engine().begin() as connection:
+        return bool(connection.scalar(text(
+            "SELECT 1 FROM bookings b WHERE b.reference = :r AND ((b.cost_known AND b.supplier_cost_minor IS NOT NULL"
+            " AND NOT (b.import_source IS NOT NULL AND b.supplier_cost_minor = b.total_minor))"
+            " OR EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id))"), {"r": reference}))
+
+
 def load(reference: str) -> Target:
     with agencies.application_engine().begin() as connection:
         return _load(connection, reference, lock=False)

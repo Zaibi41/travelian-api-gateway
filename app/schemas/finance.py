@@ -346,6 +346,11 @@ class BookingProfitRow(BaseModel):
     profit: BookingMoney | None = None
 
 
+class ReportAgency(BaseModel):
+    id: str
+    name: str
+
+
 class FinanceReport(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
@@ -359,6 +364,7 @@ class FinanceReport(BaseModel):
     refunds_due_count: int
     supplier_spend: list[SupplierSpendRow] | None = Field(None, description="Cost and margin permission only.")
     payments_by_method: list[MethodRow]
+    agencies: list[ReportAgency] = Field(default_factory=list, description="Agencies with bookings, for the Agency filter.")
 
 
 class StatementPreviewRequest(BaseModel):
