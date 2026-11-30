@@ -192,12 +192,16 @@ async def _settle_stuck(reference: str, client_factory) -> str:
 
 
 async def run_forever(stop: asyncio.Event) -> None:
+    from app.services import jobs
+
     while not stop.is_set():
         try:
             await recover()
+            await jobs.finished("flight_issuance", True)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - the job must outlive one bad pass
+        except Exception as error:  # noqa: BLE001 - the job must outlive one bad pass
+            await jobs.finished("flight_issuance", False, jobs.message_of(error))
             logger.warning("Flight issuance recovery pass failed", exc_info=True)
         try:
             await asyncio.wait_for(stop.wait(), timeout=RECOVERY_INTERVAL_SECONDS)

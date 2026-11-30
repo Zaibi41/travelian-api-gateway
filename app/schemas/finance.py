@@ -29,11 +29,22 @@ class AuditEntryView(BaseModel):
     before: Any = None
     after: Any = None
     reason: str | None = None
+    actor_name: str | None = None
+    subject: str | None = Field(None, description="What it is about, in words: a ticket sale's number, passenger and amount, a user, an agency.")
+    subject_supplier: str | None = Field(None, description="Only with the supplier names permission.")
+    pnr: str | None = Field(None, description="The ticket sale's PNR.")
+
+
+class AuditPerson(BaseModel):
+    id: str
+    name: str
 
 
 class AuditLogPage(BaseModel):
     entries: list[AuditEntryView]
     total: int
+    names: dict[str, str] = Field(default_factory=dict, description="Names for the ids inside before / after.")
+    people: list[AuditPerson] = Field(default_factory=list, description="Everyone with an entry, for the Who filter.")
 
 
 class SupplierChargeView(BaseModel):

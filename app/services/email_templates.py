@@ -628,7 +628,24 @@ def contact_changed(reference: str, changed: list[str]) -> Email:
         reference=reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
 
 
+def journey_reminder(reference: str, message: str) -> Email:
+    """A safe journey message before the flight (System > Settings). The text is staff's own, escaped here."""
+    status = "Safe journey"
+    preheader = f"Your flight is coming up. Booking {reference}."
+    body = _heading("Have a safe journey") + "".join(_p(_e(part).replace("\n", "<br>")) for part in message.split("\n\n") if part.strip())
+    text = _text(status, reference=reference, lines=message.split("\n"))
+    return Email(f"Safe journey: booking {reference}", _layout(
+        reference=reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
+
+
 # ---------- staff templates ----------
+
+def test_email() -> Email:
+    """System > Settings > Send test."""
+    status, message = "Test email", "This is a test from System > Settings. Staff alerts arrive at this address."
+    return Email("Travelian: test email", _layout(reference="", status=status, tone="info", preheader=message, body=_heading(status) + _p(message),
+                                                  audience="staff"), _text(status, lines=[message], audience="staff"), message)
+
 
 def _admin_link(reference: str) -> str:
     return f"{_site()}/admin/bookings/{reference}/payments"

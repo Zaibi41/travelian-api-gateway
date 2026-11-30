@@ -65,5 +65,5 @@ def test_routes_are_in_the_openapi_schema():
     assert set(paths["/v1/admin/announcements"]) == {"get", "post"}
     assert set(paths["/v1/admin/announcements/all"]) == {"get"}
     assert set(paths["/v1/admin/announcements/{announcement_id}/end"]) == {"post"}
-    assert set(paths["/v1/admin/announcements/{announcement_id}"]) == {"delete"}
+    assert set(paths["/v1/admin/announcements/{announcement_id}"]) == {"put", "delete"}
 

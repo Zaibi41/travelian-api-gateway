@@ -1549,6 +1549,17 @@
             "title": "Action",
             "type": "string"
           },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
           "actor_role": {
             "anyOf": [
               {
@@ -1613,6 +1624,18 @@
             "title": "Id",
             "type": "integer"
           },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ticket sale's PNR.",
+            "title": "Pnr"
+          },
           "reason": {
             "anyOf": [
               {
@@ -1623,6 +1646,30 @@
               }
             ],
             "title": "Reason"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it is about, in words: a ticket sale's number, passenger and amount, a user, an agency.",
+            "title": "Subject"
+          },
+          "subject_supplier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with the supplier names permission.",
+            "title": "Subject Supplier"
           }
         },
         "required": [
@@ -1643,6 +1690,22 @@
             "title": "Entries",
             "type": "array"
           },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Names for the ids inside before / after.",
+            "title": "Names",
+            "type": "object"
+          },
+          "people": {
+            "description": "Everyone with an entry, for the Who filter.",
+            "items": {
+              "$ref": "#/components/schemas/AuditPerson"
+            },
+            "title": "People",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -1653,6 +1716,24 @@
           "total"
         ],
         "title": "AuditLogPage",
+        "type": "object"
+      },
+      "AuditPerson": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AuditPerson",
         "type": "object"
       },
       "BankAccountView": {
@@ -4671,6 +4752,16 @@
       },
       "CreateAnnouncementRequest": {
         "properties": {
+          "audience": {
+            "default": "staff",
+            "enum": [
+              "staff",
+              "agencies",
+              "both"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
           "ends_at": {
             "anyOf": [
               {
@@ -5521,6 +5612,84 @@
           "choice"
         ],
         "title": "DuplicateChoice",
+        "type": "object"
+      },
+      "ErrorEvent": {
+        "properties": {
+          "area": {
+            "enum": [
+              "search",
+              "booking",
+              "payment",
+              "supplier"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "booking_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Booking Reference"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "area",
+          "message"
+        ],
+        "title": "ErrorEvent",
+        "type": "object"
+      },
+      "ErrorEvents": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorEvent"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ErrorEvents",
         "type": "object"
       },
       "FarePerPassenger": {
@@ -10451,6 +10620,92 @@
         "title": "IssueTicketRequest",
         "type": "object"
       },
+      "JobList": {
+        "properties": {
+          "failed": {
+            "description": "How many jobs' last run failed (the red dot on the menu).",
+            "title": "Failed",
+            "type": "integer"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobView"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs",
+          "failed"
+        ],
+        "title": "JobList",
+        "type": "object"
+      },
+      "JobView": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "JobView",
+        "type": "object"
+      },
       "JourneyView": {
         "properties": {
           "destination": {
@@ -10765,6 +11020,16 @@
       },
       "ManagedAnnouncement": {
         "properties": {
+          "audience": {
+            "description": "Who sees it in their top bar.",
+            "enum": [
+              "staff",
+              "agencies",
+              "both"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -10830,6 +11095,7 @@
           "id",
           "message",
           "created_at",
+          "audience",
           "status"
         ],
         "title": "ManagedAnnouncement",
@@ -11186,6 +11452,111 @@
           "email_enabled"
         ],
         "title": "NotificationList",
+        "type": "object"
+      },
+      "NotificationSettings": {
+        "properties": {
+          "email_enabled": {
+            "title": "Email Enabled",
+            "type": "boolean"
+          },
+          "email_ready": {
+            "description": "Email is switched on on the server (Amazon SES). Off: nothing is emailed whatever is saved here.",
+            "title": "Email Ready",
+            "type": "boolean"
+          },
+          "emails": {
+            "description": "Where staff alerts are emailed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Emails",
+            "type": "array"
+          },
+          "reminder_enabled": {
+            "title": "Reminder Enabled",
+            "type": "boolean"
+          },
+          "reminder_hours": {
+            "title": "Reminder Hours",
+            "type": "integer"
+          },
+          "reminder_placeholders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reminder Placeholders",
+            "type": "array"
+          },
+          "reminder_text": {
+            "description": "The message, or the built-in one when none was saved.",
+            "title": "Reminder Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "emails",
+          "email_enabled",
+          "email_ready",
+          "reminder_enabled",
+          "reminder_hours",
+          "reminder_text",
+          "reminder_placeholders"
+        ],
+        "title": "NotificationSettings",
+        "type": "object"
+      },
+      "NotificationSettingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "email_enabled": {
+            "title": "Email Enabled",
+            "type": "boolean"
+          },
+          "emails": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Emails",
+            "type": "array"
+          },
+          "reminder_enabled": {
+            "title": "Reminder Enabled",
+            "type": "boolean"
+          },
+          "reminder_hours": {
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Reminder Hours",
+            "type": "integer"
+          },
+          "reminder_text": {
+            "maxLength": 1000,
+            "title": "Reminder Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "emails",
+          "email_enabled",
+          "reminder_enabled",
+          "reminder_hours",
+          "reminder_text"
+        ],
+        "title": "NotificationSettingsInput",
         "type": "object"
       },
       "NotificationView": {
@@ -18130,6 +18501,24 @@
         "title": "SupplierWalletView",
         "type": "object"
       },
+      "TestEmailResult": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "message"
+        ],
+        "title": "TestEmailResult",
+        "type": "object"
+      },
       "TicketNumber": {
         "properties": {
           "position": {
@@ -20591,7 +20980,7 @@
     },
     "/v1/admin/announcements": {
       "get": {
-        "description": "What the admin top bar shows, newest first. Empty list when there are none.",
+        "description": "What the viewer's top bar shows, newest first: staff see those for staff or both, agency users those for agencies or\nboth. Empty list when there are none. Customers get 403.",
         "operationId": "list_announcements_v1_admin_announcements_get",
         "responses": {
           "200": {
@@ -20751,6 +21140,67 @@
           }
         ],
         "summary": "Delete Announcement",
+        "tags": [
+          "admin announcements"
+        ]
+      },
+      "put": {
+        "description": "Change the text, times or audience of one that hasn't ended.",
+        "operationId": "edit_announcement_v1_admin_announcements__announcement_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "announcement_id",
+            "required": true,
+            "schema": {
+              "title": "Announcement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedAnnouncement"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller may not do this (reading: back office only; changes: Super Admin only)."
+          },
+          "404": {
+            "description": "No announcement with that id."
+          },
+          "409": {
+            "description": "It has ended."
+          },
+          "422": {
+            "description": "As when posting."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit Announcement",
         "tags": [
           "admin announcements"
         ]
@@ -24275,9 +24725,46 @@
     },
     "/v1/admin/finance/audit-log": {
       "get": {
-        "description": "Every finance action, newest first. Read-only. Dates are whole days in Pakistan time.",
+        "description": "Every recorded action (finance, users, roles, agencies, suppliers, pricing, settings, website), newest first.\nkind: done by people, or automatic; who: one person. Read-only. Dates are whole days in Pakistan time.",
         "operationId": "audit_log_v1_admin_finance_audit_log_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "people",
+                    "automatic"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "who",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Who"
+            }
+          },
           {
             "in": "query",
             "name": "action",
@@ -32625,6 +33112,349 @@
         "summary": "Change Supplier",
         "tags": [
           "admin integrations"
+        ]
+      }
+    },
+    "/v1/admin/system/errors": {
+      "get": {
+        "description": "Newest first, kept for 90 days. Dates are whole days in Pakistan time.",
+        "operationId": "list_errors_v1_admin_system_errors_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "area",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "search",
+                    "booking",
+                    "payment",
+                    "supplier"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Area"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEvents"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Errors",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/jobs": {
+      "get": {
+        "operationId": "list_jobs_v1_admin_system_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Jobs",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/jobs/{job_id}/run": {
+      "post": {
+        "description": "Runs the job once, now. Its result is in the answer.",
+        "operationId": "run_job_v1_admin_system_jobs__job_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run Job",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/notifications": {
+      "get": {
+        "operationId": "get_notification_settings_v1_admin_system_notifications_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Notification Settings",
+        "tags": [
+          "admin system"
+        ]
+      },
+      "put": {
+        "operationId": "save_notification_settings_v1_admin_system_notifications_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Notification Settings",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/notifications/test-email": {
+      "post": {
+        "description": "Sends a short test to the saved addresses. Goes through the same path as a real alert.",
+        "operationId": "send_test_email_v1_admin_system_notifications_test_email_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestEmailResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Test Email",
+        "tags": [
+          "admin system"
         ]
       }
     },
