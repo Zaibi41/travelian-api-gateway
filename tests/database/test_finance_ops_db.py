@@ -265,13 +265,17 @@ def test_super_admin_deletes_an_entry_out_of_every_balance(database):
     assert balance("airsial") == 70_000 * RS
     assert next(a for a in ops.account_balances() if a.id == account).ticket_sale_receipts_minor == 10_000 * RS
     assert len([d for d in ops.customer_dues() if d.kind == "ticket_sale"]) == 1
-    assert {s.id for s in ops.list_sales()} == {keep.id, pending.id}  # deleted entries aren't listed
+    assert {s.id for s in ops.list_sales()} == {keep.id, pending.id}  # voided entries aren't in the normal list
+    assert [s.id for s in ops.list_sales(state="deleted")] == [duplicate.id]  # but stay listed under Voided
+    with database[0].begin_nested():
+        actions = [r[0] for r in database[0].execute(sa.text("SELECT action FROM finance_audit_log WHERE entity_id = :i ORDER BY id"), {"i": duplicate.id})]
+    assert actions[-1] == "ticket_sale_voided"
     assert ops.delete_sale(FIN, pending.id, "Not needed").state == "deleted"
     assert refused_code(ops.delete_sale, FIN, duplicate.id, "again") == "not_found"
     assert refused_code(ops.delete_sale, FIN, keep.id, "") == "reason_required"
     _, b, items = ledger.ledger("airsial")
     assert [(i.kind, i.amount_minor) for i in items][-1] == ("ticket_sale_reversal", 30_000 * RS)
-    assert "deleted" in items[-1].description and items[-1].balance_minor == b.current_minor == 70_000 * RS
+    assert "voided" in items[-1].description and items[-1].balance_minor == b.current_minor == 70_000 * RS
 
 
 def test_pending_entry_is_edited_in_place(database):
