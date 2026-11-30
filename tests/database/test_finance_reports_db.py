@@ -82,6 +82,12 @@ def test_marking_issued_by_hand_needs_the_supplier_cost(database):
     assert issuance.cost_known(reference) is True
     connection.execute(text("UPDATE bookings SET cost_known = false WHERE reference = :r"), {"r": reference})
     assert issuance.cost_known(reference) is False
-    finance.add_supplier_charge(reference, WHO, amount_minor=45_000, reason="Portal")
+    from app.db import finance_ops
+
+    finance_ops.set_billable(WHO, reference, billable_minor=45_000, supplier_id=None, note=None)
     assert issuance.cost_known(reference) is True
+    charged = fresh(connection, metadata, pnr="CHG111")
+    connection.execute(text("UPDATE bookings SET cost_known = false WHERE reference = :r"), {"r": charged})
+    finance.add_supplier_charge(charged, WHO, amount_minor=45_000, reason="Portal")
+    assert issuance.cost_known(charged) is True
     assert issuance.cost_known("TRV-NOTHING") is False

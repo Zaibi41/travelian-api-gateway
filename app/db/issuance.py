@@ -84,12 +84,15 @@ TEST_BOOKING = "This booking is set to \"Do not issue\" (a traveler is named \"T
 
 
 def cost_known(reference: str) -> bool:
-    """The booking has a supplier cost of its own, or a supplier charge was recorded (otherwise its profit isn't known)."""
+    """The booking has a supplier cost: its own, the supplier billable amount, or a recorded charge (otherwise its profit
+    isn't known)."""
     with agencies.application_engine().begin() as connection:
+        billable = " OR EXISTS (SELECT 1 FROM booking_supplier_billing g WHERE g.booking_id = b.id AND g.billable_minor IS NOT NULL)" \
+            if online_attempts.has_finance_ops(connection) else ""
         return bool(connection.scalar(text(
             "SELECT 1 FROM bookings b WHERE b.reference = :r AND ((b.cost_known AND b.supplier_cost_minor IS NOT NULL"
             " AND NOT (b.import_source IS NOT NULL AND b.supplier_cost_minor = b.total_minor))"
-            " OR EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id))"), {"r": reference}))
+            f" OR EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id){billable})"), {"r": reference}))
 
 
 def load(reference: str) -> Target:
