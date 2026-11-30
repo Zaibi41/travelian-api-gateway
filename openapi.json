@@ -27447,7 +27447,7 @@
     },
     "/v1/admin/finance/ticket-sales": {
       "get": {
-        "description": "Finance sees every entry; other staff see only the ones they submitted. Deleted entries are never listed.",
+        "description": "Finance sees every entry; other staff see only the ones they submitted. Voided entries are listed only with\nstate=voided (stored as \"deleted\").",
         "operationId": "list_sales_v1_admin_finance_ticket_sales_get",
         "parameters": [
           {
@@ -27461,7 +27461,8 @@
                     "confirmed",
                     "pending",
                     "rejected",
-                    "reversed"
+                    "reversed",
+                    "voided"
                   ],
                   "type": "string"
                 },
@@ -27841,7 +27842,8 @@
     },
     "/v1/admin/finance/ticket-sales/{sale_id}/delete": {
       "post": {
-        "description": "Super Admin. Takes the entry off the list and out of every balance. The record and the audit log keep it.",
+        "deprecated": true,
+        "description": "Kept for older pages: the same as /void.",
         "operationId": "delete_sale_v1_admin_finance_ticket_sales__sale_id__delete_post",
         "parameters": [
           {
@@ -27961,6 +27963,70 @@
           }
         ],
         "summary": "Reject Sale",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/{sale_id}/void": {
+      "post": {
+        "description": "Super Admin. Voids the entry (a reason is required): it leaves every balance but is never deleted; it is listed\nunder state=voided and the audit log keeps it as it was (ticket_sale_voided).",
+        "operationId": "void_sale_v1_admin_finance_ticket_sales__sale_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Void Sale",
         "tags": [
           "admin finance"
         ]
