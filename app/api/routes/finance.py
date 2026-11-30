@@ -534,7 +534,7 @@ async def wallet_history(viewer: Annotated[BackOfficeUser, Depends(require_walle
 
 # ------------------------------------------------------------------------------------------------ Reports (#70)
 from app.schemas.finance import (  # noqa: E402
-    BookingProfitRow, FinanceReport, MethodRow, ReceivableRow, ReportPeriod, ReportTotals, SupplierSpendRow,
+    BookingProfitRow, FinanceReport, MethodRow, ReceivableRow, ReportAgency, ReportPeriod, ReportTotals, SupplierSpendRow,
 )
 from app.services import finance_reports as reports, xlsx  # noqa: E402
 
@@ -550,11 +550,18 @@ def _totals_fields(t: reports.Totals, cost: bool) -> dict:
                 payment_fees_missing=t.payment_fees_missing, other_currency=t.other_currency)
 
 
-def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date | None, granularity: str, product: str | None) -> FinanceReport:
+CHANNEL = "^(b2c|b2b)$"
+
+
+def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date | None, granularity: str, product: str | None,
+                 channel: str | None = None, agency_id: str | None = None, missing_cost: bool = False) -> FinanceReport:
     from app.db.bookings import list_dashboard_bookings
 
     cost, names = viewer.visibility.cost_and_margin, viewer.visibility.supplier_names
     rows = [r for r in list_dashboard_bookings() if r.product != "tour" and r.product != "visa"]
+    agencies_seen = {r.agency_id: r.agency_name or r.agency_id for r in rows if r.agency_id}
+    rows = reports.for_channel(rows, channel, agency_id)
+    only = {r.booking_id for r in rows} if channel or agency_id else None  # None: no filter, every record counts
     sales = reports.sales_in(rows, date_from, date_to, product)
     profit_map = reports.profits(sales)
     totals = reports.Totals()
@@ -567,6 +574,9 @@ def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date |
     due_rows = finance_payments.refunds_due()
     approved, _ = store.list_refunds("approved", 500, 0)
     requested, _ = store.list_refunds("requested", 500, 0)
+    if only is not None:
+        due_rows = [r for r in due_rows if r["booking_reference"] in only]
+        approved, requested = ([r for r in refunds if r.booking_reference in only] for refunds in (approved, requested))
     report = FinanceReport(
         date_from=date_from, date_to=date_to, granularity=granularity, totals=ReportTotals(**_totals_fields(totals, cost)),
         periods=[ReportPeriod(start=start_day, **_totals_fields(t, cost)) for start_day, t in reports.by_period(sales, profit_map, granularity)],
@@ -577,7 +587,8 @@ def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date |
         refunds_due=money(sum(r["refundable_minor"] for r in due_rows) + sum(r.amount_minor for r in approved + requested), "PKR"),
         refunds_due_count=len(due_rows) + len(approved) + len(requested),
         payments_by_method=[MethodRow(method=m, account=a, count=n, amount=money(amt, "PKR"), card_fees=money(fee, "PKR"))
-                            for m, a, n, amt, fee in reports.payments_by_method(start, end)],
+                            for m, a, n, amt, fee in reports.payments_by_method(start, end, only)],
+        agencies=[ReportAgency(id=i, name=n) for i, n in sorted(agencies_seen.items(), key=lambda item: item[1].lower())],
     )
     if cost:
         report.by_booking = [BookingProfitRow(
@@ -586,19 +597,25 @@ def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date |
             supplier_charge=None if p.supplier_charge_minor is None else money(p.supplier_charge_minor, r.currency or "PKR"),
             supplier_charge_basis=p.supplier_charge_basis, payment_fees=money(p.payment_fees_minor, r.currency or "PKR"),
             refunds=money(p.refunds_minor, r.currency or "PKR"), profit=None if p.profit_minor is None else money(p.profit_minor, r.currency or "PKR"))
-            for r, p in sorted(((r, profit_map[r.booking_id]) for r in sales), key=lambda item: -item[1].selling_minor)[:500]]
+            for r, p in sorted(((r, profit_map[r.booking_id]) for r in sales
+                                if not missing_cost or profit_map[r.booking_id].profit_minor is None), key=lambda item: -item[1].selling_minor)[:500]]
         report.supplier_spend = [SupplierSpendRow(day=d, supplier=wallet_store.SUPPLIERS.get(p, (p, ""))[0] if names else None,
                                                   ticket_charges=money(c, "PKR"), top_ups=money(t, "PKR"))
-                                 for d, p, c, t in reports.supplier_spend(start, end)]
+                                 for d, p, c, t in reports.supplier_spend(start, end, only)]
     return report
 
 
 @router.get("/reports", response_model=FinanceReport)
 async def finance_report(viewer: Annotated[BackOfficeUser, Depends(require_finance)], date_from: date | None = None, date_to: date | None = None,
-                         granularity: str = Query("day", pattern=GRANULARITY), product: str | None = Query(None, pattern=PRODUCT)) -> FinanceReport:
-    """Daily (weekly, monthly) sales and profit, receivables, refunds due, supplier spend, payments by method / account.
+                         granularity: str = Query("day", pattern=GRANULARITY), product: str | None = Query(None, pattern=PRODUCT),
+                         channel: str | None = Query(None, pattern=CHANNEL), agency_id: str | None = Query(None, max_length=128),
+                         missing_cost: bool = False) -> FinanceReport:
+    """channel: b2b = bookings of an agency, b2c = the others. agency_id: one agency. With either, supplier top-ups (which
+    belong to no booking) are left out. missing_cost: "Profit by booking" lists only bookings whose profit isn't known.
+
+    Daily (weekly, monthly) sales and profit, receivables, refunds due, supplier spend, payments by method / account.
     Same sale rule and profit formula as the dashboard and the booking. Profit and supplier figures need cost and margin."""
-    return await run_in_threadpool(build_report, viewer, date_from, date_to, granularity, product)
+    return await run_in_threadpool(build_report, viewer, date_from, date_to, granularity, product, channel, agency_id, missing_cost)
 
 
 SECTIONS = ("summary", "profit_by_booking", "receivables", "supplier_spend", "payments_by_method")
@@ -642,9 +659,10 @@ def _export_audit(viewer: BackOfficeUser, kind: str, **after) -> None:
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}}}})
 async def export_report_xlsx(viewer: Annotated[BackOfficeUser, Depends(require_finance)], date_from: date | None = None,
                              date_to: date | None = None, granularity: str = Query("day", pattern=GRANULARITY),
-                             product: str | None = Query(None, pattern=PRODUCT)) -> Response:
+                             product: str | None = Query(None, pattern=PRODUCT),
+                             channel: str | None = Query(None, pattern=CHANNEL), agency_id: str | None = Query(None, max_length=128)) -> Response:
     """Every report section as an Excel sheet (same numbers as /reports). Audited."""
-    report = await run_in_threadpool(build_report, viewer, date_from, date_to, granularity, product)
+    report = await run_in_threadpool(build_report, viewer, date_from, date_to, granularity, product, channel, agency_id)
     body = xlsx.workbook({name.replace("_", " ").capitalize(): rows for name, rows in report_sheets(report).items()})
     await run_in_threadpool(_export_audit, viewer, "xlsx", date_from=date_from, date_to=date_to)
     return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -654,9 +672,10 @@ async def export_report_xlsx(viewer: Annotated[BackOfficeUser, Depends(require_f
 @router.get("/reports.csv", response_class=Response, responses={200: {"content": {"text/csv": {}}}})
 async def export_report_csv(viewer: Annotated[BackOfficeUser, Depends(require_finance)], section: str = Query("summary", pattern="^(" + "|".join(SECTIONS) + ")$"),
                             date_from: date | None = None, date_to: date | None = None, granularity: str = Query("day", pattern=GRANULARITY),
-                            product: str | None = Query(None, pattern=PRODUCT)) -> Response:
+                            product: str | None = Query(None, pattern=PRODUCT),
+                            channel: str | None = Query(None, pattern=CHANNEL), agency_id: str | None = Query(None, max_length=128)) -> Response:
     """One report section as CSV. Audited."""
-    report = await run_in_threadpool(build_report, viewer, date_from, date_to, granularity, product)
+    report = await run_in_threadpool(build_report, viewer, date_from, date_to, granularity, product, channel, agency_id)
     sheets = report_sheets(report)
     if section not in sheets:
         raise HTTPException(403, "This report section needs the cost and margin permission.")

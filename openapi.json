@@ -6184,6 +6184,14 @@
       },
       "FinanceReport": {
         "properties": {
+          "agencies": {
+            "description": "Agencies with bookings, for the Agency filter.",
+            "items": {
+              "$ref": "#/components/schemas/ReportAgency"
+            },
+            "title": "Agencies",
+            "type": "array"
+          },
           "by_booking": {
             "anyOf": [
               {
@@ -13890,6 +13898,24 @@
           "reason"
         ],
         "title": "RejectSlipRequest",
+        "type": "object"
+      },
+      "ReportAgency": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportAgency",
         "type": "object"
       },
       "ReportBucket": {
@@ -26797,7 +26823,7 @@
     },
     "/v1/admin/finance/reports": {
       "get": {
-        "description": "Daily (weekly, monthly) sales and profit, receivables, refunds due, supplier spend, payments by method / account.\nSame sale rule and profit formula as the dashboard and the booking. Profit and supplier figures need cost and margin.",
+        "description": "channel: b2b = bookings of an agency, b2c = the others. agency_id: one agency. With either, supplier top-ups (which\nbelong to no booking) are left out. missing_cost: \"Profit by booking\" lists only bookings whose profit isn't known.\n\nDaily (weekly, monthly) sales and profit, receivables, refunds due, supplier spend, payments by method / account.\nSame sale rule and profit formula as the dashboard and the booking. Profit and supplier figures need cost and margin.",
         "operationId": "finance_report_v1_admin_finance_reports_get",
         "parameters": [
           {
@@ -26860,6 +26886,50 @@
                 }
               ],
               "title": "Product"
+            }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(b2c|b2b)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agency Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_cost",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Missing Cost",
+              "type": "boolean"
             }
           }
         ],
@@ -26979,6 +27049,40 @@
               ],
               "title": "Product"
             }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(b2c|b2b)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agency Id"
+            }
           }
         ],
         "responses": {
@@ -27081,6 +27185,40 @@
                 }
               ],
               "title": "Product"
+            }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(b2c|b2b)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agency Id"
             }
           }
         ],

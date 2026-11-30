@@ -124,6 +124,11 @@ def test_unresolved_becomes_unknown_and_blocks_issuing_until_resolved(held, afte
     with pytest.raises(IssuanceRefused) as error:
         asyncio.run(issuance.resolve(reference, APPROVER, "issued", "Confirmed by phone with the supplier", {0: "2147483647001"}))
     assert error.value.status == 422
+    connection.execute(text("UPDATE bookings SET cost_known = false WHERE reference = :r"), {"r": reference})
+    with pytest.raises(IssuanceRefused) as error:  # without the supplier cost its profit would never be known
+        asyncio.run(issuance.resolve(reference, APPROVER, "issued", "Confirmed by phone with the supplier", {0: "2147483647001", 1: "2147483647002"}))
+    assert error.value.status == 409 and "supplier cost" in error.value.message and status(connection, reference).issuance_status == "unknown"
+    connection.execute(text("UPDATE bookings SET cost_known = true WHERE reference = :r"), {"r": reference})
     outcome = asyncio.run(issuance.resolve(reference, APPROVER, "issued", "Confirmed by phone with the supplier", {0: "2147483647001", 1: "2147483647002"}))
     assert outcome.result == "issued" and tickets(connection) == ["2147483647001", "2147483647002"]
     assert actions(connection)[-1] == "issuance_resolved"

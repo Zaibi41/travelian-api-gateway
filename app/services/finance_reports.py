@@ -149,6 +149,12 @@ def sales_in(rows: Iterable[BookingRow], start: date | None, end: date | None, p
     return out
 
 
+def for_channel(rows: Iterable[BookingRow], channel: str | None, agency_id: str | None) -> list[BookingRow]:
+    """b2b: an agency's bookings; b2c: the others; agency_id: one agency's."""
+    return [row for row in rows if (channel is None or (row.agency_id is not None) == (channel == "b2b"))
+            and (agency_id is None or row.agency_id == agency_id)]
+
+
 def by_period(sales: list[BookingRow], profit_map: dict[str, Profit], granularity: str) -> list[tuple[date, Totals]]:
     groups: dict[date, Totals] = defaultdict(Totals)
     for row in sales:
@@ -168,27 +174,33 @@ def receivables(rows: Iterable[BookingRow], paid: dict[str, int]) -> list[tuple[
     return sorted(out, key=lambda item: -item[1])
 
 
-def supplier_spend(start: datetime | None, end: datetime | None) -> list[tuple[date, str, int, int]]:
-    """(day, provider, ticket charges, top-ups) per PKT day."""
+def supplier_spend(start: datetime | None, end: datetime | None, only: set[str] | None = None) -> list[tuple[date, str, int, int]]:
+    """(day, provider, ticket charges, top-ups) per PKT day. `only`: these bookings' charges, and no top-ups."""
     where, params = "", {}
+    charges = ""
+    if only is not None:
+        charges, params["only"] = " WHERE booking_id IN (SELECT id FROM bookings WHERE reference = ANY(:only))", sorted(only)
     if start:
         where += " AND at >= :start"
         params["start"] = start
     if end:
         where += " AND at < :end"
         params["end"] = end
+    top_ups = "" if only is not None else ("UNION ALL SELECT occurred_at, provider_id, 0, amount_minor FROM supplier_wallet_entries"
+                                           " WHERE kind = 'top_up'")
     with agencies.application_engine().begin() as connection:
         return [tuple(r) for r in connection.execute(text(f"""
             SELECT (at AT TIME ZONE 'Asia/Karachi')::date AS day, provider, SUM(charge)::bigint, SUM(top_up)::bigint FROM (
-              SELECT recorded_at AS at, COALESCE(provider_id, 'unknown') AS provider, amount_minor AS charge, 0 AS top_up FROM supplier_charges
-              UNION ALL
-              SELECT occurred_at, provider_id, 0, amount_minor FROM supplier_wallet_entries WHERE kind = 'top_up'
+              SELECT recorded_at AS at, COALESCE(provider_id, 'unknown') AS provider, amount_minor AS charge, 0 AS top_up FROM supplier_charges{charges}
+              {top_ups}
             ) s WHERE true {where} GROUP BY 1, 2 ORDER BY 1, 2"""), params).all()]
 
 
-def payments_by_method(start: datetime | None, end: datetime | None) -> list[tuple[str, str, int, int, int]]:
-    """(method, account, count, amount, card fees) of money received in the range."""
+def payments_by_method(start: datetime | None, end: datetime | None, only: set[str] | None = None) -> list[tuple[str, str, int, int, int]]:
+    """(method, account, count, amount, card fees) of money received in the range (`only`: for these bookings)."""
     where, params = "", {}
+    if only is not None:
+        where, params["only"] = " AND p.booking_id IN (SELECT id FROM bookings WHERE reference = ANY(:only))", sorted(only)
     if start:
         where += " AND p.received_at >= :start"
         params["start"] = start
