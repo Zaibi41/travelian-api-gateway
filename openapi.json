@@ -18375,6 +18375,60 @@
         "title": "UserAdminEvent",
         "type": "object"
       },
+      "UserInvite": {
+        "additionalProperties": false,
+        "properties": {
+          "agency_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Id"
+          },
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "super_admin",
+              "admin",
+              "staff",
+              "agency_owner",
+              "agency_staff"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "role",
+          "reason"
+        ],
+        "title": "UserInvite",
+        "type": "object"
+      },
       "UserRecord": {
         "properties": {
           "active": {
@@ -32373,6 +32427,53 @@
           }
         ],
         "summary": "List Users",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/users/invite": {
+      "post": {
+        "description": "Add user: a verified account with this email gets the role; anyone else gets a Cognito invite email with a\ntemporary password and is listed straight away. Agency roles need agency_id. Audited.",
+        "operationId": "invite_user_v1_admin_users_invite_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Invite User",
         "tags": [
           "user administration"
         ]
