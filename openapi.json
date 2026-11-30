@@ -5862,6 +5862,18 @@
             ],
             "title": "Refund"
           },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the supplier says this fare can be refunded (fees may apply). Omitted when it doesn't say; `refund` holds the rule's own words.",
+            "title": "Refundable"
+          },
           "selling_price": {
             "anyOf": [
               {
