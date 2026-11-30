@@ -315,9 +315,11 @@ class SaleList(BaseModel):
 
 @router.get("/ticket-sales", response_model=SaleList)
 async def list_sales(viewer: Annotated[BackOfficeUser, Depends(require_back_office)],
-                     state: Literal["confirmed", "pending", "rejected", "reversed"] | None = None) -> SaleList:
-    """Finance sees every entry; other staff see only the ones they submitted. Deleted entries are never listed."""
-    items = await run_in_threadpool(lambda: ops.list_sales(state=state, limit=200))
+                     state: Literal["confirmed", "pending", "rejected", "reversed", "voided"] | None = None) -> SaleList:
+    """Finance sees every entry; other staff see only the ones they submitted. Voided entries are listed only with
+    state=voided (stored as "deleted")."""
+    stored = "deleted" if state == "voided" else state
+    items = await run_in_threadpool(lambda: ops.list_sales(state=stored, limit=200))
     if not _is_finance(viewer):
         items = [s for s in items if s.submitted_by_user_id == viewer.user_id]
     return SaleList(items=[_sale_view(s) for s in items], can_confirm=_is_finance(viewer), can_edit=viewer.role in FULL_ACCESS_ROLES)
@@ -366,11 +368,19 @@ class DeleteRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-@router.post("/ticket-sales/{sale_id}/delete", response_model=SaleView, responses={404: {}, 409: {}, 422: {}})
+@router.post("/ticket-sales/{sale_id}/void", response_model=SaleView, responses={404: {}, 409: {}, 422: {}})
+async def void_sale(viewer: Annotated[BackOfficeUser, Depends(require_super_admin)], body: DeleteRequest,
+                    sale_id: str = PathParam(max_length=36)) -> SaleView:
+    """Super Admin. Voids the entry (a reason is required): it leaves every balance but is never deleted; it is listed
+    under state=voided and the audit log keeps it as it was (ticket_sale_voided)."""
+    return _sale_view(await _call(ops.delete_sale, actor(viewer), sale_id, body.reason, "ticket_sale_voided"))
+
+
+@router.post("/ticket-sales/{sale_id}/delete", response_model=SaleView, responses={404: {}, 409: {}, 422: {}}, deprecated=True)
 async def delete_sale(viewer: Annotated[BackOfficeUser, Depends(require_super_admin)], body: DeleteRequest,
                       sale_id: str = PathParam(max_length=36)) -> SaleView:
-    """Super Admin. Takes the entry off the list and out of every balance. The record and the audit log keep it."""
-    return _sale_view(await _call(ops.delete_sale, actor(viewer), sale_id, body.reason))
+    """Kept for older pages: the same as /void."""
+    return _sale_view(await _call(ops.delete_sale, actor(viewer), sale_id, body.reason, "ticket_sale_voided"))
 
 
 class Option(BaseModel):

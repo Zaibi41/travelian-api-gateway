@@ -356,7 +356,7 @@ def _describe(r) -> tuple[str, dict[str, Any]]:
     if kind == "refund_credit":
         return (f"Refund credit #{r['refund_no']} applied to booking {r['booking_ref']}", {"refund_number": r["refund_no"]})
     if kind == "ticket_sale_reversal":
-        how = "deleted" if r["source"] == "deleted" else "reversed (corrected)"
+        how = "voided" if r["source"] == "deleted" else "reversed (corrected)"
         return (f"Ticket Sale Entry #{r['tse']} {how}" + (f": {r['reason']}" if r["reason"] else ""), {})
     if kind == "ticket_sale":
         return (f"Ticket Sale Entry #{r['tse']}" + (f" ({r['reason']})" if r["reason"] else ""), {})

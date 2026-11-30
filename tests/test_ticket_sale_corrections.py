@@ -6,7 +6,7 @@ from app.api.routes import finance_ops as routes
 from app.core.field_visibility import FULL_ACCESS_ROLES, require_super_admin
 
 PATHS = {("POST", "/admin/finance/ticket-sales/{sale_id}/correct"), ("POST", "/admin/finance/ticket-sales/{sale_id}/correct/preview"),
-         ("POST", "/admin/finance/ticket-sales/{sale_id}/delete")}
+         ("POST", "/admin/finance/ticket-sales/{sale_id}/void"), ("POST", "/admin/finance/ticket-sales/{sale_id}/delete")}
 
 
 def _dependencies(route) -> set:
@@ -33,3 +33,34 @@ def test_correction_needs_a_reason():
     with pytest.raises(ValueError):
         routes.CorrectionRequest(**body)
     assert routes.CorrectionRequest(**body, reason="Typo").to_input().passenger_name == "A"
+
+
+@pytest.mark.parametrize("path", ["void", "delete"])
+def test_void_and_the_old_delete_path_both_void_with_the_reason(monkeypatch, path):
+    import asyncio
+
+    calls = []
+
+    async def call(function, *args):
+        calls.append(args[1:])
+
+    monkeypatch.setattr(routes, "_call", call)
+    monkeypatch.setattr(routes, "_sale_view", lambda sale: sale)
+    monkeypatch.setattr(routes, "actor", lambda viewer: viewer)
+    endpoint = next(r for r in routes.router.routes if r.path.endswith("/{sale_id}/" + path)).endpoint
+    asyncio.run(endpoint(viewer=None, body=routes.DeleteRequest(reason="Entered twice"), sale_id="s1"))
+    assert calls == [("s1", "Entered twice", "ticket_sale_voided")]
+
+
+def test_voided_is_the_stored_deleted_state_and_staff_see_only_their_own(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    asked = []
+    mine, other = SimpleNamespace(submitted_by_user_id="u1"), SimpleNamespace(submitted_by_user_id="u2")
+    monkeypatch.setattr(routes.ops, "list_sales", lambda state, limit: asked.append(state) or [mine, other])
+    monkeypatch.setattr(routes, "_sale_view", lambda sale: sale)
+    monkeypatch.setattr(routes, "_is_finance", lambda viewer: False)
+    monkeypatch.setattr(routes, "SaleList", lambda **kw: kw)
+    answer = asyncio.run(routes.list_sales(viewer=SimpleNamespace(user_id="u1", role="staff"), state="voided"))
+    assert asked == ["deleted"] and answer["items"] == [mine]
