@@ -6550,8 +6550,29 @@
             "title": "Amount Minor",
             "type": "integer"
           },
+          "channel": {
+            "default": "both",
+            "description": "b2c: the website and Travelian staff; b2b: agency users; both.",
+            "enum": [
+              "b2c",
+              "b2b",
+              "both"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "product": {
+            "default": "flights",
+            "description": "Flights, or group fares.",
+            "enum": [
+              "flights",
+              "groups"
+            ],
+            "title": "Product",
             "type": "string"
           },
           "source": {
@@ -6571,7 +6592,10 @@
             "enum": [
               "southair",
               "sooperfare",
-              "kyte"
+              "kyte",
+              "dhillu_sahi",
+              "skypass",
+              "al_haider"
             ],
             "title": "Supplier",
             "type": "string"
@@ -6616,6 +6640,27 @@
             "title": "Amount Minor",
             "type": "integer"
           },
+          "channel": {
+            "default": "both",
+            "description": "b2c: the website and Travelian staff; b2b: agency users; both.",
+            "enum": [
+              "b2c",
+              "b2b",
+              "both"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "product": {
+            "default": "flights",
+            "description": "Flights, or group fares.",
+            "enum": [
+              "flights",
+              "groups"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
           "source": {
             "anyOf": [
               {
@@ -6633,7 +6678,10 @@
             "enum": [
               "southair",
               "sooperfare",
-              "kyte"
+              "kyte",
+              "dhillu_sahi",
+              "skypass",
+              "al_haider"
             ],
             "title": "Supplier",
             "type": "string"
@@ -6817,13 +6865,25 @@
             "enum": [
               "southair",
               "sooperfare",
-              "kyte"
+              "kyte",
+              "dhillu_sahi",
+              "skypass",
+              "al_haider"
             ],
             "title": "Code",
             "type": "string"
           },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "product": {
+            "default": "flights",
+            "enum": [
+              "flights",
+              "groups"
+            ],
+            "title": "Product",
             "type": "string"
           },
           "sources": {
@@ -28954,7 +29014,7 @@
         ]
       },
       "post": {
-        "description": "One rule per supplier, source and airline (409 if it exists). Applies to new searches within seconds.",
+        "description": "One rule per product, supplier, source, airline and channel (409 if it exists). Applies to new searches within seconds.",
         "operationId": "create_rule_v1_admin_flight_pricing_rules_post",
         "requestBody": {
           "content": {

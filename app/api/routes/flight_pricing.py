@@ -14,7 +14,8 @@ from app.core.field_visibility import BackOfficeUser, require_super_admin
 from app.db import flight_pricing_rules as store
 from app.schemas.flight_pricing import (DeletedFlightPricingRule, FlightPricingRule, FlightPricingRuleInput, FlightPricingRuleList, FlightSupplier,
                                         FlightSupplierList, SupplierSource)
-from app.services import flight_pricing_rules as rules_service, public_booking
+from app.db.finance import Actor
+from app.services import flight_pricing_rules as rules_service, public_booking, suppliers
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
 from app.vendors.flights.southair import client as southair
@@ -27,7 +28,8 @@ RuleId = Annotated[str, Path(max_length=64)]
 
 def _view(rule: store.Rule) -> FlightPricingRule:
     return FlightPricingRule(id=rule.id, supplier=rule.supplier, source=rule.source, airline_code=rule.airline_code,  # type: ignore[arg-type]
-                             amount_minor=rule.amount_minor, active=rule.active, updated_at=rule.updated_at)
+                             amount_minor=rule.amount_minor, active=rule.active, updated_at=rule.updated_at,
+                             product=rule.product, channel=rule.channel)  # type: ignore[arg-type]
 
 
 def _southair_configured() -> bool:
@@ -57,6 +59,8 @@ async def list_suppliers(_: SuperAdmin):
         FlightSupplier(code="sooperfare", name="SooperFare", status="live" if sooperfare.configured() else "not_configured",
                        sources=[SupplierSource(code=code, name=name) for code, name in store.SOOPERFARE_SOURCES.items()]),
         FlightSupplier(code="kyte", name="Kyte", status=kyte_status),
+        *(FlightSupplier(code=code, name=suppliers.BY_CODE[code].name, product="groups",  # type: ignore[arg-type]
+                         status="live" if suppliers.BY_CODE[code].configured() else "not_configured") for code in store.GROUP_SUPPLIERS),
     ])
 
 
@@ -71,10 +75,10 @@ async def list_rules(_: SuperAdmin):
 
 @router.post("/rules", response_model=FlightPricingRule, status_code=201, responses={409: {}, 422: {}})
 async def create_rule(body: FlightPricingRuleInput, viewer: SuperAdmin):
-    """One rule per supplier, source and airline (409 if it exists). Applies to new searches within seconds."""
+    """One rule per product, supplier, source, airline and channel (409 if it exists). Applies to new searches within seconds."""
     try:
-        rule = await run_in_threadpool(store.create_rule, body.supplier, body.source, body.airline_code, body.amount_minor,
-                                       body.active, viewer.user_id)
+        rule = await run_in_threadpool(lambda: store.create_rule(body.supplier, body.source, body.airline_code, body.amount_minor, body.active,
+                                                                 Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel))
     except store.RuleRefused as error:
         raise _refused(error) from None
     except SQLAlchemyError:
@@ -86,8 +90,8 @@ async def create_rule(body: FlightPricingRuleInput, viewer: SuperAdmin):
 @router.put("/rules/{rule_id}", response_model=FlightPricingRule, responses={404: {}, 409: {}, 422: {}})
 async def update_rule(rule_id: RuleId, body: FlightPricingRuleInput, viewer: SuperAdmin):
     try:
-        rule = await run_in_threadpool(store.update_rule, rule_id, body.supplier, body.source, body.airline_code,
-                                       body.amount_minor, body.active, viewer.user_id)
+        rule = await run_in_threadpool(lambda: store.update_rule(rule_id, body.supplier, body.source, body.airline_code, body.amount_minor, body.active,
+                                                                 Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel))
     except store.RuleRefused as error:
         raise _refused(error) from None
     except SQLAlchemyError:
@@ -97,9 +101,9 @@ async def update_rule(rule_id: RuleId, body: FlightPricingRuleInput, viewer: Sup
 
 
 @router.delete("/rules/{rule_id}", response_model=DeletedFlightPricingRule, responses={404: {}})
-async def delete_rule(rule_id: RuleId, _: SuperAdmin):
+async def delete_rule(rule_id: RuleId, viewer: SuperAdmin):
     try:
-        await run_in_threadpool(store.delete_rule, rule_id)
+        await run_in_threadpool(store.delete_rule, rule_id, Actor(viewer.user_id, viewer.role))
     except store.RuleRefused as error:
         raise _refused(error) from None
     except SQLAlchemyError:

@@ -97,7 +97,27 @@ def test_super_admin_only(db):
 
 def test_suppliers_list_names_sooperfares_sources(db):
     suppliers = api().get("/v1/admin/flight-pricing/suppliers").json()["suppliers"]
-    assert [s["code"] for s in suppliers] == ["southair", "sooperfare", "kyte"]
+    assert [s["code"] for s in suppliers if s["product"] == "flights"] == ["southair", "sooperfare", "kyte"]
+    assert [s["code"] for s in suppliers if s["product"] == "groups"] == ["dhillu_sahi", "skypass", "al_haider"]
     sooperfare = suppliers[1]
     assert {s["code"] for s in sooperfare["sources"]} == {"PK", "PA", "PF", "ONEAPI", "Z8", "SABRE"}
     assert suppliers[0]["sources"] == [] and suppliers[2]["sources"] == []
+
+
+def test_product_and_channel_are_part_of_the_rule_and_changes_are_audited(db):
+    client = api()
+    url = "/v1/admin/flight-pricing/rules"
+    both = client.post(url, json={"supplier": "southair", "amount_minor": 10_000}).json()
+    assert (both["product"], both["channel"]) == ("flights", "both")
+    agencies = client.post(url, json={"supplier": "southair", "amount_minor": -10_000, "channel": "b2b"})
+    assert agencies.status_code == 201  # another channel is another rule
+    assert client.post(url, json={"supplier": "southair", "amount_minor": -10_000, "channel": "b2b"}).status_code == 409
+    group = client.post(url, json={"product": "groups", "supplier": "skypass", "amount_minor": 20_000, "channel": "b2c"})
+    assert group.status_code == 201 and group.json()["product"] == "groups"
+    assert client.post(url, json={"product": "groups", "supplier": "southair", "amount_minor": 20_000}).status_code == 422
+    assert client.post(url, json={"product": "hotels", "supplier": "southair", "amount_minor": 20_000}).status_code == 422
+    assert client.put(f"{url}/{both['id']}", json={"supplier": "southair", "amount_minor": 30_000, "channel": "b2c"}).json()["channel"] == "b2c"
+    assert client.delete(f"{url}/{both['id']}").status_code == 200
+    rows = db.execute(text("SELECT action, actor_user_id, before, after FROM finance_audit_log WHERE entity_type='pricing_rule' AND entity_id=:i ORDER BY id"), {"i": both["id"]}).all()
+    assert [r[0] for r in rows] == ["pricing_rule_added", "pricing_rule_changed", "pricing_rule_deleted"]
+    assert all(r[1] == ACTOR for r in rows) and rows[1][2]["amount_minor"] == 10_000 and rows[1][3]["amount_minor"] == 30_000 and rows[2][3] is None

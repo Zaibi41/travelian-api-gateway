@@ -54,6 +54,8 @@ class FareRef:
     sf: "SfRef | None" = None
     #: Kyte fares carry `ky`: the offer (one per direction), the shopping flow's transaction id and the search prices.
     ky: "KyRef | None" = None
+    #: Who it is sold to (b2c or b2b), for the pricing rules: set by the search, the same at reprice and hold.
+    channel: str = "b2c"
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,7 @@ class SearchSession:
     nld: str
     expires_at: float
     fares: dict[str, FareRef] = field(default_factory=dict)
+    channel: str = "b2c"
 
 
 _sessions: OrderedDict[str, SearchSession] = OrderedDict()
@@ -411,7 +414,7 @@ def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], 
                         direction, f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
                         normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                         _sf_segment(direction, flight, fare), provider=SOOPERFARE,
-                        sf=SfRef(result.provider, flight.signature, fare.signature),
+                        sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel,
                     )
                     fare_views.append(_sf_fare_view(fare_id, fare, viewer, session.request.adults, passenger_counts(session.request),
                                                     session.fares[fare_id]))
@@ -497,6 +500,7 @@ def _add_kyte(session: SearchSession, flights: list[ky_normalize.Flight], transa
                 normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                 _ky_segment(flight, fare), provider=KYTE,
                 ky=KyRef(fare.offer_id, transaction_id, fare.currency, tuple(sorted(fare.each.items())), fare.total_minor),
+                channel=session.channel,
             )
             fare_views.append(_ky_fare_view(fare_id, fare, viewer, counts, session.fares[fare_id]))
         flights_by_direction[flight.direction].append((flight.departure_local or "", FlightView(
@@ -515,7 +519,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
                  kyte_factory=None) -> FlightSearchView:
     """Southair and SooperFare in parallel (D24): results merged by direction; a provider that fails doesn't hide the
     other's results ("Some results may be missing" then). SooperFare is searched only when configured."""
-    session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=_now() + SEARCH_TTL_SECONDS)
+    session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=_now() + SEARCH_TTL_SECONDS,
+                            channel=pricing_rules.channel_for(viewer.role))
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
     on = {code: stored.get(code, {}).get("enabled", True) for code in ("southair", "sooperfare", KYTE)}
@@ -564,7 +569,7 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
                 for fare in flight.fares:
                     fare_id = secrets.token_urlsafe(12)
                     session.fares[fare_id] = FareRef(direction, leg.route_key, flight.key, fare.code, fare.fare_hash, fare.adult_total,
-                                                     segment(direction, leg, flight, fare))
+                                                     segment(direction, leg, flight, fare), channel=session.channel)
                     fare_views.append(_fare_view(fare_id, fare, viewer, currency, passenger_counts(request), session.fares[fare_id]))
                 flights_by_direction[direction].append((flight.departure_local or "", FlightView(
                     id=secrets.token_urlsafe(9), airline_code=flight.airline_code, airline_name=flight.airline_name,
@@ -785,7 +790,7 @@ async def price_selection(request: FlightSearchRequest, wanted: list[FareRef], c
         if fare is None:
             raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
         fresh.append(FareRef(ref.direction, ref.route_key, ref.flight_key, fare.code, fare.fare_hash, fare.adult_total,
-                             segment(ref.direction, leg, flight, fare)))
+                             segment(ref.direction, leg, flight, fare), channel=ref.channel))
 
     fallback = await account_currency(client)
     counts = [("ADT", request.adults), ("CHD", request.children), ("INF", request.infants)]
