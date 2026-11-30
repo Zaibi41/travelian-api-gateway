@@ -377,7 +377,7 @@ def _sf_segment(direction: str, flight: sf_normalize.Flight, fare: sf_normalize.
 
 def _sf_fare_view(fare_id: str, fare: sf_normalize.Fare, viewer: BackOfficeUser, adults: int = 1,
                   counts: list[tuple[str, int]] | None = None, ref: "FareRef | None" = None) -> FareView:
-    view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(), refund=fare.refund)
+    view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(), refund=fare.refund, refundable=fare.refundable)
     each = fare.adult_each_minor
     if each is not None:
         adjust = pricing_rules.for_fare(ref, fare.currency) if ref else 0

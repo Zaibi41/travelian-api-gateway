@@ -28,6 +28,8 @@ class FareView(BaseModel):
                                                    "'7 kg + 1 pc', or 'Baggage: check with airline'.")
     baggage_detail: str | None = Field(None, description="In full words, e.g. '7 kg hand carry + 20 kg checked'.")
     refund: str | None = None
+    refundable: bool | None = Field(None, description="Whether the supplier says this fare can be refunded (fees may apply). "
+                                                      "Omitted when it doesn't say; `refund` holds the rule's own words.")
     time_limit: str | None = Field(None, description="Supplier's hold time text, e.g. '1 hours for domestic'.")
     selling_price: FlightMoney | None = Field(None, description="Per adult. Omitted when no markup is configured or the supplier sent no total.")
     total_price: FlightMoney | None = Field(None, description="Selling total of this fare for every traveler searched (adults, "

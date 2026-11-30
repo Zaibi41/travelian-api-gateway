@@ -29,6 +29,8 @@ class Fare:
     per_type: dict[str, tuple[int, int]]
     baggage: Baggage = field(default_factory=Baggage)
     refund: str | None = None
+    #: SooperFare's own is_refundable; None when it doesn't say.
+    refundable: bool | None = None
     change: str | None = None
 
     @property
@@ -107,6 +109,7 @@ def parse_fare(raw: dict) -> Fare | None:
     return Fare(ref_id=str(raw["ref_id"]), signature=str(raw["signature"]), name=str(raw.get("name") or raw.get("class") or "Fare").strip(),
                 currency=currency, per_type=per_type, baggage=from_sooperfare(raw.get("baggage_policies")),
                 refund=_policy(policies, "refund", currency) or ("Refundable (airline fees apply)" if raw.get("is_refundable") else "Non-refundable"),
+                refundable=raw["is_refundable"] if isinstance(raw.get("is_refundable"), bool) else None,
                 change=_policy(policies, "exchange", currency))
 
 
