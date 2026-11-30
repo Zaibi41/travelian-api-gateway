@@ -21,6 +21,7 @@ from app.core.field_visibility import FieldVisibility
 from app.schemas.group_ticketing import GroupInventory, GroupSource, GroupTicket
 from app.services import group_terms, supplier_logos
 from app.services.baggage import Baggage, from_group
+from app.services import suppliers
 from app.services.group_ticketing import group_ticket_id, stock_label
 
 from uuid import NAMESPACE_URL, uuid5
@@ -77,6 +78,8 @@ class GroupTicketView(BaseModel):
     ticket_type: str | int | None = None
     legs: list[GroupLegView] = Field(default_factory=list, description="Every flight, outbound then return.")
     selling_price: GroupMoney | None = Field(None, description="Per adult: listing price + markup (0 when none is set). Omitted only when the provider sent no usable price.")
+    public_label: str | None = Field(None, description="The collection name set for this group supplier (Integrations). Never the supplier's name.")
+    category: str | None = Field(None, description="The category set for this group supplier (Integrations), e.g. Umrah.")
     stock: Literal["supplier", "owned"] = Field("supplier", description="Supplier stock or Travelian-owned stock. Never names the supplier.")
     can_hold: bool = Field(False, description="Whether Hold seats can be used on this fare: its source holds seats and it has a price.")
     hold_unavailable_reason: str | None = Field(None, description="Why Hold seats is off for this fare, when it is.")
@@ -188,7 +191,7 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility) -> GroupTicket
         baggage_label=group_baggage(ticket.baggage, ticket.hand_carry).short(), baggage_detail=group_baggage(ticket.baggage, ticket.hand_carry).detail(),
         meal=meal_text(ticket.meal) or (first.meal if first else None),
         ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost),
-        stock=stock_label(ticket.vendor),
+        stock=stock_label(ticket.vendor), **suppliers.group_labels(ticket.vendor),
     )
     view.hold_unavailable_reason = hold_unavailable_reason(ticket.vendor, view.selling_price, visibility)
     view.can_hold = view.hold_unavailable_reason is None

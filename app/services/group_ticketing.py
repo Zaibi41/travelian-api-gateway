@@ -5,6 +5,7 @@ from datetime import date
 from uuid import NAMESPACE_URL, uuid5
 
 from app.schemas.group_ticketing import GroupInventory, GroupTicket
+from app.services import suppliers
 from app.services.vendor_fanout import gather_vendor_calls
 from app.vendors.group_ticketing.al_haider.inventory import fetch_inventory as fetch_al_haider_inventory
 from app.vendors.group_ticketing.al_haider.inventory import is_configured as al_haider_is_configured
@@ -70,11 +71,14 @@ def get_group_inventory_vendors() -> list[tuple[str, Callable[[], Awaitable[list
 
 
 async def fetch_all_group_inventory() -> list[GroupInventory]:
-    vendors = get_group_inventory_vendors()
+    stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
+    vendors = [(name, call) for name, call in get_group_inventory_vendors() if stored.get(name, {}).get("enabled", True)]
     if not vendors:
         raise GroupInventoryUnavailable("Group inventory is not configured")
 
-    results, issues, _ = await gather_vendor_calls(vendors, allow_empty_result=True)
+    results, issues, outcomes = await gather_vendor_calls(vendors, allow_empty_result=True)
+    for outcome in outcomes:
+        suppliers.record(outcome.vendor, outcome.status == "success", outcome.error_code)
     for vendor, groups in results.items():
         logger.info(
             "Group inventory supplier returned records",
