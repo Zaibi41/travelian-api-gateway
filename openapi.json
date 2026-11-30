@@ -8960,6 +8960,18 @@
             "title": "Can Hold",
             "type": "boolean"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The category set for this group supplier (Integrations), e.g. Umrah.",
+            "title": "Category"
+          },
           "departure_date": {
             "anyOf": [
               {
@@ -9086,6 +9098,18 @@
             ],
             "description": "Supplier PNR. Only with the supplier names permission.",
             "title": "Pnr"
+          },
+          "public_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The collection name set for this group supplier (Integrations). Never the supplier's name.",
+            "title": "Public Label"
           },
           "remaining": {
             "anyOf": [
@@ -17174,6 +17198,64 @@
         "title": "SupplierBookingView",
         "type": "object"
       },
+      "SupplierChange": {
+        "additionalProperties": false,
+        "description": "Fields left out keep their value. public_label and category: group suppliers only; empty clears them.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "public_label": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Label"
+          }
+        },
+        "title": "SupplierChange",
+        "type": "object"
+      },
       "SupplierChargeView": {
         "properties": {
           "amount": {
@@ -17262,20 +17344,44 @@
         "title": "SupplierChargeView",
         "type": "object"
       },
-      "SupplierList": {
+      "SupplierOrder": {
+        "additionalProperties": false,
         "properties": {
-          "suppliers": {
+          "codes": {
+            "description": "Every supplier of the product, in the new order.",
             "items": {
-              "$ref": "#/components/schemas/SupplierView"
+              "type": "string"
             },
-            "title": "Suppliers",
+            "maxItems": 20,
+            "title": "Codes",
             "type": "array"
+          },
+          "expected": {
+            "description": "The order shown before the change.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Expected",
+            "type": "array"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels",
+              "payments"
+            ],
+            "title": "Product",
+            "type": "string"
           }
         },
         "required": [
-          "suppliers"
+          "product",
+          "codes",
+          "expected"
         ],
-        "title": "SupplierList",
+        "title": "SupplierOrder",
         "type": "object"
       },
       "SupplierPayment": {
@@ -17564,6 +17670,148 @@
           "can_apply_credit"
         ],
         "title": "SupplierRefundView",
+        "type": "object"
+      },
+      "SupplierRow": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "configured": {
+            "description": "Its address and credentials are on the server.",
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "environment": {
+            "enum": [
+              "live",
+              "test"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failing_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failing Since"
+          },
+          "health": {
+            "description": "From its last answer in real use.",
+            "enum": [
+              "ok",
+              "failing",
+              "unknown",
+              "not_set_up"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "priority": {
+            "description": "Place among the suppliers of its product, from 1.",
+            "title": "Priority",
+            "type": "integer"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels",
+              "payments"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "public_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Label"
+          },
+          "secret": {
+            "description": "Where the credentials are kept. A name only, never a value.",
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "product",
+          "configured",
+          "enabled",
+          "priority",
+          "environment",
+          "health",
+          "secret"
+        ],
+        "title": "SupplierRow",
         "type": "object"
       },
       "SupplierSource": {
@@ -18870,6 +19118,22 @@
         "title": "WalletThresholdRequest",
         "type": "object"
       },
+      "app__api__routes__finance_ops__SupplierList": {
+        "properties": {
+          "suppliers": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierView"
+            },
+            "title": "Suppliers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "suppliers"
+        ],
+        "title": "SupplierList",
+        "type": "object"
+      },
       "app__api__routes__group_ticketing__BookingPassenger": {
         "additionalProperties": true,
         "properties": {
@@ -19128,6 +19392,22 @@
           "id_type"
         ],
         "title": "BookingPassenger",
+        "type": "object"
+      },
+      "app__schemas__suppliers__SupplierList": {
+        "properties": {
+          "suppliers": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierRow"
+            },
+            "title": "Suppliers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "suppliers"
+        ],
+        "title": "SupplierList",
         "type": "object"
       }
     },
@@ -27174,7 +27454,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SupplierList"
+                  "$ref": "#/components/schemas/app__api__routes__finance_ops__SupplierList"
                 }
               }
             },
@@ -29041,6 +29321,94 @@
         "summary": "Reset Page",
         "tags": [
           "website"
+        ]
+      }
+    },
+    "/v1/admin/suppliers": {
+      "get": {
+        "description": "Every supplier and payment gateway in the gateway, by product and priority, with its last answer.",
+        "operationId": "list_suppliers_v1_admin_suppliers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__suppliers__SupplierList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Suppliers",
+        "tags": [
+          "admin integrations"
+        ]
+      }
+    },
+    "/v1/admin/suppliers/order": {
+      "put": {
+        "description": "When two suppliers have a flight at the same time, the one higher up is listed first.",
+        "operationId": "reorder_suppliers_v1_admin_suppliers_order_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__suppliers__SupplierList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reorder Suppliers",
+        "tags": [
+          "admin integrations"
         ]
       }
     },
@@ -32193,6 +32561,70 @@
         "summary": "Download voucher",
         "tags": [
           "ratehawk supplier"
+        ]
+      }
+    },
+    "/v1/admin/suppliers/{code}": {
+      "patch": {
+        "description": "On/off, environment, and a group supplier's public label and category. Off takes it out of new searches (a payment\ngateway: out of checkout); existing bookings keep working.",
+        "operationId": "change_supplier_v1_admin_suppliers__code__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__suppliers__SupplierList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Supplier",
+        "tags": [
+          "admin integrations"
         ]
       }
     },

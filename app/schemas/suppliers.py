@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Product = Literal["flights", "groups", "hotels", "payments"]
+Environment = Literal["live", "test"]
+
+
+class SupplierRow(BaseModel):
+    code: str
+    name: str
+    product: Product
+    configured: bool = Field(description="Its address and credentials are on the server.")
+    enabled: bool
+    priority: int = Field(description="Place among the suppliers of its product, from 1.")
+    environment: Environment
+    health: Literal["ok", "failing", "unknown", "not_set_up"] = Field(description="From its last answer in real use.")
+    checked_at: datetime | None = None
+    last_ok_at: datetime | None = None
+    failing_since: datetime | None = None
+    error: str | None = None
+    secret: str = Field(description="Where the credentials are kept. A name only, never a value.")
+    public_label: str | None = None
+    category: str | None = None
+
+
+class SupplierList(BaseModel):
+    suppliers: list[SupplierRow]
+
+
+class SupplierChange(BaseModel):
+    """Fields left out keep their value. public_label and category: group suppliers only; empty clears them."""
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+    environment: Environment | None = None
+    public_label: str | None = Field(None, max_length=60)
+    category: str | None = Field(None, max_length=60)
+
+    @field_validator("public_label", "category")
+    @classmethod
+    def tidy(cls, value: str | None) -> str | None:
+        return " ".join(value.split()) or None if value is not None else None
+
+
+class SupplierOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    product: Product
+    codes: list[str] = Field(max_length=20, description="Every supplier of the product, in the new order.")
+    expected: list[str] = Field(max_length=20, description="The order shown before the change.")

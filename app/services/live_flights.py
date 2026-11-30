@@ -13,6 +13,7 @@ import re
 import secrets
 import time
 from collections import OrderedDict
+from collections.abc import Awaitable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -23,7 +24,7 @@ from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FareView, FlightMoney, PassengerPrice, FlightSearchView, FlightView, JourneyView, ProviderStatus, SegmentView
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairClient, SouthairError, SouthairNotConfigured, configured_client
-from app.services import baggage, restricted_airlines
+from app.services import baggage, restricted_airlines, suppliers
 from app.services import flight_pricing_rules as pricing_rules
 from app.vendors.flights.sooperfare import client as sooperfare
 from app.vendors.flights.sooperfare import normalize as sf_normalize
@@ -506,26 +507,49 @@ def _add_kyte(session: SearchSession, flights: list[ky_normalize.Flight], transa
         )))
 
 
+def _error_code(error: BaseException) -> str:
+    return "timeout" if isinstance(error, TimeoutError) else str(getattr(error, "error_code", type(error).__name__))
+
+
 async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None,
                  kyte_factory=None) -> FlightSearchView:
     """Southair and SooperFare in parallel (D24): results merged by direction; a provider that fails doesn't hide the
     other's results ("Some results may be missing" then). SooperFare is searched only when configured."""
     session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=_now() + SEARCH_TTL_SECONDS)
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
-    use_sooperfare = sooperfare.configured() or sooperfare_factory is not None
-    tasks = [_southair_part(request, client_factory)]
+    stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
+    on = {code: stored.get(code, {}).get("enabled", True) for code in ("southair", "sooperfare", KYTE)}
+    use_southair = on["southair"]
+    use_sooperfare = on["sooperfare"] and (sooperfare.configured() or sooperfare_factory is not None)
+    tasks: dict[str, Awaitable] = {}
+    if use_southair:
+        tasks["southair"] = _southair_part(request, client_factory)
     if use_sooperfare:
-        tasks.append(asyncio.wait_for(sooperfare_results(request, sooperfare_factory), SOOPERFARE_SEARCH_SECONDS))
+        tasks["sooperfare"] = asyncio.wait_for(sooperfare_results(request, sooperfare_factory), SOOPERFARE_SEARCH_SECONDS)
     # Website searches see Kyte only with KYTE_PUBLIC_ENABLED (sandbox fares are never shown to customers).
-    use_kyte = kyte_factory is not None or (kyte.configured() and (viewer.role != "website" or settings.kyte_public_enabled))
+    use_kyte = on[KYTE] and (kyte_factory is not None or (kyte.configured() and (viewer.role != "website" or settings.kyte_public_enabled)))
     if use_kyte:
-        tasks.append(asyncio.wait_for(kyte_results(request, kyte_factory), KYTE_SEARCH_SECONDS))
-    outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+        tasks[KYTE] = asyncio.wait_for(kyte_results(request, kyte_factory), KYTE_SEARCH_SECONDS)
+    outcomes = dict(zip(tasks, await asyncio.gather(*tasks.values(), return_exceptions=True)))
+    for code, outcome in outcomes.items():
+        if not isinstance(outcome, SouthairNotConfigured):
+            failed = isinstance(outcome, BaseException)
+            suppliers.record(code, not failed, _error_code(outcome) if failed else None)
 
     providers: list[ProviderStatus] = []
     flights_by_direction: dict[str, list[tuple[str, FlightView]]] = {"outbound": [], "return": []}
-    southair = outcomes[0]
-    if isinstance(southair, SouthairNotConfigured):
+    ranks: dict[int, int] = {}  # flights at the same time: the supplier higher up in Integrations is listed first
+
+    def ranked(code: str) -> None:
+        place = suppliers.rank(code, stored)
+        for items in flights_by_direction.values():
+            for _, item in items:
+                ranks.setdefault(id(item), place)
+
+    southair = outcomes.get("southair")
+    if not use_southair:
+        pass
+    elif isinstance(southair, SouthairNotConfigured):
         providers.append(ProviderStatus(name=NAME, status="not_configured"))
     elif isinstance(southair, BaseException):
         logger.warning("Flight search failed", extra={"error_code": getattr(southair, "error_code", type(southair).__name__)})
@@ -549,16 +573,18 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
                     segments=segment_views(flight.segments), fares=fare_views,
                 )))
         providers.append(ProviderStatus(name=NAME, status="responded"))
+        ranked("southair")
     if use_sooperfare:
-        sf = outcomes[1]
+        sf = outcomes["sooperfare"]
         if isinstance(sf, BaseException):
             logger.warning("SooperFare search failed", extra={"error_code": getattr(sf, "error_code", type(sf).__name__)})
             providers.append(ProviderStatus(name=sooperfare.NAME, status="failed"))
         else:
             _add_sooperfare(session, sf, viewer, flights_by_direction)
             providers.append(ProviderStatus(name=sooperfare.NAME, status="responded"))
+            ranked("sooperfare")
     if use_kyte:
-        ky = outcomes[-1]
+        ky = outcomes[KYTE]
         if isinstance(ky, BaseException):
             logger.warning("Kyte search failed", extra={"error_code": getattr(ky, "error_code", type(ky).__name__)})
             providers.append(ProviderStatus(name=kyte.NAME, status="failed"))
@@ -566,6 +592,7 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
             ky_flights, transaction_id = ky
             _add_kyte(session, ky_flights, transaction_id, viewer, flights_by_direction)
             providers.append(ProviderStatus(name=kyte.NAME, status="responded"))
+            ranked(KYTE)
 
     for _, flight_view in (item for items in flights_by_direction.values() for item in items):
         for fare_view in flight_view.fares:
@@ -578,7 +605,7 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     for direction, origin, destination in (("outbound", request.origin, request.destination), ("return", request.destination, request.origin)):
         if direction == "return" and not request.return_date:
             continue
-        flights = [view for _, view in sorted(flights_by_direction[direction], key=lambda item: item[0])]
+        flights = [view for _, view in sorted(flights_by_direction[direction], key=lambda item: (item[0], ranks.get(id(item[1]), 0)))]
         journeys.append(JourneyView(direction=direction, origin=origin, destination=destination, flights=flights))
     _store(session)
     partial = any(p.status == "failed" for p in providers) and any(p.status == "responded" for p in providers)
