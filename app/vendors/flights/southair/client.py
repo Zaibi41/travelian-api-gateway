@@ -44,6 +44,10 @@ class SouthairNotConfigured(SouthairError):
         super().__init__("not_configured", "The flight supplier is not configured.")
 
 
+#: Southair's answer to a search for a route it doesn't fly (HTTP 400; read live 30 Nov 2026 on every international route).
+SECTOR_NOT_SERVED = "messages.flight.sector_not_valid_found"
+
+
 def supplier_date(value: date) -> str:
     return value.strftime("%d-%m-%Y")
 
@@ -137,6 +141,8 @@ class SouthairClient:
             status, body = await self._raw_post(path, data, token)
         if not isinstance(body, dict) or status >= 300 or int(body.get("status_code") or 0) != 200:
             supplier_status = body.get("status_code") if isinstance(body, dict) else None
+            if operation == "search" and isinstance(body, dict) and str(body.get("message") or "").startswith(SECTOR_NOT_SERVED):
+                raise SouthairError("sector_not_served", "The flight supplier doesn't fly this route.", status=status)
             logger.warning("Southair %s returned an error", operation, extra={"status": status, "supplier_status": supplier_status})
             raise SouthairError(f"{operation}_failed", f"The flight supplier couldn't complete the {operation}.", status=status)
         data_out = body.get("data")
