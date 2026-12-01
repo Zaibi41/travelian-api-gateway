@@ -72,6 +72,7 @@ class KyRef:
     currency: str
     each: tuple[tuple[str, int], ...]  # supplier price per passenger type at search, minor units
     total_minor: int
+    passengers: tuple[tuple[str, str], ...] = ()  # Kyte's passenger ids for this offer, in order
 
 
 @dataclass
@@ -515,8 +516,9 @@ def _ky_segment(flight: ky_normalize.Flight, fare: ky_normalize.Fare) -> dict:
 
 def _ky_fare_view(fare_id: str, fare: ky_normalize.Fare, viewer: BackOfficeUser, counts: list[tuple[str, int]],
                   ref: "FareRef | None" = None) -> FareView:
-    # Kyte fares are requests until Kyte booking is wired in: no supplier hold, staff confirm and book.
-    view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(), booking_mode="request")
+    # Kyte fares are requests (staff confirm and book) unless Kyte booking is on, which is for back-office staff only.
+    view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(),
+                    booking_mode="hold" if can_book(viewer, KYTE) else "request")
     each = fare.adult_each_minor
     if each is not None:
         adjust = pricing_rules.for_fare(ref, fare.currency) if ref else 0
@@ -544,7 +546,7 @@ def _add_kyte(session: SearchSession, flights: list[ky_normalize.Flight], transa
                 flight.direction, f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
                 normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                 _ky_segment(flight, fare), provider=KYTE,
-                ky=KyRef(fare.offer_id, transaction_id, fare.currency, tuple(sorted(fare.each.items())), fare.total_minor),
+                ky=KyRef(fare.offer_id, transaction_id, fare.currency, tuple(sorted(fare.each.items())), fare.total_minor, fare.passengers),
                 channel=session.channel,
             )
             fare_views.append(_ky_fare_view(fare_id, fare, viewer, counts, session.fares[fare_id]))
@@ -915,7 +917,7 @@ def price_change_allowed(old_total: int | None, new_total: int) -> bool:
 
 def booking_enabled(provider: str) -> bool:
     if provider == KYTE:
-        return False  # Kyte fares are requests: staff confirm and book (Kyte booking and payment come next)
+        return settings.kyte_booking_enabled and kyte.sandbox()  # paying Kyte isn't built: test bookings only
     return settings.sooperfare_booking_enabled if provider == SOOPERFARE else settings.southair_booking_enabled
 
 
@@ -1031,7 +1033,7 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         old_total=FlightMoney(amount_minor=old_total, currency=currency) if old_total is not None else None,
         passengers=[PassengerPrice(type=kind, count=number, selling_each=FlightMoney(amount_minor=selling, currency=currency)) for kind, number, _, selling in passengers],
         price_changed=price_changed, booking_enabled=can_book(viewer, provider) and not restricted,
-        booking_mode="request" if restricted or provider == KYTE else "hold",
+        booking_mode="request" if restricted or (provider == KYTE and not can_book(viewer, KYTE)) else "hold",
     )
     old_each = (sell(sum(to_minor(r.adult_total.value) for r in wanted), adjust)  # type: ignore[union-attr]
                 if all(r.adult_total for r in wanted) else None)

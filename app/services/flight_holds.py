@@ -25,7 +25,7 @@ from app.db import saved_people, supplier_bookings
 from app.schemas.customer_card import ContactError
 from app.schemas.live_flights import IDENTITY_FIELDS, FlightMoney, HoldContact, HoldPassenger, HoldRequest, HoldView
 from app.schemas.saved_people import SaveOutcomeView
-from app.services import duplicate_bookings, live_flights, notifications, restricted_airlines, sooperfare_holds
+from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds
 from app.services.live_flights import RepriceError, get_quote, price_selection, sell
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairError, configured_client
@@ -323,14 +323,16 @@ async def no_double_booking(request: HoldRequest, viewer: BackOfficeUser, search
         raise HoldError(error.status, error.message, code=error.code) from None
 
 
-async def hold(request: HoldRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None, into: str | None = None) -> HoldView:
+async def hold(request: HoldRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None, into: str | None = None,
+               kyte_factory=None) -> HoldView:
     """into: re-hold the same fare for this existing (paid) booking instead of creating a new one (app.services.flight_payments)."""
     with ExitStack() as stack:
-        return await _hold(request, viewer, client_factory, sooperfare_factory, into, stack)
+        return await _hold(request, viewer, client_factory, sooperfare_factory, into, stack, kyte_factory)
 
 
-async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, sooperfare_factory, into: str | None, stack: ExitStack) -> HoldView:
-    if not (settings.southair_booking_enabled or settings.sooperfare_booking_enabled):
+async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, sooperfare_factory, into: str | None, stack: ExitStack,
+                kyte_factory=None) -> HoldView:
+    if not (settings.southair_booking_enabled or settings.sooperfare_booking_enabled or live_flights.booking_enabled(live_flights.KYTE)):
         raise HoldError(409, "Booking is turned off. Nothing was booked.", code="booking_off")
     if viewer.role not in BACK_OFFICE_ROLES and viewer.role != WEBSITE_ROLE:
         raise HoldError(403, "Only back-office users can place holds.", code="not_allowed")
@@ -341,7 +343,7 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
         # D32: never an automated supplier hold for a restricted airline, however it is asked for.
         raise HoldError(409, "This airline is booked by Travelian's team only. Nothing was held: send a request to book, and our team "
                              "will confirm the fare and payment with the customer.", code="restricted_airline")
-    if not live_flights.booking_enabled(quote.provider):
+    if not live_flights.booking_enabled(quote.provider) or (quote.provider == live_flights.KYTE and not live_flights.can_book(viewer, quote.provider)):
         raise HoldError(409, "Booking is turned off for this fare. Nothing was booked.", code="booking_off")
     if quote.price_changed and not request.accept_price_change:
         raise HoldError(409, f"The price changed to {live_flights.money_text(quote.selling_total_minor, quote.currency)}. "
@@ -379,6 +381,9 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
         if not into:
             await duplicate_bookings.flag(view.booking_id, flags, viewer=viewer, actor=actor(viewer), passenger=_lead_name(request))
         return view
+
+    if quote.provider == live_flights.KYTE:
+        return await kyte_holds.hold(request, viewer, quote, card=card, owner=owner, links=links, warnings=warnings, factory=kyte_factory)
 
     client = (client_factory or configured_client)()
     # 1. Fresh reprice: the supplier total must still match what the user confirmed.
