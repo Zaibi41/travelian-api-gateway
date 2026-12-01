@@ -78,6 +78,9 @@ def test_anything_unexpected_before_paying_pays_nothing(before, code):
 
 @pytest.mark.parametrize("pay, after, result", [
     (AsyncMock(side_effect=kyte.KyteError("payment_failed", status=400)), UNPAID, "not_issued"),
+    *[(AsyncMock(side_effect=kyte.KyteError("payment_failed", status=code)), UNPAID, "unknown") for code in (200, 302, 408, 409, 429, 500, 502, 504)],
+    (AsyncMock(side_effect=kyte.KyteError("unauthorized", status=403)), UNPAID, "unknown"),
+    (AsyncMock(side_effect=kyte.KyteError("payment_failed", status=400)), {**UNPAID, "currentBalance": 0}, "unknown"),
     (AsyncMock(return_value={"status": "error"}), UNPAID, "not_issued"),  # Kyte: the payment failed (read live, easyJet)
     (AsyncMock(side_effect=kyte.KyteError("timeout")), UNPAID, "unknown"),  # may still go through: never offered again
     (AsyncMock(side_effect=kyte.KyteError("timeout")), TICKETED, "issued"),
@@ -110,6 +113,17 @@ def test_the_client_itself_refuses_any_other_address(base, configured):
     assert error.value.error_code == "sandbox_only" and sent == []
 
 
+async def _verify_direct(fake):
+    with patch.object(settings, "kyte_base_url", kyte.SANDBOX_URL):
+        return await issuance._verify_kyte(ADMIN, TARGET, lambda: fake)
+
+
+def test_the_check_before_paying_reads_the_airline_not_a_cached_copy():
+    fake = client(UNPAID, TICKETED)
+    run(fake)
+    assert all(call.kwargs["refresh"] is True for call in fake.retrieve.await_args_list)
+
+
 def test_check_with_supplier_only_reads():
     unknown = replace(TARGET, issuance_status="unknown")
     fake = client(TICKETED)
@@ -117,6 +131,11 @@ def test_check_with_supplier_only_reads():
     assert outcome.result == "issued" and issued.call_args.kwargs["pnr"] == "X9VLHP" and fake.pay_on_sandbox.await_count == 0
     outcome, _, _ = run(client(UNPAID), unknown, call=issuance.verify)
     assert outcome.result == "unknown"
+    with patch.object(store, "mark_unknown") as mark, patch.object(store, "log_check") as log:
+        for state, result in ((UNPAID, "not_issued"), ({**UNPAID, "currentBalance": 0}, "unknown"), ({**UNPAID, "status": "expired"}, "unknown")):
+            outcome = asyncio.run(_verify_direct(client(state)))
+            assert outcome.result == result
+    assert log.call_count == 1 and mark.call_count == 2
 
 
 def test_only_the_time_limit_counts_for_a_sandbox_booking():

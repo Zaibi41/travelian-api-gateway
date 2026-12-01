@@ -522,6 +522,14 @@ async def _verify_sooperfare(reference: str, viewer: BackOfficeUser, target: sto
                                          "then press Check with supplier again or resolve it with a reason.")
 
 
+def _kyte_unpaid(booking: dict, target: store.Target) -> bool:
+    """Kyte's record says the booking stands, isn't ticketed and the whole cost is still owed."""
+    from app.services import kyte_holds
+
+    return (booking.get("status") == "valid" and booking.get("ticketStatus") == "notTicketed" and target.supplier_cost_minor is not None
+            and kyte_holds.balance(booking) == (target.supplier_cost_minor, target.currency))
+
+
 def _kyte_issued(pnr: str, sandbox: bool) -> str:
     return f"Test ticket issued, PNR {pnr}. It isn't a real ticket." if sandbox else f"Ticket issued, PNR {pnr}."
 
@@ -551,10 +559,10 @@ async def _issue_kyte(reference: str, viewer: BackOfficeUser, loaded: store.Targ
         raise IssuanceRefused(status, REASONS[code], code)
 
     try:
-        before = await client.retrieve(target.supplier_ref, transaction_id=flow)
+        before = await client.retrieve(target.supplier_ref, transaction_id=flow, refresh=True)
     except kyte.KyteError:
         await abort(502, "kyte_check_failed")
-    if before.get("status") != "valid" or before.get("ticketStatus") != "notTicketed" or kyte_holds.balance(before) != (target.supplier_cost_minor, target.currency):
+    if not _kyte_unpaid(before, target):
         await abort(409, "kyte_not_payable")
     method = settings.kyte_payment_method
     card = kyte_holds.card_for(before, target.kyte_payer) if sandbox else None
@@ -562,15 +570,17 @@ async def _issue_kyte(reference: str, viewer: BackOfficeUser, loaded: store.Targ
         await abort(409, "kyte_no_card")
     if not sandbox and method not in (before.get("acceptedPaymentMethods") or []):
         await abort(409, "kyte_no_method")
-    answer = None
+    refused = False  # a definite refusal: Kyte answered that the payment failed, or that the request is invalid
     try:
         if sandbox:
             answer = await client.pay_on_sandbox(target.supplier_ref, card, before["currentBalance"], transaction_id=flow)
         else:
             answer = await client.pay_from_account(target.supplier_ref, method, before["currentBalance"], transaction_id=flow)
         said = str(answer.get("status") or "no status")
+        refused = said == "error"
     except kyte.KyteError as error:
         said = error.error_code
+        refused = said == "payment_failed" and error.status in (400, 402, 422)
     except Exception:  # noqa: BLE001 - any failure after sending is unclear, never a retry
         said = "unexpected"
     try:
@@ -585,8 +595,7 @@ async def _issue_kyte(reference: str, viewer: BackOfficeUser, loaded: store.Targ
                                                           {"supplier_answer": said, "pnr": pnr, "sandbox": sandbox}, kept, pnr=pnr))
         return Outcome("issued", "issued", _kyte_issued(pnr, sandbox), tickets)
     # Only a refusal that leaves the booking unpaid may be tried again.
-    if said in ("payment_failed", "error") and after.get("status") == "valid" and after.get("ticketStatus") == "notTicketed" \
-            and after.get("currentBalance") == before["currentBalance"]:
+    if refused and _kyte_unpaid(after, target):
         await run_in_threadpool(store.release, target, viewer.user_id, previous, "issuance_failed", {"supplier_error": "not_ok"}, kept)
         return Outcome("not_issued", previous, "The payment was refused and nothing was paid. You can try again.")
     await run_in_threadpool(store.release, target, viewer.user_id, "unknown", "issuance_unknown",
@@ -613,9 +622,12 @@ async def _verify_kyte(viewer: BackOfficeUser, target: store.Target, factory=Non
         await run_in_threadpool(lambda: store.mark_issued(target, viewer.user_id, tickets, "issuance_verified",
                                                           {"outcome": "issued", "pnr": pnr, "sandbox": target.sandbox}, None, (previous,), pnr=pnr))
         return Outcome("issued", "issued", _kyte_issued(pnr, target.sandbox), tickets)
-    if previous != "unknown":
+    if previous != "unknown" and _kyte_unpaid(state, target):
         await run_in_threadpool(store.log_check, target, viewer.user_id, {"outcome": "not_issued", "pnr_status": state.get("ticketStatus")})
-        return Outcome("not_issued", previous, "The supplier shows no ticket. You can try again.")
+        return Outcome("not_issued", previous, "The supplier shows no ticket and nothing paid. You can try again.")
+    if previous != "unknown":
+        await run_in_threadpool(store.mark_unknown, target, viewer.user_id,
+                                {"reason_code": "kyte_unclear", "pnr_status": state.get("ticketStatus")}, (previous,))
     return Outcome("unknown", "unknown", "The supplier doesn't show a ticket yet. Check again, or mark it as not issued with a reason.")
 
 
