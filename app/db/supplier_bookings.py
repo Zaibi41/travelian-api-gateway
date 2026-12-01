@@ -195,7 +195,7 @@ def replace_hold(reference: str, *, provider: str, pnr: str, supplier_ref: str, 
     return reference
 
 
-def save_hold(*, provider: str, pnr: str, supplier_ref: str, hold_expires_at: datetime | None, currency: str,
+def save_hold(*, provider: str, pnr: str | None, supplier_ref: str, hold_expires_at: datetime | None, currency: str,
               selling_total_minor: int, supplier_total_minor: int, supplier_response: dict[str, Any],
               actor_user_id: str, audit: dict[str, Any],
               customer: CustomerRecord | None = None, travelers: list[TravelerRecord] | None = None,

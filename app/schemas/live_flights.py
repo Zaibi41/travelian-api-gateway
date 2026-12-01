@@ -225,7 +225,7 @@ class HoldRequest(BaseModel):
 
 class HoldView(BaseModel):
     booking_id: str = Field(description="Travelian reference, e.g. TRV-AB12CD.")
-    pnr: str
+    pnr: str | None = Field(None, description="The airline's PNR. Absent while the supplier gives none (Kyte, until the booking is paid).")
     time_limit: datetime | None = Field(None, description="The hold expires then unless ticketed. There is no cancel call.")
     selling_total: FlightMoney
     supplier_cost: FlightMoney | None = Field(None, description="The airline's cost total. Only with the cost and margin permission.")

@@ -40,6 +40,8 @@ class Fare:
     each: dict[str, int]
     total_minor: int
     expiration: str | None = None
+    #: Kyte's passenger ids for this offer, in order: (("ADT", "1"), ...). A booking must use them.
+    passengers: tuple[tuple[str, str], ...] = ()
     baggage: Baggage = field(default_factory=Baggage)
 
     @property
@@ -102,11 +104,13 @@ def _fare(offer: dict) -> Fare | None:
     if not code or total is None:
         return None
     each: dict[str, int] = {}
+    ids: list[tuple[str, str]] = []
     for passenger in offer.get("passengers") or []:
         kind = TYPES.get(str(passenger.get("type") or ""))
         price = to_minor(passenger.get("price"), decimals)
         if kind is None or price is None:
             return None  # a passenger we can't price: the offer is left out rather than guessed
+        ids.append((kind, str(passenger.get("id") or "")))
         if kind in each and each[kind] != price:
             each[kind] = max(each[kind], price)  # the same type priced differently (e.g. teen vs adult): the higher price
         else:
@@ -114,7 +118,7 @@ def _fare(offer: dict) -> Fare | None:
     names = [str(f.get("name")).strip() for f in (offer.get("fares") or {}).values() if isinstance(f, dict) and f.get("name")]
     name = " / ".join(dict.fromkeys(names)) or "Fare"
     return Fare(offer_id=str(offer["id"]), name=name, currency=str(code).upper(), each=each, total_minor=total,
-                expiration=offer.get("expiration"))
+                expiration=offer.get("expiration"), passengers=tuple(ids))
 
 
 def _direction(leg: dict, origin: str, destination: str) -> str | None:

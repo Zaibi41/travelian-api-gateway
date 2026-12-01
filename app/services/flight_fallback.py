@@ -55,6 +55,8 @@ async def hold_status(target: store.Target, now: datetime, client_factory=None, 
                 return "unclear", "SooperFare's booking list doesn't show this booking"
             status = str(record.get("reservation_status") or "")
             return ("active", "SooperFare shows it active") if status == "active" else ("lost", f"SooperFare shows it '{status or 'unknown'}'")
+        if provider == "kyte":
+            return "unclear", "Kyte bookings aren't checked automatically"
         from app.vendors.flights.southair import normalize
         from app.vendors.flights.southair.client import configured_client
 

@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     kyte_timeout_seconds: float = Field(25.0, gt=0, le=60)
     # Website searches include Kyte only with this on (default: back-office searches only, e.g. while on the sandbox).
     kyte_public_enabled: bool = False
+    # Staff can book Kyte fares (Book Flights, no payment). Only on Kyte's sandbox: a test booking, no real seat. Paying a
+    # booking (and so the PNR and tickets) isn't built, so on any other address booking stays off whatever this says.
+    kyte_booking_enabled: bool = False
     # SooperFare (airline aggregator: Airblue, AirSial, PIA, Fly Jinnah, ...). Calls go out from the static IP it whitelists.
     sooperfare_base_url: str | None = None
     sooperfare_username: str | None = None
