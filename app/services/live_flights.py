@@ -275,6 +275,9 @@ def segment_views(segments) -> list[SegmentView]:
     rows = [dict(row) for row in segments or []]
     if not rows or not all(row.get("origin") and row.get("destination") for row in rows):
         return []
+    # The supplier's own name for an airline code: SooperFare names a segment's airline only as its operating airline.
+    names = {_airline_code(row.get(code)): _name(row.get(name)) for code, name in (("operating", "operating_name"), ("airline_code", "airline_name"))
+             for row in rows if _airline_code(row.get(code)) and _name(row.get(name))}
     views = []
     for index, row in enumerate(rows):
         layover = _gap_minutes(rows[index - 1].get("arrival_local"), row.get("departure_local")) if index else None
@@ -283,7 +286,7 @@ def segment_views(segments) -> list[SegmentView]:
         operating = _airline_code(row.get("operating"))
         codeshare = bool(operating and operating != code)
         views.append(SegmentView(
-            flight_number=row.get("flight_number") or None, airline_code=code, airline_name=_name(row.get("airline_name")),
+            flight_number=row.get("flight_number") or None, airline_code=code, airline_name=_name(row.get("airline_name")) or names.get(code),
             operating_code=operating if codeshare else None, operating_name=_name(row.get("operating_name")) if codeshare else None,
             origin=str(row["origin"]).upper(), destination=str(row["destination"]).upper(),
             departure_local=row.get("departure_local"), arrival_local=row.get("arrival_local"),

@@ -121,6 +121,10 @@ def parse_fare(raw: dict) -> Fare | None:
                 change=_policy(policies, "exchange", currency))
 
 
+def _carrier_name(carrier: dict) -> str | None:
+    return AIRLINE_NAMES.get(str(carrier.get("iata") or ""), carrier.get("name"))
+
+
 def parse_flight(raw: dict) -> Flight | None:
     segments = raw.get("segments") or []
     carrier = raw.get("marketing_carrier") or {}
@@ -132,13 +136,13 @@ def parse_flight(raw: dict) -> Flight | None:
     return Flight(
         ref_id=str(raw["ref_id"]), signature=str(raw["signature"]),
         origin=str((raw.get("from") or {}).get("iata") or ""), destination=str((raw.get("to") or {}).get("iata") or ""),
-        airline_code=carrier.get("iata"), airline_name=AIRLINE_NAMES.get(str(carrier.get("iata") or ""), carrier.get("name")), logo=carrier.get("logo"),
+        airline_code=carrier.get("iata"), airline_name=_carrier_name(carrier), logo=carrier.get("logo"),
         flight_number=" / ".join(numbers) or None, departure_local=_local(raw.get("departure_at")), arrival_local=_local(raw.get("arrival_at")),
         duration_minutes=raw.get("travel_time") if isinstance(raw.get("travel_time"), int) else None,
         stops=max(len(segments) - 1, 0), stop_cities=stops,
         segments=[{"flight_number": s.get("flight_number"), "operating": (s.get("operating_carrier") or {}).get("iata"),
-                   "operating_name": (s.get("operating_carrier") or {}).get("name"),
-                   "airline_code": (s.get("marketing_carrier") or {}).get("iata"), "airline_name": (s.get("marketing_carrier") or {}).get("name"),
+                   "operating_name": _carrier_name(s.get("operating_carrier") or {}),
+                   "airline_code": (s.get("marketing_carrier") or {}).get("iata"), "airline_name": _carrier_name(s.get("marketing_carrier") or {}),
                    "origin": (s.get("from") or {}).get("iata"),
                    "destination": (s.get("to") or {}).get("iata"), "departure_local": _local(s.get("departure_at")),
                    "arrival_local": _local(s.get("arrival_at")),
