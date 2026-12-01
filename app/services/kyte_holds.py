@@ -1,13 +1,14 @@
-"""Kyte booking (Book Flights), back-office staff on Kyte's sandbox only: a test booking, no real seat.
+"""Kyte booking (Book Flights) for back-office staff. On Kyte's sandbox it is a test booking with no real seat; with the
+live address and KYTE_LIVE_BOOKING_ENABLED it is a real one (the same steps).
 
 1. Fresh price check (Offer Details): the offer totals must still be exactly the priced ones, and the selling total the
    one the user confirmed.
 2. Book Flights, never retried. Read live on the sandbox on 2 December 2026 (IndiGo, British Airways, easyJet): the answer
    has id, status "valid", ticketStatus "notTicketed", totalCost, currency and ticketTimeLimit, and no PNR: Kyte gives the
-   PNR (and tickets) only once the booking is paid, which isn't built.
+   PNR (and tickets) only once the booking is paid (app.services.issuance._issue_kyte, with a test card).
 3. The booked total must equal the priced total; otherwise nothing is saved (an unpaid booking lapses by itself).
-4. Saved held, unpaid, not issued, without a PNR, as a test booking (is_test; supplier_response.sandbox): no payment can be
-   recorded on it (app.db.booking_payments, app.db.public_bookings). No notification is sent: nobody should act on a test booking.
+4. Saved held, unpaid, not issued, without a PNR. On the sandbox as a test booking (is_test; supplier_response.sandbox): no
+   payment can be recorded on it (app.db.booking_payments) and no notification is sent.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.field_visibility import BackOfficeUser
 from app.schemas.live_flights import FlightMoney, HoldRequest, HoldView
-from app.services import live_flights
+from app.services import live_flights, notifications
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.kyte import normalize
 
@@ -29,7 +30,18 @@ logger = logging.getLogger(__name__)
 
 TITLES = {"MR": ("mr", "male"), "MASTER": ("master", "male"), "MRS": ("mrs", "female"), "MISS": ("miss", "female")}
 TYPES = {"ADT": "adult", "CHD": "child", "INF": "infant"}
-TEST_BOOKING = "Test booking: no real seat is held and it can't be paid or ticketed."
+TEST_BOOKING = "Test booking: no real seat is held, and its ticket is a test ticket."
+NO_PNR_YET = "The airline gives the PNR when the ticket is issued. Issue before the time limit: some airlines allow only minutes."
+#: Kyte's own published sandbox test cards (its docs, "Testing Payments"): number, type, month, two-digit year, code.
+#: They work on the sandbox only and aren't anyone's card.
+TEST_CARDS = {
+    "U2": ("4444333322221111", "visa", 3, 30, "737"), "BA": ("4263930000007395", "visa", 10, 30, "747"),
+    "AA": ("345678000000007", "amex", 1, 30, "747"), "IB": ("4012999999999999", "amex", 12, 30, "491"),
+    "AC": ("4012999999999999", "visa-debit", 10, 30, "747"), "QR": ("4539795097006388", "visa", 12, 30, "747"),
+    "AY": ("4147200022000006", "visa-debit", 12, 30, "747"), "FR": ("5210000010001001", "mastercard", 12, 30, "747"),
+    "6E": ("4444333322221111", "visa-debit", 6, 28, "789"), "W6": ("4917610000000000", "visa", 3, 30, "737"),
+    "HV": ("5555555555554444", "mastercard", 3, 30, "737"), "V7": ("5210000010001001", "mastercard", 8, 27, "111"),
+}
 
 
 def _time_limit(value: object) -> datetime | None:
@@ -38,6 +50,39 @@ def _time_limit(value: object) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+# ---------- paying a test booking (app.services.issuance) ----------
+
+def balance(booking: dict) -> tuple[int | None, str | None]:
+    """What is still owed, in minor units, and its currency."""
+    money = booking.get("currency") or {}
+    return normalize.to_minor(booking.get("currentBalance"), money.get("decimals")), str(money.get("code") or "").upper() or None
+
+
+def card_for(booking: dict, payer_id: str | None) -> dict | None:
+    found = TEST_CARDS.get(str((booking.get("ticketingCarrier") or {}).get("code") or "").upper())
+    if found is None:
+        return None
+    number, kind, month, year, code = found
+    return {"number": number, "cardholderName": "Test Card", "valid": {"month": month, "year": year}, "security": code, "type": kind, "owner": payer_id or "1",
+            "address": {"addressLines": ["1 Test Street"], "city": "London", "postalCode": "SW1A 1AA", "countryCode": "GB"}}
+
+
+def record_locator(booking: dict) -> str | None:
+    refs = [str(ref.get("reference") or "").strip().upper() for ref in booking.get("bookingRef") or [] if isinstance(ref, dict)]
+    return next((ref for ref in refs if re.fullmatch(r"[A-Z0-9]{1,16}", ref)), None)
+
+
+def ticket_numbers(booking: dict, travelers: list[tuple[int, str]]) -> dict[int, str]:
+    """Our travelers' ticket numbers. Low-cost airlines have none; several travelers are matched only by staff, because
+    Kyte's passenger ids after ticketing aren't the ones booked with."""
+    numbers = [str(t.get("number")) for t in booking.get("ticketDetails") or [] if isinstance(t, dict) and t.get("type") == "eTicket" and t.get("number")]
+    return {travelers[0][0]: numbers[0]} if len(travelers) == 1 and len(numbers) == 1 else {}
+
+
+def summary(booking: dict) -> dict:
+    return {key: booking.get(key) for key in ("status", "ticketStatus", "totalCost", "currentBalance", "bookingRef", "ticketDetails")}
 
 
 def book_passengers(request: HoldRequest, slots: tuple[tuple[str, str], ...]) -> tuple[list[dict], list[tuple[list, str]]]:
@@ -72,6 +117,7 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, quote: live_flights
     from app.services import flight_holds  # late: flight_holds imports this module
 
     HoldError = flight_holds.HoldError
+    sandbox = kyte.sandbox()
     client = (factory or kyte.configured_client)()
     # 1. Fresh price check.
     try:
@@ -120,25 +166,29 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, quote: live_flights
     costs = {kind: cost for kind, _, cost in priced}
     try:
         reference = await run_in_threadpool(lambda: flight_holds.save(
-            None, is_test=True, provider=kyte.NAME, pnr=None, supplier_ref=booking_id, hold_expires_at=expires_at, currency=currency,
+            None, is_test=sandbox, provider=kyte.NAME, pnr=None, supplier_ref=booking_id, hold_expires_at=expires_at, currency=currency,
             selling_total_minor=selling_total, supplier_total_minor=booked,
-            supplier_response={"sandbox": True, "booking": {key: answer.get(key) for key in (
+            supplier_response={"sandbox": sandbox, "payer_id": passengers[0]["id"], "booking": {key: answer.get(key) for key in (
                 "id", "status", "ticketStatus", "totalCost", "currentBalance", "currency", "ticketTimeLimit", "acceptedPaymentMethods")},
                 "transaction_id": refs[0].ky.transaction_id, "search": quote.request.model_dump(mode="json")},  # type: ignore[union-attr]
             actor_user_id=flight_holds.actor(viewer), customer=flight_holds._customer(request),
             travelers=[replace(t, selling_minor=confirmed.get(t.passenger_type), cost_minor=costs.get(t.passenger_type))
                        for t in flight_holds._travelers(request, links)],
             itinerary=[ref.segment for ref in refs if ref.segment], source=None,
-            audit={"provider": kyte.NAME, "sandbox": True, "time_limit": answer.get("ticketTimeLimit"), "selling_total_minor": selling_total,
+            audit={"provider": kyte.NAME, "sandbox": sandbox, "time_limit": answer.get("ticketTimeLimit"), "selling_total_minor": selling_total,
                    "currency": currency, "total_source": "book_flights"},
         ))
     except Exception:
         logger.error("Kyte booking created but not saved", exc_info=True)
-        raise HoldError(500, "The test booking was created at the supplier but couldn't be saved. It lapses by itself.", code="not_saved") from None
+        raise HoldError(500, "The booking was created at the supplier but couldn't be saved. It lapses by itself.", code="not_saved") from None
     saved = await run_in_threadpool(flight_holds._save_people, request, reference, flight_holds.actor(viewer), owner, links,
                                     flight_holds.customer_card_document(card, request.passengers))
+    if not sandbox:
+        await notifications.booking_event(
+            "hold_created", reference=reference, passenger=flight_holds._lead_name(request), route=flight_holds._route(refs),
+            fare_minor=selling_total, currency=currency, pnr=None, hold_expires_at=expires_at)
     view = HoldView(booking_id=reference, time_limit=expires_at, selling_total=FlightMoney(amount_minor=selling_total, currency=currency),
-                    warnings=[TEST_BOOKING, *warnings], saved_people=saved)
+                    warnings=[TEST_BOOKING, *warnings] if sandbox else [NO_PNR_YET, *warnings], saved_people=saved)
     if viewer.visibility.cost_and_margin:
         view.supplier_cost = FlightMoney(amount_minor=booked, currency=currency)
         view.profit = FlightMoney(amount_minor=selling_total - booked, currency=currency)

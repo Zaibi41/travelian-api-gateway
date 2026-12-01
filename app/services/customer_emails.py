@@ -93,6 +93,7 @@ def _facts(reference: str) -> dict[str, Any] | None:
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text(
             "SELECT b.id, b.reference, b.pnr, b.hold_expires_at, b.currency, b.total_minor, b.itinerary, b.product,"
+            " COALESCE(b.supplier_response ->> 'sandbox', 'false') = 'true' AS sandbox,"
             " (SELECT COALESCE(SUM(p.amount_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id) AS paid_minor,"
             " (SELECT COALESCE(SUM(p.card_fee_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id)::bigint AS card_fee_minor,"
             " c.first_name AS c_first, c.last_name AS c_last, c.email AS c_email"
@@ -226,6 +227,8 @@ def deliver(reference: str, kind: str, *, method: str = "card", resend_by: str |
         facts = _facts(reference)
         if facts is None:
             return False, "booking not found"
+        if facts.get("sandbox"):
+            return False, "test booking: never emailed to a customer"
         if not resend_by and _already_sent(facts["id"], kind):
             return False, "already sent"
         if kind == "hold_expired" and (facts.get("paid_minor") or not _already_sent(facts["id"], HOLD_KINDS)):

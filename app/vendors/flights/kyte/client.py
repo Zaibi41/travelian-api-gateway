@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import uuid
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from pydantic import SecretStr
@@ -69,11 +70,12 @@ class KyteClient:
         self.timeout = httpx.Timeout(seconds, connect=min(seconds, 5.0))
         self.transport = transport
 
-    async def _post(self, operation: str, path: str, body: dict, *, transaction_id: str, params: list[tuple[str, str]] | None = None) -> dict[str, Any]:
+    async def _post(self, operation: str, path: str, body: dict, *, transaction_id: str, params: list[tuple[str, str]] | None = None,
+                    seconds: float | None = None) -> dict[str, Any]:
         headers = {"x-api-key": self._api_key.get_secret_value(), "content-type": "application/json", "accept": "application/json",
                    "x-request-id": str(uuid.uuid4()), "x-transaction-id": transaction_id}
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(seconds, connect=5.0) if seconds else self.timeout, transport=self.transport) as client:
                 response = await client.post(f"{self.base_url}{path}", json=body, headers=headers, params=params)
         except httpx.TimeoutException:
             logger.warning("Kyte call timed out", extra={"operation": operation})
@@ -107,6 +109,33 @@ class KyteClient:
     async def book(self, offer_ids: list[str], passengers: list[dict], *, transaction_id: str) -> dict[str, Any]:
         """Book Flights: an unpaid booking (no PNR until it is paid; it lapses at `ticketTimeLimit`). Never retried."""
         return await self._post("booking", BOOK_PATH, {"offerIds": offer_ids, "passengers": passengers}, transaction_id=transaction_id)
+
+
+    async def retrieve(self, booking_id: str, *, transaction_id: str, refresh: bool = False) -> dict[str, Any]:
+        """Retrieve Booking: the booking's status, balance, PNR (bookingRef) and tickets (ticketDetails). Read-only."""
+        data = await self._post("booking check", f"{BOOK_PATH}/retrieve/{quote(booking_id, safe='')}",
+                                {"requestedInfo": ["PNR", "ticketInfo"], "forceRefresh": refresh}, transaction_id=transaction_id)
+        booking = data.get("booking")
+        if not isinstance(booking, dict):
+            raise KyteError("invalid_response", "The flight supplier's booking couldn't be read.")
+        return booking
+
+    async def pay_on_sandbox(self, booking_id: str, card: dict, amount: int, *, transaction_id: str) -> dict[str, Any]:
+        """Payment with one of Kyte's published sandbox test cards: issues the (test) tickets. Never retried, and never sent
+        to any address but the sandbox. Kyte asks callers to wait up to 180 seconds."""
+        if self.base_url != SANDBOX_URL or not sandbox():
+            raise KyteError("sandbox_only", "Test payments are only for the sandbox.")
+        body = {"method": "card", "transactionType": "moto", "amount": amount, "creditCardInfo": [card]}
+        return await self._pay(booking_id, body, transaction_id)
+
+    async def pay_from_account(self, booking_id: str, method: str, amount: int, *, transaction_id: str) -> dict[str, Any]:
+        """Payment from Travelian's own account (agencyWallet or agencyCash): issues the tickets and charges it. Never retried."""
+        if method not in ("agencyWallet", "agencyCash"):
+            raise KyteError("payment_method", "Kyte's payment method isn't set.")
+        return await self._pay(booking_id, {"method": method, "amount": amount}, transaction_id)
+
+    async def _pay(self, booking_id: str, body: dict, transaction_id: str) -> dict[str, Any]:
+        return await self._post("payment", f"/api/v3/payment/{quote(booking_id, safe='')}", body, transaction_id=transaction_id, seconds=185.0)
 
 
 def configured_client(transport: httpx.AsyncBaseTransport | None = None) -> KyteClient:
