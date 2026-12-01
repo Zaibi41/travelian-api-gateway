@@ -83,8 +83,8 @@ def test_each_flight_has_its_own_airline_and_a_codeshare_names_the_operating_air
         {"flight_number": "EY 11", "airline_code": "ey", "airline_name": "Etihad  Airways", "origin": "AUH", "destination": "LHR"},
     ])
     assert [(v.airline_code, v.airline_name, v.operating_code, v.operating_name) for v in views] == [
-        ("TK", None, None, None),  # flown by the airline that sells it: no operating airline
-        ("TK", None, "EY", "Etihad Airways"),
+        ("TK", "Turkish Airlines", None, None),  # flown by the airline that sells it: no operating airline
+        ("TK", "Turkish Airlines", "EY", "Etihad Airways"),
         ("EY", "Etihad Airways", None, None)]
     [unknown] = segment_views([{"flight_number": "1234", "origin": "LHE", "destination": "KHI"}])
     assert unknown.airline_code is None and unknown.operating_code is None
@@ -119,3 +119,17 @@ def test_southair_connection_keeps_each_flights_own_airline():
     (parsed,) = normalize.legs(data)[1][0].flights
     assert [(v.flight_number, v.airline_code, v.airline_name) for v in segment_views(parsed.segments)] == [
         ("Z8101", "Z8", "South Air"), ("PK202", "PK", "Pakistan International Airlines")]
+
+
+def test_a_segments_airline_takes_the_suppliers_own_name():
+    # LHE-BAH, read live 2 December 2026: SooperFare names the second airline only as the operating airline.
+    views = segment_views([
+        {"flight_number": "9P590", "operating": "9P", "operating_name": "Fly Jinnah", "origin": "LHE", "destination": "AUH"},
+        {"flight_number": "3L015", "operating": "3L", "operating_name": "Air Arabia Abu Dhabi", "origin": "AUH", "destination": "BAH"}])
+    assert [(v.airline_code, v.airline_name, v.operating_code) for v in views] == [("9P", "Fly Jinnah", None), ("3L", "Air Arabia Abu Dhabi", None)]
+    # A codeshare keeps the airline it is sold under; a code no row names stays unnamed, never guessed.
+    views = segment_views([
+        {"flight_number": "TK715", "operating": "TK", "operating_name": "Turkish Airlines", "origin": "LHE", "destination": "IST"},
+        {"flight_number": "TK8050", "operating": "EY", "operating_name": "Etihad Airways", "origin": "IST", "destination": "AUH"},
+        {"flight_number": "QQ1", "operating": "EY", "operating_name": "Etihad Airways", "origin": "AUH", "destination": "DXB"}])
+    assert [(v.airline_name, v.operating_name) for v in views] == [("Turkish Airlines", None), ("Turkish Airlines", "Etihad Airways"), (None, "Etihad Airways")]
