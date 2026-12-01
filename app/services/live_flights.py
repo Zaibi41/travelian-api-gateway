@@ -317,10 +317,15 @@ def _search_args(request: FlightSearchRequest) -> dict:
 
 async def _southair_part(request: FlightSearchRequest, client_factory):
     client = (client_factory or configured_client)()
-    data = await client.search(
-        origin=request.origin, destination=request.destination, departure=request.departure_date,
-        return_date=request.return_date, adults=request.adults, children=request.children, infants=request.infants,
-    )
+    try:
+        data = await client.search(
+            origin=request.origin, destination=request.destination, departure=request.departure_date,
+            return_date=request.return_date, adults=request.adults, children=request.children, infants=request.infants,
+        )
+    except SouthairError as error:
+        if error.error_code == "sector_not_served":
+            return "", [], None  # it answered: it has no flights on this route, so nothing is missing
+        raise
     nld, legs = normalize.legs(data)
     if not nld:
         raise SouthairError("invalid_response", "The flight supplier returned an unusable response.")
@@ -345,6 +350,37 @@ async def _airlines_for(client, request: FlightSearchRequest, args: dict) -> lis
     return ids
 
 
+#: "Fares on request" (Flynas): each option is priced by one more call; more options than this are left unpriced.
+ON_REQUEST_MAX = 12
+ON_REQUEST_AT_ONCE = 4
+ON_REQUEST_SECONDS = 10
+
+
+async def _price_on_request(client, provider_id: str, answer: dict) -> dict:
+    """SooperFare answers some airlines' options with fares_on_request: their real fares (bundles) come from one more call
+    per option, which keeps the search and option refs. An option that can't be priced is left out (logged), as before."""
+    wanted = sf_normalize.on_request(answer)
+    if not wanted:
+        return answer
+    if len(wanted) > ON_REQUEST_MAX:
+        logger.warning("SooperFare fares on request: options left unpriced", extra={"airline": provider_id, "count": len(wanted) - ON_REQUEST_MAX})
+    gate = asyncio.Semaphore(ON_REQUEST_AT_ONCE)
+
+    async def price(search_ref: str, leg_ref: str):
+        async with gate:
+            return await client.fares(search_ref, leg_ref)
+
+    async def safe(search_ref: str, leg_ref: str):
+        try:
+            return await asyncio.wait_for(price(search_ref, leg_ref), ON_REQUEST_SECONDS)
+        except (sooperfare.SooperfareError, TimeoutError) as error:
+            logger.warning("SooperFare fares on request failed", extra={"airline": provider_id, "error_code": _error_code(error)})
+            return None
+
+    priced = await asyncio.gather(*(safe(*refs) for refs in wanted[:ON_REQUEST_MAX]))
+    return sf_normalize.with_fares(answer, [item for item in priced if item])
+
+
 async def sooperfare_results(request: FlightSearchRequest, factory=None, provider_ids: list[str] | None = None) -> list[sf_normalize.Result]:
     """SooperFare: the airlines it can search for this trip, then each of them in parallel. An airline that fails is
     left out (logged); raises SooperfareError only when no airline answered."""
@@ -352,6 +388,8 @@ async def sooperfare_results(request: FlightSearchRequest, factory=None, provide
     args = _search_args(request)
     ids = provider_ids if provider_ids is not None else await _airlines_for(client, request, args)
     answers = await asyncio.gather(*(client.search(provider=pid, **args) for pid in ids), return_exceptions=True)
+    answers = await asyncio.gather(*(_price_on_request(client, pid, answer) if isinstance(answer, dict) else _as_is(answer)
+                                     for pid, answer in zip(ids, answers)))
     results, failures = [], 0
     for pid, answer in zip(ids, answers):
         if isinstance(answer, BaseException):
@@ -362,6 +400,10 @@ async def sooperfare_results(request: FlightSearchRequest, factory=None, provide
     if ids and failures == len(ids):
         raise sooperfare.SooperfareError("all_failed", "The flight supplier couldn't search right now.")
     return results
+
+
+async def _as_is(value):
+    return value
 
 
 def _sf_segment(direction: str, flight: sf_normalize.Flight, fare: sf_normalize.Fare) -> dict:

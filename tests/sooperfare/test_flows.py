@@ -89,6 +89,14 @@ def test_search_merges_sooperfare_when_southair_fails_and_keeps_its_ids_inside()
     assert staff_view.providers is None and staff_view.journeys[0].flights[0].fares[0].supplier is None
 
 
+def test_a_route_southair_does_not_fly_is_not_a_missing_result():
+    southair = MagicMock()
+    southair.search = AsyncMock(side_effect=SouthairError("sector_not_served"))
+    view = asyncio.run(live_flights.search(REQUEST, ADMIN, client_factory=lambda: southair, sooperfare_factory=fake_sf))
+    assert view.notice is None and view.journeys[0].flights
+    assert {p.name: p.status for p in view.providers} == {"southair": "responded", "sooperfare": "responded"}
+
+
 def reprice(view, viewer=STAFF, sf=None):
     fare_id = view.journeys[0].flights[0].fares[0].id
     return asyncio.run(live_flights.reprice(view.search_id, [fare_id], viewer, sooperfare_factory=lambda: sf or fake_sf()))
