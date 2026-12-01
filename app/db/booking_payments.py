@@ -66,11 +66,14 @@ def record_in(connection, reference: str, *, amount_minor: int, currency: str, m
     """record() inside the caller's transaction (a confirmed payment slip records the payment and its slip together)."""
     booking = connection.execute(
         text("SELECT id, product, currency, total_minor, booking_status, hold_expires_at <= now() AS hold_over,"
-             " COALESCE(supplier_response -> 'price_change' ->> 'accepted', 'true') = 'false' AS price_change_pending"
+             " COALESCE(supplier_response -> 'price_change' ->> 'accepted', 'true') = 'false' AS price_change_pending,"
+             " COALESCE(supplier_response ->> 'sandbox', 'false') = 'true' AS sandbox"
              " FROM bookings WHERE reference = :r FOR UPDATE"), {"r": reference},
     ).mappings().one_or_none()
     if booking is None:
         raise PaymentRefused(404, "Booking not found.")
+    if booking["sandbox"]:
+        raise PaymentRefused(409, "This is a test booking with no real seat: it can't take a payment.")
     if booking["booking_status"] in CLOSED_STATUSES:
         raise PaymentRefused(409, "This booking is closed and can't take a payment.")
     if booking["booking_status"] in ("held", "pending_payment") and booking["hold_over"]:

@@ -68,6 +68,16 @@ def test_a_sandbox_booking_is_saved_unpaid_without_a_pnr():
     saved = save.call_args.kwargs
     assert (saved["provider"], saved["pnr"], saved["supplier_ref"], saved["supplier_total_minor"]) == ("kyte", None, BOOKED["id"], 6123)
     assert saved["hold_expires_at"].isoformat() == "2026-12-01T20:32:31.392532+00:00" and saved["supplier_response"]["sandbox"] is True
+    assert saved["is_test"] is True  # "Do not issue", and no payment is recorded on it
+
+
+def test_a_test_booking_cant_be_paid_online():
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    from app.services import public_booking
+    row = {"product": "flight", "booking_status": "held", "payment_status": "unpaid", "issuance_status": "not_issued", "pnr": None,
+           "provider_id": "kyte", "hold_expires_at": now + timedelta(days=2)}
+    assert public_booking.flight_can_pay(row, now) is False
 
 
 @pytest.mark.parametrize("url", ["https://api.gokyte.com", "https://api.sandbox.gokyte.com.example.com"])

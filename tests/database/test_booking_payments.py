@@ -143,3 +143,12 @@ def test_the_list_route_and_the_command(booking, capsys):
     assert cli.main(["deactivate", "--id", listed[0]["id"]]) == 0
     assert TestClient(app).get("/v1/admin/payment-accounts").json()["accounts"] == []
     assert cli.main(["deactivate", "--id", listed[0]["id"]]) == 1
+
+
+def test_a_sandbox_booking_takes_no_payment(booking):
+    connection, reference = booking
+    connection.execute(text("UPDATE bookings SET supplier_response = '{\"sandbox\": true}'::jsonb WHERE reference = :r"), {"r": reference})
+    with pytest.raises(booking_payments.PaymentRefused) as error:
+        record(reference, 1_000)
+    assert error.value.status == 409 and "test booking" in error.value.message
+    assert connection.scalar(text("SELECT count(*) FROM booking_payments")) == 0

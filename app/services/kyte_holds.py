@@ -6,7 +6,8 @@
    has id, status "valid", ticketStatus "notTicketed", totalCost, currency and ticketTimeLimit, and no PNR: Kyte gives the
    PNR (and tickets) only once the booking is paid, which isn't built.
 3. The booked total must equal the priced total; otherwise nothing is saved (an unpaid booking lapses by itself).
-4. Saved held, unpaid, not issued, without a PNR. No notification is sent: nobody should act on a test booking.
+4. Saved held, unpaid, not issued, without a PNR, as a test booking (is_test; supplier_response.sandbox): no payment can be
+   recorded on it (app.db.booking_payments, app.db.public_bookings). No notification is sent: nobody should act on a test booking.
 """
 
 from __future__ import annotations
@@ -119,7 +120,7 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, quote: live_flights
     costs = {kind: cost for kind, _, cost in priced}
     try:
         reference = await run_in_threadpool(lambda: flight_holds.save(
-            None, provider=kyte.NAME, pnr=None, supplier_ref=booking_id, hold_expires_at=expires_at, currency=currency,
+            None, is_test=True, provider=kyte.NAME, pnr=None, supplier_ref=booking_id, hold_expires_at=expires_at, currency=currency,
             selling_total_minor=selling_total, supplier_total_minor=booked,
             supplier_response={"sandbox": True, "booking": {key: answer.get(key) for key in (
                 "id", "status", "ticketStatus", "totalCost", "currentBalance", "currency", "ticketTimeLimit", "acceptedPaymentMethods")},
