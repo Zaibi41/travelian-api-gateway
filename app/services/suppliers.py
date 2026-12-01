@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
+from app.vendors.group_ticketing.al_ayyan.inventory import is_configured as al_ayyan_configured
 from app.vendors.group_ticketing.al_haider.inventory import is_configured as al_haider_configured
 from app.vendors.group_ticketing.dhillu_sahi.inventory import is_configured as dhillu_sahi_configured
 from app.vendors.group_ticketing.skypass.inventory import is_configured as skypass_configured
@@ -59,6 +60,7 @@ SUPPLIERS: tuple[Supplier, ...] = (
     Supplier("dhillu_sahi", "Dhillu & Sahi", "groups", dhillu_sahi_configured, lambda: settings.dhillu_sahi_base_url, "group-ticketing/dhillu-sahi/password"),
     Supplier("skypass", "Skypass", "groups", skypass_configured, lambda: settings.skypass_endpoint, "group-ticketing/skypass/client-secret"),
     Supplier("al_haider", "Al Haider", "groups", al_haider_configured, lambda: settings.al_haider_base_url, "AL_HAIDER_ACCESS_TOKEN"),
+    Supplier("al_ayyan", "Al Ayyan", "groups", al_ayyan_configured, lambda: settings.al_ayyan_base_url, "group-ticketing/al-ayyan/password"),
     Supplier("ratehawk", "RateHawk", "hotels", _ratehawk_configured, lambda: settings.ratehawk_endpoint, "RATEHAWK_KEY_ID, RATEHAWK_API_KEY"),
     Supplier("payfast", "PayFast", "payments", payfast.configured, lambda: settings.payfast_base_url, "payments/payfast/secured-key"),
     Supplier("alfalah", "Bank Alfalah", "payments", alfalah.configured, lambda: settings.alfalah_base_url, "payments/alfalah/merchant-password"),

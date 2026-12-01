@@ -158,6 +158,7 @@ class HoldPassenger(BaseModel):
     document_number: str | None = Field(None, pattern=r"^[A-Za-z0-9]{1,15}$")
     document_country: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     document_expiry: date | None = None
+    document_issue_date: date | None = Field(None, description="Passport issue date: only for the fares that need it (needs_passport_issue_date).")
     nationality: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     travels_with: int | None = Field(None, ge=0, le=8, description="Infants only: the adult it travels with, counted among adults from 0 (Adult 1 = 0). Default: infant n with adult n.")
     traveler_id: str | None = Field(None, min_length=8, max_length=36, description="A saved person; identity fields are then loaded by the gateway.")

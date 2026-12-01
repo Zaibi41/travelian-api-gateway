@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     # Al Haider holds (create/booking): off until Al Haider confirms that an unpaid booking expires by itself.
     # agency_info comes from the token's own profile (GET /api/user), not from settings.
     group_al_haider_hold_enabled: bool = False
+    # Al Ayyan (Group Ticketing): API key (X-Api-Token) and the agent login. On its test system only staff see its fares and a
+    # hold takes no payment. Going live: the live URL, key and login, then AL_AYYAN_PUBLIC_ENABLED=true for the website and agencies.
+    al_ayyan_public_enabled: bool = False
+    al_ayyan_base_url: str | None = None
+    al_ayyan_api_token: SecretStr | None = None
+    al_ayyan_username: str | None = None
+    al_ayyan_password: SecretStr | None = None
     skypass_endpoint: str | None = None
     skypass_client_id: SecretStr | None = None
     skypass_client_secret: SecretStr | None = None
