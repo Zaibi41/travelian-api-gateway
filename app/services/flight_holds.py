@@ -383,7 +383,12 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
         return view
 
     if quote.provider == live_flights.KYTE:
-        return await kyte_holds.hold(request, viewer, quote, card=card, owner=owner, links=links, warnings=warnings, factory=kyte_factory)
+        if into:
+            raise HoldError(409, "This booking can't be re-held. Search again.", code="hold_refused")
+        view = await kyte_holds.hold(request, viewer, quote, card=card, owner=owner, links=links, warnings=warnings, factory=kyte_factory)
+        if not kyte_holds.kyte.sandbox():
+            await duplicate_bookings.flag(view.booking_id, flags, viewer=viewer, actor=actor(viewer), passenger=_lead_name(request))
+        return view
 
     client = (client_factory or configured_client)()
     # 1. Fresh reprice: the supplier total must still match what the user confirmed.

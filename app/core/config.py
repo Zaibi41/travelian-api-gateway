@@ -2,6 +2,8 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
+from typing import Literal
+
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -101,8 +103,11 @@ class Settings(BaseSettings):
     kyte_timeout_seconds: float = Field(25.0, gt=0, le=60)
     # Website searches include Kyte only with this on (default: back-office searches only, e.g. while on the sandbox).
     kyte_public_enabled: bool = False
-    # Staff can book Kyte fares (Book Flights, no payment). Only on Kyte's sandbox: a test booking, no real seat. Paying a
-    # booking (and so the PNR and tickets) isn't built, so on any other address booking stays off whatever this says.
+    # Staff can book Kyte fares. Sandbox (KYTE_BASE_URL above): test bookings, paid with Kyte's test cards; no real seat.
+    # Going live: KYTE_BASE_URL and KYTE_API_KEY from Kyte, KYTE_LIVE_BOOKING_ENABLED=true and KYTE_PAYMENT_METHOD, the method
+    # Kyte set up for Travelian (agencyWallet: a wallet at the airline; agencyCash: BSP). No card is ever sent on live.
+    kyte_live_booking_enabled: bool = False
+    kyte_payment_method: Literal["", "agencyWallet", "agencyCash"] = ""
     kyte_booking_enabled: bool = False
     # SooperFare (airline aggregator: Airblue, AirSial, PIA, Fly Jinnah, ...). Calls go out from the static IP it whitelists.
     sooperfare_base_url: str | None = None

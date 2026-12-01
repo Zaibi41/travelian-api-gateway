@@ -131,3 +131,20 @@ def test_a_price_not_confirmed_books_nothing():
         with pytest.raises(flight_holds.HoldError):
             hold(client, priced, total=priced.selling_total.amount_minor + 100)
     assert client.book.await_count == 0
+
+
+def test_live_bookings_are_real_ones():
+    with patch.object(settings, "kyte_live_booking_enabled", True), patch.object(settings, "kyte_payment_method", "agencyWallet"), \
+         patch.object(settings, "kyte_base_url", "https://api.gokyte.com"):
+        client = fake()
+        fare, priced = quote(client)
+        assert fare.booking_mode == "hold" and priced.booking_enabled is True
+        request = HoldRequest(quote_id=priced.quote_id, confirmed_total=priced.selling_total.model_dump(), passengers=[ADULT],
+                              contact={"first_name": "Test", "last_name": "Customer", "email": "ops@example.invalid", "phone_code": "92", "phone": "3001234567"})
+        save = MagicMock(return_value="TRV-KY2")
+        with patch.object(flight_holds.supplier_bookings, "save_hold", save), patch.object(flight_holds, "_save_people", MagicMock(return_value=[])), \
+             patch.object(flight_holds.notifications, "booking_event", AsyncMock()) as event:
+            view = asyncio.run(flight_holds.hold(request, ADMIN, kyte_factory=lambda: client))
+    saved = save.call_args.kwargs
+    assert saved["is_test"] is False and saved["supplier_response"]["sandbox"] is False and event.await_count == 1
+    assert kyte_holds.TEST_BOOKING not in view.warnings and kyte_holds.NO_PNR_YET in view.warnings

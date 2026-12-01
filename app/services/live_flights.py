@@ -917,7 +917,9 @@ def price_change_allowed(old_total: int | None, new_total: int) -> bool:
 
 def booking_enabled(provider: str) -> bool:
     if provider == KYTE:
-        return settings.kyte_booking_enabled and kyte.sandbox()  # paying Kyte isn't built: test bookings only
+        if kyte.sandbox():
+            return settings.kyte_booking_enabled
+        return settings.kyte_live_booking_enabled and bool(settings.kyte_payment_method)
     return settings.sooperfare_booking_enabled if provider == SOOPERFARE else settings.southair_booking_enabled
 
 
