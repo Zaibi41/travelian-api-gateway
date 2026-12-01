@@ -7,6 +7,8 @@ from uuid import NAMESPACE_URL, uuid5
 from app.schemas.group_ticketing import GroupInventory, GroupTicket
 from app.services import suppliers
 from app.services.vendor_fanout import gather_vendor_calls
+from app.vendors.group_ticketing.al_ayyan.inventory import fetch_inventory as fetch_al_ayyan_inventory
+from app.vendors.group_ticketing.al_ayyan.inventory import is_configured as al_ayyan_is_configured
 from app.vendors.group_ticketing.al_haider.inventory import fetch_inventory as fetch_al_haider_inventory
 from app.vendors.group_ticketing.al_haider.inventory import is_configured as al_haider_is_configured
 from app.vendors.group_ticketing.dhillu_sahi.inventory import fetch_inventory as fetch_dhillu_sahi_inventory
@@ -67,6 +69,8 @@ def get_group_inventory_vendors() -> list[tuple[str, Callable[[], Awaitable[list
         vendors.append(("skypass", fetch_skypass_inventory))
     if al_haider_is_configured():
         vendors.append(("al_haider", fetch_al_haider_inventory))
+    if al_ayyan_is_configured():
+        vendors.append(("al_ayyan", fetch_al_ayyan_inventory))
     return vendors
 
 
@@ -94,6 +98,19 @@ async def fetch_all_group_inventory() -> list[GroupInventory]:
         raise GroupInventoryUnavailable("Group inventory is temporarily unavailable")
 
     return [group for vendor_groups in results.values() for group in vendor_groups]
+
+
+def staff_only_vendors() -> set[str]:
+    """Suppliers only Travelian's staff may see for now (Al Ayyan on its test system, or before it is opened)."""
+    from app.vendors.group_ticketing.al_ayyan import inventory as al_ayyan
+
+    return {al_ayyan.NAME} if al_ayyan.staff_only() else set()
+
+
+def for_customers(groups: list[GroupInventory]) -> list[GroupInventory]:
+    """What the website and agencies may see."""
+    hidden = staff_only_vendors()
+    return [group for group in groups if group.vendor not in hidden]
 
 
 def filter_group_inventory(

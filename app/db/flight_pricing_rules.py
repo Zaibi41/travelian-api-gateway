@@ -14,7 +14,7 @@ from app.db import agencies
 from app.db.finance import Actor, audit
 
 SUPPLIERS = ("southair", "sooperfare", "kyte")
-GROUP_SUPPLIERS = ("dhillu_sahi", "skypass", "al_haider")
+GROUP_SUPPLIERS = ("dhillu_sahi", "skypass", "al_haider", "al_ayyan")
 PRODUCTS = {"flights": SUPPLIERS, "groups": GROUP_SUPPLIERS}
 CHANNELS = ("b2c", "b2b", "both")
 #: SooperFare's own sources (its provider identifiers) and what each one is.

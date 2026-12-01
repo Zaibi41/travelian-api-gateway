@@ -81,6 +81,7 @@ class GroupTicketView(BaseModel):
     public_label: str | None = Field(None, description="The collection name set for this group supplier (Integrations). Never the supplier's name.")
     category: str | None = Field(None, description="The category set for this group supplier (Integrations), e.g. Umrah.")
     stock: Literal["supplier", "owned"] = Field("supplier", description="Supplier stock or Travelian-owned stock. Never names the supplier.")
+    needs_passport_issue_date: bool | None = Field(None, description="Sent (true) when a hold on this fare needs every traveler's passport issue date.")
     can_hold: bool = Field(False, description="Whether Hold seats can be used on this fare: its source holds seats and it has a price.")
     hold_unavailable_reason: str | None = Field(None, description="Why Hold seats is off for this fare, when it is.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
@@ -209,6 +210,7 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str =
     )
     view.hold_unavailable_reason = hold_unavailable_reason(ticket.vendor, view.selling_price, visibility)
     view.can_hold = view.hold_unavailable_reason is None
+    view.needs_passport_issue_date = True if ticket.vendor in NEEDS_PASSPORT_ISSUE_DATE else None
     if visibility.supplier_names:
         view.supplier, view.pnr = ticket.vendor, ticket.pnr
         view.group_source = ticket_source(ticket)
@@ -224,6 +226,8 @@ NO_HOLD_PROVIDER = "Holding isn't available for this provider"
 # detail) has no hold, release or cancel call. Names the supplier, so only for viewers with
 # the supplier names permission; everyone else gets NO_HOLD_PROVIDER.
 NO_HOLD_API = {"dhillu_sahi": "Dhillu & Sahi has no hold API", "al_haider": "Holding is not wired for Al Haider yet"}
+#: Suppliers whose hold refuses a passport without its issue date.
+NEEDS_PASSPORT_ISSUE_DATE = {"al_ayyan"}
 NO_PRICE = "The provider sent no price for this fare"
 
 

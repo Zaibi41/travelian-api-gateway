@@ -8,13 +8,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.booking_security import require_booking_authorization
-from app.core.field_visibility import BackOfficeUser, FieldVisibility, require_search_viewer
+from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser, FieldVisibility, require_search_viewer
 from app.services.group_ticketing_view import GroupInventoryView, GroupTicketView, inventory_view, supplier_cost, ticket_view
 from app.core.config import settings
 from app.services.group_ticketing import (
     GroupInventoryUnavailable,
     TicketNotFound,
     fetch_all_group_inventory,
+    for_customers,
+    staff_only_vendors,
     filter_group_inventory,
     find_ticket,
 )
@@ -252,23 +254,23 @@ async def request_group_quote(request: GroupQuoteRequest) -> GroupQuoteAcknowled
     )
 
 
-async def inventory_for(visibility: FieldVisibility, channel: str = "b2c") -> GroupInventoryView:
+async def inventory_for(visibility: FieldVisibility, channel: str = "b2c", staff: bool = False) -> GroupInventoryView:
     """All group inventory from configured suppliers, as `visibility` may see it."""
     try:
         groups = await fetch_all_group_inventory()
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
-    return inventory_view(groups, visibility, channel)
+    return inventory_view(groups if staff else for_customers(groups), visibility, channel)
 
 
-async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility, channel: str = "b2c") -> GroupInventoryView:
+async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility, channel: str = "b2c", staff: bool = False) -> GroupInventoryView:
     """Combined one-way inventory matching the search, as `visibility` may see it."""
     try:
         groups = await fetch_all_group_inventory()
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
     matches = filter_group_inventory(
-        groups, origin=request.origin, destination=request.destination, departure_date=request.departure_date, adults=request.adults,
+        groups if staff else for_customers(groups), origin=request.origin, destination=request.destination, departure_date=request.departure_date, adults=request.adults,
     )
     return inventory_view(matches, visibility, channel)
 
@@ -276,13 +278,13 @@ async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility,
 @router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def fetch_group_inventory(viewer: Viewer) -> GroupInventoryView:
     """Fetch and combine all group inventory from configured suppliers."""
-    return await inventory_for(viewer.visibility, channel_for(viewer.role))
+    return await inventory_for(viewer.visibility, channel_for(viewer.role), viewer.role in BACK_OFFICE_ROLES)
 
 
 @router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def search_group_inventory(request: GroupSearchRequest, viewer: Viewer) -> GroupInventoryView:
     """Search combined one-way inventory; adult count defaults to one."""
-    return await search_for(request, viewer.visibility, channel_for(viewer.role))
+    return await search_for(request, viewer.visibility, channel_for(viewer.role), viewer.role in BACK_OFFICE_ROLES)
 
 
 @router.get("/tickets/{ticket_id}", response_model=GroupTicketView, response_model_exclude_none=True)
@@ -292,6 +294,8 @@ async def fetch_group_ticket(ticket_id: UUID, viewer: Viewer) -> GroupTicketView
         ticket = await find_ticket(str(ticket_id), fetch_all_group_inventory)
     except TicketNotFound as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+    if viewer.role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+        raise HTTPException(status_code=404, detail="Ticket is not available in current inventory")
     return ticket_view(ticket, viewer.visibility, channel_for(viewer.role))
 
 
@@ -451,4 +455,6 @@ async def group_fare_calendar(viewer: Viewer, origin: str, destination: str, adu
         groups = await fetch_all_group_inventory()
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
+    if viewer.role not in BACK_OFFICE_ROLES:
+        groups = for_customers(groups)
     return group_calendar.build(groups, origin, destination, adults, date.today(), channel=channel_for(viewer.role)).model_dump(mode="json", exclude_none=True)

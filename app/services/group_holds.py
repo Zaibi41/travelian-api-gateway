@@ -47,7 +47,7 @@ from app.schemas.live_flights import HoldContact, HoldPassenger
 from app.services import duplicate_bookings, flight_holds, group_terms, notifications, pricing
 from app.services.flight_pricing_rules import channel_for
 from app.services.group_ticketing_status import ticketing_status
-from app.services.group_ticketing import TicketNotFound, find_ticket, sector_codes, stock_label
+from app.services.group_ticketing import TicketNotFound, find_ticket, sector_codes, staff_only_vendors, stock_label
 from app.services import baggage as bags
 from app.services.group_ticketing_view import GroupLegView, GroupMoney, _departure_time, group_baggage, selling_price, supplier_cost
 from app.services.live_flights import money_text
@@ -122,11 +122,18 @@ def _skypass() -> GroupHoldProvider | None:
     return SkypassHoldProvider() if is_configured() else None
 
 
+def _al_ayyan() -> GroupHoldProvider | None:
+    from app.vendors.group_ticketing.al_ayyan.holds import AlAyyanHoldProvider, is_configured
+
+    return AlAyyanHoldProvider() if is_configured() else None
+
+
 #: Group source (GroupTicket.vendor) -> provider factory (None when its credentials are missing).
 #: Add a source only with its supplier's documented hold and release contracts (gateway AGENTS.md).
-PROVIDERS: dict[str, Callable[[], GroupHoldProvider | None]] = {"skypass": _skypass, "dhillu_sahi": _dhillu_sahi, "al_haider": _al_haider}
+PROVIDERS: dict[str, Callable[[], GroupHoldProvider | None]] = {"skypass": _skypass, "dhillu_sahi": _dhillu_sahi, "al_haider": _al_haider,
+                                                                "al_ayyan": _al_ayyan}
 #: Sources with no release or cancel call: nothing is sent to the supplier when our hold ends (it ends there by itself).
-NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider"}
+NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider", "al_ayyan"}
 
 #: What each group source supports today (reported, not used for routing).
 SUPPORT = {
@@ -136,6 +143,7 @@ SUPPORT = {
                    "release call) behind GROUP_DHILLU_SAHI_HOLD_ENABLED; booking detail read after the hold. No price re-check, no issuing.",
     "al_haider": "Inventory; hold through create/booking behind GROUP_AL_HAIDER_HOLD_ENABLED (default off until Al Haider confirms "
                  "that an unpaid booking expires). No release (its cancel call is permission based and unused), no price re-check, no issuing.",
+    "al_ayyan": "Inventory; hold through BookGroup (On_Hold for an hour, with a PNR). No release call, no price re-check, no issuing.",
 }
 
 NO_ISSUE_REASON = "Issuing is not available for this provider yet"
@@ -245,7 +253,7 @@ NOT_RECORDED_EXPIRES = "Supplier hold not recorded. It will cancel by itself at 
 NOT_RELEASED = "Supplier hold not released, release manually"
 NOT_RECORDED_RELEASING = "Supplier hold not recorded, the seats are being released"
 #: Sources without a release call whose supplier expiry isn't confirmed: the unrecorded hold must be released by hand.
-EXPIRY_UNCONFIRMED_SOURCES = {"al_haider"}
+EXPIRY_UNCONFIRMED_SOURCES = {"al_haider", "al_ayyan"}
 
 
 def _unreleasable_notice(vendor: str | None) -> str:
@@ -613,6 +621,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         raise GroupHoldError(error.status if error.status != 404 else 409,
                              "This group fare is no longer available. Search again." if error.status != 503
                              else "Group fares can't be checked right now. Nothing was held.", "fare_gone") from None
+    if viewer.role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+        raise GroupHoldError(409, "This group fare is no longer available. Search again.", "fare_gone")
     provider = provider_for(ticket.vendor)
     if provider is None and not request_only:
         raise GroupHoldError(409, "Seats on this group fare can't be held through Travelian yet. Nothing was held.", "hold_not_supported")
@@ -636,7 +646,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     missing = getattr(provider, "check_passengers", lambda passengers: [])(resolved.passengers)
     if missing:
         raise GroupHoldError(422, "This fare needs a passport for every traveler: number and expiry date.", "invalid_passengers",
-                             [(["passengers", index, field], "A passport is needed for this fare.") for index, field in missing])
+                             [(["passengers", index, field], "Enter the passport's issue date." if field == "document_issue_date"
+                               else "A passport is needed for this fare.") for index, field in missing])
 
     # Issue #17: no second booking for a passenger already booked on this route and date (flights or groups), checked
     # before our record is written and before any supplier call. The passengers stay claimed until the record exists.
@@ -718,6 +729,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         expires_at = hold_expiry(held.booked_at or held_at, provider)
         extra_hold_time = {"hold_time": {"source": "default", "minutes": hold_minutes(provider), "from": (held.booked_at or held_at).isoformat()}}
     extra: dict = dict(extra_hold_time)
+    if getattr(provider, "sandbox", False):
+        extra["sandbox"] = True  # a test hold: no payment can be recorded on it and no customer email is sent
     if held.supplier_answer is not None:
         extra["supplier_answer"] = held.supplier_answer
         if isinstance(held.supplier_answer.get("amounts"), dict):

@@ -31,7 +31,7 @@ from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupH
 from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
 from app.services import group_holds, notifications, suppliers
-from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory
+from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_customers
 from app.services.group_ticketing_view import inventory_view
 from app.services import customer_emails
 from app.vendors.payments import alfalah, payfast
@@ -99,7 +99,7 @@ async def cached_inventory() -> list[GroupInventory]:
         if _cache and _cache[0] > time.monotonic():
             return _cache[1]
         try:
-            groups = await fetch_all_group_inventory()
+            groups = for_customers(await fetch_all_group_inventory())
         except GroupInventoryUnavailable:
             raise PublicError(503, "Group fares can't be loaded right now. Please try again shortly.", "unavailable") from None
         _cache = (time.monotonic() + ttl, groups) if ttl else None
