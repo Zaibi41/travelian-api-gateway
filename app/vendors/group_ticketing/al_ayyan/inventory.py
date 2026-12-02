@@ -16,7 +16,6 @@ from __future__ import annotations
 import time
 from datetime import date, timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -29,8 +28,6 @@ from app.vendors.group_ticketing.skypass.inventory import split_baggage
 NAME = "al_ayyan"
 #: How far ahead groups are searched.
 SEARCH_DAYS = 365
-#: Al Ayyan's test system: its seats aren't real.
-TEST_HOST = "travelagency.pos247.shop"
 
 _token: tuple[str, float] | None = None  # (access token, when to stop using it: time.monotonic())
 
@@ -81,12 +78,13 @@ def is_configured() -> bool:
 
 
 def is_test_system() -> bool:
-    return (urlsplit(settings.al_ayyan_base_url or "").hostname or "").lower() == TEST_HOST
+    """AL_AYYAN_TEST_SYSTEM: Al Ayyan's test system, whose seats aren't real (a hold takes no payment)."""
+    return settings.al_ayyan_test_system
 
 
 def staff_only() -> bool:
-    """Seen by Travelian's staff only: always on the test system, and until AL_AYYAN_PUBLIC_ENABLED on the live one."""
-    return is_test_system() or not settings.al_ayyan_public_enabled
+    """Seen by Travelian's staff only until AL_AYYAN_PUBLIC_ENABLED."""
+    return not settings.al_ayyan_public_enabled
 
 
 def _day(value: str | None) -> str | None:
