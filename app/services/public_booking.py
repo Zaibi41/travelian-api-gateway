@@ -482,7 +482,7 @@ async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated
     except group_holds.GroupHoldError as error:
         raise PublicError(error.status, error.message, error.code) from None
     token, token_hash = public_bookings.new_token()
-    booking = await run_in_threadpool(store.load, view.reference)
+    booking = await run_in_threadpool(store.load, view.booking_id)
     await run_in_threadpool(public_bookings.mark_website, booking.id, token_hash)
     # D43: bank transfer and JazzCash never confirm anything themselves. The booking stays held and staff are told (in the
     # admin and by email) to check the money arrived, record it, and only then issue.
@@ -490,14 +490,14 @@ async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated
         lead = request.passengers[0]
         method = "bank transfer" if request.payment_method == "bank_transfer" else "JazzCash"
         await notifications.booking_event(
-            "bank_transfer_hold", reference=view.reference, passenger=f"{lead.title or ''} {lead.first_name} {lead.last_name}".strip(),
+            "bank_transfer_hold", reference=view.booking_id, passenger=f"{lead.title or ''} {lead.first_name} {lead.last_name}".strip(),
             route=booking.itinerary[0].get("sector") if booking.itinerary and isinstance(booking.itinerary[0], dict) else None,
             fare_minor=booking.total_minor, currency=booking.currency, pnr=booking.pnr, hold_expires_at=booking.hold_expires_at,
             note=f"Customer chose {method}. Check the {method} payment has arrived, record it in the Payments tab, then issue. "
                  "Nothing is issued automatically. The hold keeps the supplier's own expiry (D29).")
     if live:
-        await customer_emails.send(view.reference, HOLD_EMAIL.get(request.payment_method or "card", "booking_held"))
-    return PublicBookingCreated(reference=view.reference, access_token=token, booking=await booking_view(view.reference))
+        await customer_emails.send(view.booking_id, HOLD_EMAIL.get(request.payment_method or "card", "booking_held"))
+    return PublicBookingCreated(reference=view.booking_id, access_token=token, booking=await booking_view(view.booking_id))
 
 
 class PublicFlightRequest(BaseModel):
