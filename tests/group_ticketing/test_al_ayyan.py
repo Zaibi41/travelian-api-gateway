@@ -117,14 +117,14 @@ def test_registered_only_when_configured():
 
 # ---------- who sees it ----------
 
-@pytest.mark.parametrize("url, public, hidden", [
-    ("https://travelagency.pos247.shop/", True, True),   # the test system: never for customers, whatever the flag
-    ("https://TRAVELAGENCY.pos247.shop", True, True),
-    ("https://live.invalid", False, True),
-    ("https://live.invalid", True, False),
+@pytest.mark.parametrize("test_system, public, hidden", [
+    (True, False, True),
+    (False, False, True),
+    (True, True, False),   # AL_AYYAN_PUBLIC_ENABLED alone decides
+    (False, True, False),
 ])
-def test_customers_see_it_only_on_the_live_system_once_opened(url, public, hidden):
-    with patch.object(settings, "al_ayyan_base_url", url), patch.object(settings, "al_ayyan_public_enabled", public):
+def test_customers_see_it_only_once_opened(test_system, public, hidden):
+    with patch.object(settings, "al_ayyan_test_system", test_system), patch.object(settings, "al_ayyan_public_enabled", public):
         groups = inventory.normalize([group()])
         assert (group_ticketing.for_customers(groups) == []) is hidden
 
@@ -147,7 +147,7 @@ def test_a_guest_cant_hold_a_staff_only_fare_even_with_its_id():
         "ticket_id": group_ticket_id(groups[0].tickets[0]), "adults": 1, "fare_terms_acknowledged": True,
         "contact": {"full_name": "Test Traveler", "phone": "+92 300 1234567", "email": "t@example.invalid"},
         "passengers": [adult().model_dump(mode="json")]})
-    with patch.object(settings, "al_ayyan_base_url", "https://travelagency.pos247.shop"), pytest.raises(group_holds.GroupHoldError) as error:
+    with patch.object(settings, "al_ayyan_public_enabled", False), pytest.raises(group_holds.GroupHoldError) as error:
         asyncio.run(group_holds.hold(request, public_booking.WEBSITE, fetch))
     assert error.value.code == "fare_gone"
 
@@ -227,5 +227,5 @@ def test_a_passport_is_needed_and_the_test_system_is_marked():
         assert provider.check_passengers([adult(document_issue_date=bad)]) == [(0, "document_issue_date")]
     assert inventory_view(inventory.normalize([group()]), NONE).data[0].tickets[0].needs_passport_issue_date is True
     assert provider.sandbox is False
-    with patch.object(settings, "al_ayyan_base_url", "https://travelagency.pos247.shop/"):
+    with patch.object(settings, "al_ayyan_test_system", True):
         assert provider.sandbox is True
