@@ -76,6 +76,38 @@ def test_an_ended_login_is_renewed_once():
     assert [c[0].rsplit("/", 1)[-1] for c in calls] == ["Login", "SearchGroups", "Login", "SearchGroups"]
 
 
+def refresh_fake(refresh_answer):
+    calls = []
+
+    def answer(request):
+        calls.append((request.url.path.rsplit("/", 1)[-1], json.loads(request.content)))
+        if request.url.path.endswith("/Authenticate/Login"):
+            return httpx.Response(200, json={"AccessToken": "login-tok", "ExpiresIn": 7200, "RefreshToken": "r1"})
+        if request.url.path.endswith("/RefreshToken"):
+            return refresh_answer
+        return httpx.Response(200, json={"Results": [group()]})
+
+    return httpx.MockTransport(answer), calls
+
+
+def test_an_ended_token_is_refreshed_instead_of_logging_in_again():
+    transport, calls = refresh_fake(httpx.Response(200, json={"AccessToken": "new-tok", "ExpiresIn": 7200, "RefreshToken": "r2"}))
+    fetch(transport)
+    inventory._token = (inventory._token[0], 0.0, inventory._token[2])  # the kept token has ended
+    fetch(transport)
+    assert [c[0] for c in calls] == ["Login", "SearchGroups", "RefreshToken", "SearchGroups"]
+    assert calls[2][1] == {"refreshToken": "r1"} and inventory._token[0] == "new-tok" and inventory._token[2] == "r2"
+
+
+@pytest.mark.parametrize("refresh_answer", [httpx.Response(401), httpx.Response(200, json={"Message": "no"})])
+def test_a_failed_refresh_logs_in_again(refresh_answer):
+    transport, calls = refresh_fake(refresh_answer)
+    fetch(transport)
+    inventory._token = (inventory._token[0], 0.0, inventory._token[2])
+    assert len(fetch(transport)) == 1
+    assert [c[0] for c in calls] == ["Login", "SearchGroups", "RefreshToken", "Login", "SearchGroups"]
+
+
 @pytest.mark.parametrize("transport_args, code", [
     (dict(login=httpx.Response(401, json={"Message": "Invalid credentials"})), "upstream_http_401"),
     (dict(login=httpx.Response(200, json={})), "invalid_response"),
