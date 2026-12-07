@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
-from app.core.field_visibility import BackOfficeUser, require_finance_accounts
+from app.core.field_visibility import BackOfficeUser, require_back_office, require_finance_accounts
 from app.db import agencies
 from app.services import assets
 
@@ -32,6 +32,23 @@ class SignedUploadView(BaseModel):
 async def sign_upload(body: SignUploadRequest, viewer: Uploader) -> SignedUploadView:
     try:
         signed = await run_in_threadpool(assets.sign_upload, body.purpose, body.content_type)
+    except assets.AssetsError as error:
+        raise HTTPException(error.status, error.message) from None
+    return SignedUploadView(url=signed.url, fields=signed.fields, asset_key=signed.asset_key, public_url=signed.public_url,
+                            max_bytes=signed.max_bytes)
+
+
+class PictureUploadRequest(BaseModel):
+    content_type: Literal["image/png", "image/jpeg", "image/webp"]
+
+
+@router.post("/me/picture-upload", response_model=SignedUploadView, responses={503: {"description": "S3 not set up."}})
+async def sign_profile_picture(body: PictureUploadRequest, viewer: Annotated[BackOfficeUser, Depends(require_back_office)]) -> SignedUploadView:
+    """A one-time S3 upload for the signed-in user's own profile picture (PNG, JPEG or WebP, 2 MB at most). Any back-office
+    user. The picture is public (a random name under site/profile/); the browser then saves `public_url` on the user's own
+    sign-in account, as it does for the name."""
+    try:
+        signed = await run_in_threadpool(assets.sign_upload, "profile_picture", body.content_type)
     except assets.AssetsError as error:
         raise HTTPException(error.status, error.message) from None
     return SignedUploadView(url=signed.url, fields=signed.fields, asset_key=signed.asset_key, public_url=signed.public_url,

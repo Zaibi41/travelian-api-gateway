@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 #: Purpose -> S3 folder. Images only (no SVG: it can carry script).
 PURPOSES = {"site_logo": "site", "payment_qr": "payment-qr", "payment_proof": "payment-proof", "bank_logo": "site/bank-logo", "blog_cover": "site/blog",
-            "site_logo_dark": "site/logo-dark", "favicon": "site/favicon"}  # under site/: public-read and writable by the gateway (deploy/aws-setup.sh)
+            "site_logo_dark": "site/logo-dark", "favicon": "site/favicon",
+            "profile_picture": "site/profile"}  # under site/: public-read and writable by the gateway (deploy/aws-setup.sh)
 TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 MAX_BYTES = 2 * 1024 * 1024
 
