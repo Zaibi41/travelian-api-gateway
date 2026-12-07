@@ -118,6 +118,15 @@ class Settings(BaseSettings):
     kyte_live_booking_enabled: bool = False
     kyte_payment_method: Literal["", "agencyWallet", "agencyCash"] = ""
     kyte_booking_enabled: bool = False
+    # Hitit Crane NDC 20.1 (PIA). HITIT_BASE_URL is the CraneNDCService endpoint (UAT or live, from Hitit); username and
+    # password from Hitit (SSM / .env). Off until all three are set. Back-office searches only unless HITIT_PUBLIC_ENABLED.
+    hitit_base_url: str | None = Field(None, pattern=r"^https://")
+    hitit_username: str | None = None
+    hitit_password: SecretStr | None = None
+    # The AgencyID sent in each request's Party block; the username when empty.
+    hitit_agency_id: str | None = None
+    hitit_timeout_seconds: float = Field(30.0, gt=0, le=90)
+    hitit_public_enabled: bool = False
     # SooperFare (airline aggregator: Airblue, AirSial, PIA, Fly Jinnah, ...). Calls go out from the static IP it whitelists.
     sooperfare_base_url: str | None = None
     sooperfare_username: str | None = None
