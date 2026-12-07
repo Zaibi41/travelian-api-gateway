@@ -98,13 +98,13 @@ def test_group_label_and_category_only_on_group_suppliers(admin):
 
 def test_order_is_saved_and_a_stale_order_is_refused(admin):
     http, connection = admin
-    old, new = ["southair", "sooperfare", "kyte"], ["kyte", "southair", "sooperfare"]
+    old, new = ["southair", "sooperfare", "kyte", "hitit"], ["kyte", "southair", "sooperfare", "hitit"]
     http.patch(f"{URL}/kyte", json={"enabled": False})
     answer = http.put(f"{URL}/order", json={"product": "flights", "codes": new, "expected": old})
-    assert [c for c in by_code(answer)][:3] == new
+    assert [c for c in by_code(answer)][:4] == new
     assert by_code(answer)["kyte"]["enabled"] is False  # reordering keeps the switch
     assert http.put(f"{URL}/order", json={"product": "flights", "codes": old, "expected": old}).status_code == 409
-    for codes in (["kyte"], old + ["skypass"], ["kyte", "kyte", "southair"]):
+    for codes in (["kyte"], old + ["skypass"], ["kyte", "kyte", "southair", "hitit"]):
         assert http.put(f"{URL}/order", json={"product": "flights", "codes": codes, "expected": new}).status_code == 422
     assert actions(connection)[-1] == ("supplier_order_changed", "flights")
 

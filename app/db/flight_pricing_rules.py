@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.db import agencies
 from app.db.finance import Actor, audit
 
-SUPPLIERS = ("southair", "sooperfare", "kyte")
+SUPPLIERS = ("southair", "sooperfare", "kyte", "hitit")
 GROUP_SUPPLIERS = ("dhillu_sahi", "skypass", "al_haider", "al_ayyan")
 PRODUCTS = {"flights": SUPPLIERS, "groups": GROUP_SUPPLIERS}
 CHANNELS = ("b2c", "b2b", "both")

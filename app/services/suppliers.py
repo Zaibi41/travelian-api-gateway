@@ -20,6 +20,7 @@ from typing import Callable
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
 from app.vendors.group_ticketing.al_ayyan.inventory import is_configured as al_ayyan_configured
@@ -57,6 +58,7 @@ SUPPLIERS: tuple[Supplier, ...] = (
     Supplier("southair", "Southair", "flights", _southair_configured, lambda: settings.southair_base_url, "SOUTHAIR_USERNAME, SOUTHAIR_PASSWORD"),
     Supplier("sooperfare", "SooperFare", "flights", sooperfare.configured, lambda: settings.sooperfare_base_url, "SOOPERFARE_USERNAME, SOOPERFARE_PASSWORD"),
     Supplier("kyte", "Kyte", "flights", kyte.configured, lambda: settings.kyte_base_url, "flights/kyte/api-key"),
+    Supplier("hitit", "Hitit (PIA)", "flights", hitit.configured, lambda: settings.hitit_base_url, "HITIT_USERNAME, HITIT_PASSWORD"),
     Supplier("dhillu_sahi", "Dhillu & Sahi", "groups", dhillu_sahi_configured, lambda: settings.dhillu_sahi_base_url, "group-ticketing/dhillu-sahi/password"),
     Supplier("skypass", "Skypass", "groups", skypass_configured, lambda: settings.skypass_endpoint, "group-ticketing/skypass/client-secret"),
     Supplier("al_haider", "Al Haider", "groups", al_haider_configured, lambda: settings.al_haider_base_url, "AL_HAIDER_ACCESS_TOKEN"),

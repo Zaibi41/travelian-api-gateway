@@ -16,6 +16,7 @@ from app.schemas.flight_pricing import (DeletedFlightPricingRule, FlightPricingR
                                         FlightSupplierList, SupplierSource)
 from app.db.finance import Actor
 from app.services import flight_pricing_rules as rules_service, public_booking, suppliers
+from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
 from app.vendors.flights.southair import client as southair
@@ -59,6 +60,8 @@ async def list_suppliers(_: SuperAdmin):
         FlightSupplier(code="sooperfare", name="SooperFare", status="live" if sooperfare.configured() else "not_configured",
                        sources=[SupplierSource(code=code, name=name) for code, name in store.SOOPERFARE_SOURCES.items()]),
         FlightSupplier(code="kyte", name="Kyte", status=kyte_status),
+        FlightSupplier(code="hitit", name="Hitit (PIA)", status=(("live" if settings.hitit_public_enabled else "not_public")
+                                                                  if hitit.configured() else "not_configured")),
         *(FlightSupplier(code=code, name=suppliers.BY_CODE[code].name, product="groups",  # type: ignore[arg-type]
                          status="live" if suppliers.BY_CODE[code].configured() else "not_configured") for code in store.GROUP_SUPPLIERS),
     ])

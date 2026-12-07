@@ -30,6 +30,8 @@ from app.vendors.flights.sooperfare import client as sooperfare
 from app.vendors.flights.sooperfare import normalize as sf_normalize
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.kyte import normalize as ky_normalize
+from app.vendors.flights.hitit import client as hitit
+from app.vendors.flights.hitit import normalize as ht_normalize
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,8 @@ class FareRef:
     sf: "SfRef | None" = None
     #: Kyte fares carry `ky`: the offer (one per direction), the shopping flow's transaction id and the search prices.
     ky: "KyRef | None" = None
+    #: Hitit (PIA) fares carry `ht`: the offer, its shopping response and the search prices.
+    ht: "HtRef | None" = None
     #: Who it is sold to (b2c or b2b), for the pricing rules: set by the search, the same at reprice and hold.
     channel: str = "b2c"
 
@@ -73,6 +77,19 @@ class KyRef:
     each: tuple[tuple[str, int], ...]  # supplier price per passenger type at search, minor units
     total_minor: int
     passengers: tuple[tuple[str, str], ...] = ()  # Kyte's passenger ids for this offer, in order
+
+
+@dataclass(frozen=True)
+class HtRef:
+    offer_id: str
+    response_id: str
+    currency: str
+    each: tuple[tuple[str, int], ...]  # supplier price per passenger type at search, minor units
+    total_minor: int
+    passengers: tuple[tuple[str, str], ...] = ()  # Hitit's passenger ids for this answer, in order
+    #: The same flight and fare in a later search: flight numbers with departure times, and the fare basis codes.
+    flight_key: str = ""
+    fare_basis: tuple[str, ...] = ()
 
 
 @dataclass
@@ -558,19 +575,107 @@ def _add_kyte(session: SearchSession, flights: list[ky_normalize.Flight], transa
         )))
 
 
+HITIT = hitit.NAME
+#: The Hitit part of a search stops waiting after this.
+HITIT_SEARCH_SECONDS = 30
+
+
+def hitit_searchable(request: FlightSearchRequest) -> bool:
+    """One-way economy only for now: a round trip is priced by PIA as one fare for both directions, which the
+    outbound / return lists can't show yet; other cabins wait for Hitit to confirm their codes."""
+    return request.return_date is None and request.cabin in ht_normalize.CABINS
+
+
+def hitit_envelope(request: FlightSearchRequest) -> bytes:
+    return ht_normalize.air_shopping_envelope(
+        [(request.origin, request.destination, request.departure_date)],
+        {"ADT": request.adults, "CHD": request.children, "INF": request.infants},
+        agency=hitit.agency_id(), currency=request.currency or "PKR", cabin=ht_normalize.CABINS[request.cabin])
+
+
+async def hitit_results(request: FlightSearchRequest, factory=None) -> tuple[list[ht_normalize.Flight], str]:
+    """PIA's flights for this one-way search and the shopping response id (OrderCreate needs it)."""
+    client = (factory or hitit.configured_client)()
+    shopping = ht_normalize.parse_shopping(await client.air_shopping(hitit_envelope(request)))
+    if shopping.errors:
+        logger.info("Hitit search answered with errors", extra={"codes": list(shopping.errors[:5])})
+    return ht_normalize.one_way_flights(shopping, request.origin, request.destination), shopping.response_id or ""
+
+
+def ht_flight_key(flight: ht_normalize.Flight) -> str:
+    return "|".join(f"{s.get('flight_number')}@{s.get('departs_at')}" for s in flight.segments)
+
+
+def _ht_segment(flight: ht_normalize.Flight, fare: ht_normalize.Fare) -> dict:
+    return {
+        "direction": flight.direction, "origin": flight.origin, "destination": flight.destination,
+        "airline_code": flight.airline_code, "airline_name": flight.airline_name, "flight_number": flight.flight_number,
+        "departure_local": flight.departure_local, "arrival_local": flight.arrival_local,
+        "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
+        "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
+        "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+    }
+
+
+def _ht_fare_view(fare_id: str, fare: ht_normalize.Fare, viewer: BackOfficeUser, counts: list[tuple[str, int]],
+                  ref: "FareRef | None" = None) -> FareView:
+    # PIA (Hitit) fares are requests (staff confirm and book) until Hitit booking is built.
+    view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(), booking_mode="request")
+    each = fare.adult_each_minor
+    if each is not None:
+        adjust = pricing_rules.for_fare(ref, fare.currency) if ref else 0
+        selling = sell(each, adjust)
+        if selling is not None:
+            view.selling_price = FlightMoney(amount_minor=selling, currency=fare.currency)
+            if all(kind in fare.each for kind, number in counts if number):
+                _set_total(view, selling_by_type(counts, dict(fare.each), adjust_minor=adjust), fare.currency)
+        if viewer.visibility.cost_and_margin:
+            view.supplier_cost = FlightMoney(amount_minor=each, currency=fare.currency)
+    if viewer.visibility.supplier_names:
+        view.supplier = hitit.NAME
+    return view
+
+
+def _ht_ref(flight: ht_normalize.Flight, fare: ht_normalize.Fare, response_id: str) -> HtRef:
+    return HtRef(fare.offer_id, response_id, fare.currency, tuple(sorted(fare.each.items())), fare.total_minor, fare.passengers,
+                 ht_flight_key(flight), fare.fare_basis)
+
+
+def _add_hitit(session: SearchSession, flights: list[ht_normalize.Flight], response_id: str, viewer: BackOfficeUser,
+               flights_by_direction: dict[str, list[tuple[str, FlightView]]]) -> None:
+    counts = passenger_counts(session.request)
+    for flight in flights:
+        fare_views = []
+        for fare in flight.fares:
+            fare_id = secrets.token_urlsafe(12)
+            each = fare.adult_each_minor
+            session.fares[fare_id] = FareRef(
+                flight.direction, f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
+                normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
+                _ht_segment(flight, fare), provider=HITIT, ht=_ht_ref(flight, fare, response_id), channel=session.channel,
+            )
+            fare_views.append(_ht_fare_view(fare_id, fare, viewer, counts, session.fares[fare_id]))
+        flights_by_direction[flight.direction].append((flight.departure_local or "", FlightView(
+            id=secrets.token_urlsafe(9), airline_code=flight.airline_code, airline_name=flight.airline_name,
+            flight_number=flight.flight_number, departure_local=flight.departure_local, arrival_local=flight.arrival_local,
+            duration_minutes=flight.duration_minutes, stops=flight.stops, stop_cities=flight.stop_cities,
+            segments=segment_views(flight.segments), fares=fare_views,
+        )))
+
+
 def _error_code(error: BaseException) -> str:
     return "timeout" if isinstance(error, TimeoutError) else str(getattr(error, "error_code", type(error).__name__))
 
 
 async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None,
-                 kyte_factory=None) -> FlightSearchView:
+                 kyte_factory=None, hitit_factory=None) -> FlightSearchView:
     """Southair and SooperFare in parallel (D24): results merged by direction; a provider that fails doesn't hide the
     other's results ("Some results may be missing" then). SooperFare is searched only when configured."""
     session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=_now() + SEARCH_TTL_SECONDS,
                             channel=pricing_rules.channel_for(viewer.role))
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
-    on = {code: stored.get(code, {}).get("enabled", True) for code in ("southair", "sooperfare", KYTE)}
+    on = {code: stored.get(code, {}).get("enabled", True) for code in ("southair", "sooperfare", KYTE, HITIT)}
     use_southair = on["southair"]
     use_sooperfare = on["sooperfare"] and (sooperfare.configured() or sooperfare_factory is not None)
     tasks: dict[str, Awaitable] = {}
@@ -582,6 +687,11 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     use_kyte = on[KYTE] and (kyte_factory is not None or (kyte.configured() and (viewer.role != "website" or settings.kyte_public_enabled)))
     if use_kyte:
         tasks[KYTE] = asyncio.wait_for(kyte_results(request, kyte_factory), KYTE_SEARCH_SECONDS)
+    # PIA through Hitit: back-office searches only unless HITIT_PUBLIC_ENABLED; one-way economy for now.
+    use_hitit = (on[HITIT] and hitit_searchable(request)
+                 and (hitit_factory is not None or (hitit.configured() and (viewer.role != "website" or settings.hitit_public_enabled))))
+    if use_hitit:
+        tasks[HITIT] = asyncio.wait_for(hitit_results(request, hitit_factory), HITIT_SEARCH_SECONDS)
     outcomes = dict(zip(tasks, await asyncio.gather(*tasks.values(), return_exceptions=True)))
     for code, outcome in outcomes.items():
         if not isinstance(outcome, SouthairNotConfigured):
@@ -645,6 +755,16 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
             _add_kyte(session, ky_flights, transaction_id, viewer, flights_by_direction)
             providers.append(ProviderStatus(name=kyte.NAME, status="responded"))
             ranked(KYTE)
+    if use_hitit:
+        ht = outcomes[HITIT]
+        if isinstance(ht, BaseException):
+            logger.warning("Hitit search failed", extra={"error_code": getattr(ht, "error_code", type(ht).__name__)})
+            providers.append(ProviderStatus(name=hitit.NAME, status="failed"))
+        else:
+            ht_flights, response_id = ht
+            _add_hitit(session, ht_flights, response_id, viewer, flights_by_direction)
+            providers.append(ProviderStatus(name=hitit.NAME, status="responded"))
+            ranked(HITIT)
 
     for _, flight_view in (item for items in flights_by_direction.values() for item in items):
         for fare_view in flight_view.fares:
@@ -814,6 +934,32 @@ async def ky_price_selection(request: FlightSearchRequest, wanted: list[FareRef]
     return wanted, currencies.pop(), priced, {"offer_ids": [ref.offer_id for ref in refs], "transaction_id": refs[0].transaction_id}  # type: ignore[union-attr]
 
 
+async def ht_price_selection(request: FlightSearchRequest, wanted: list[FareRef], factory=None) -> tuple[list[FareRef], str, list[tuple[str, int, int]], dict]:
+    """Hitit: the search is repeated and the same flight and fare (flight numbers and times, fare basis codes) must still
+    be offered at the same total. The fresh offer and shopping response replace the old ones (OrderCreate needs the
+    current ones). A changed or missing fare is refused (search again) rather than guessed."""
+    if len(wanted) != 1 or wanted[0].ht is None:
+        raise RepriceError(422, "Choose one fare for this flight.", code="invalid_selection")
+    ref = wanted[0]
+    old = ref.ht
+    flights, response_id = await hitit_results(request, factory)
+    match = next(((flight, fare) for flight in flights if ht_flight_key(flight) == old.flight_key  # type: ignore[union-attr]
+                  for fare in flight.fares if fare.fare_basis == old.fare_basis), None)  # type: ignore[union-attr]
+    if match is None or not response_id:
+        raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
+    flight, fare = match
+    if fare.total_minor != old.total_minor or fare.currency != old.currency:  # type: ignore[union-attr]
+        raise RepriceError(409, "The airline changed this fare's price. Search again to see the new price.", code="fare_gone")
+    priced = []
+    for kind, number in (("ADT", request.adults), ("CHD", request.children), ("INF", request.infants)):
+        if number:
+            if kind not in fare.each:
+                raise RepriceError(422, "This fare can't be priced for these passengers. Search again.", code="adults_only")
+            priced.append((kind, number, fare.each[kind]))
+    fresh = replace(ref, ht=_ht_ref(flight, fare, response_id))
+    return [fresh], fare.currency, priced, {"offer_id": fare.offer_id, "response_id": response_id, "pax_ids": [list(p) for p in fare.passengers]}
+
+
 async def price_selection(request: FlightSearchRequest, wanted: list[FareRef], client: SouthairClient) -> tuple[str, list[FareRef], str, list[tuple[str, int, int]]]:
     """Repeat the search, find the same flights and fares, and price them.
 
@@ -916,6 +1062,8 @@ def price_change_allowed(old_total: int | None, new_total: int) -> bool:
 
 
 def booking_enabled(provider: str) -> bool:
+    if provider == HITIT:
+        return False  # PIA (Hitit) holds and tickets are not built yet: its fares stay requests
     if provider == KYTE:
         if kyte.sandbox():
             return settings.kyte_booking_enabled
@@ -974,7 +1122,7 @@ async def document_requirements(search_id: str, fare_ids: list[str], viewer: Bac
 
 
 async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None,
-                  kyte_factory=None) -> "RepriceView":
+                  kyte_factory=None, hitit_factory=None) -> "RepriceView":
     from app.schemas.live_flights import PassengerPrice, RepriceView
 
     session = get_session(search_id, viewer.user_id)
@@ -991,10 +1139,13 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         elif provider == KYTE:
             nld = ""
             fresh, currency, priced, context = await ky_price_selection(session.request, wanted, kyte_factory)
+        elif provider == HITIT:
+            nld = ""
+            fresh, currency, priced, context = await ht_price_selection(session.request, wanted, hitit_factory)
         else:
             client = (client_factory or configured_client)()
             nld, fresh, currency, priced = await price_selection(session.request, wanted, client)
-    except (SouthairError, sooperfare.SooperfareError, kyte.KyteError) as error:
+    except (SouthairError, sooperfare.SooperfareError, kyte.KyteError, hitit.HititError) as error:
         logger.warning("Reprice failed", extra={"error_code": error.error_code, "provider": provider})
         raise RepriceError(502, "The flight supplier couldn't reprice this fare. Try again.") from None
     passengers = []
@@ -1035,7 +1186,7 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         old_total=FlightMoney(amount_minor=old_total, currency=currency) if old_total is not None else None,
         passengers=[PassengerPrice(type=kind, count=number, selling_each=FlightMoney(amount_minor=selling, currency=currency)) for kind, number, _, selling in passengers],
         price_changed=price_changed, booking_enabled=can_book(viewer, provider) and not restricted,
-        booking_mode="request" if restricted or (provider == KYTE and not can_book(viewer, KYTE)) else "hold",
+        booking_mode="request" if restricted or provider == HITIT or (provider == KYTE and not can_book(viewer, KYTE)) else "hold",
     )
     old_each = (sell(sum(to_minor(r.adult_total.value) for r in wanted), adjust)  # type: ignore[union-attr]
                 if all(r.adult_total for r in wanted) else None)
