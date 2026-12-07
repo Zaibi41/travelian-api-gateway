@@ -122,7 +122,7 @@ BODY = {
 
 
 def _booked(live: bool):
-    hold = AsyncMock(return_value=SimpleNamespace(reference="TRV-G-1"))
+    hold = AsyncMock(return_value=SimpleNamespace(booking_id="TRV-G-1"))
     view = public_booking.PublicBookingView(reference="TRV-G-1", status="held" if live else "requested", payment_status="unpaid",
                                             live=live, can_pay=live, total=public_booking.PublicMoney(amount_minor=100, currency="PKR"),
                                             paid=public_booking.PublicMoney(amount_minor=0, currency="PKR"))
@@ -291,7 +291,7 @@ def test_bank_transfer_and_jazzcash_only_hold_and_alert_staff(method, request):
                      "nationality": "PAK"}])
     with patch.object(settings, "public_group_booking_enabled", True), patch.object(jazzcash, "enabled", lambda: True), \
          patch.object(public_booking, "payment_methods", AsyncMock(return_value=SimpleNamespace(bank_transfer=True, jazzcash=True))), \
-         patch.object(public_booking.group_holds, "hold", AsyncMock(return_value=SimpleNamespace(reference="TRV-GRP-1"))), \
+         patch.object(public_booking.group_holds, "hold", AsyncMock(return_value=SimpleNamespace(booking_id="TRV-GRP-1"))), \
          patch.object(public_booking.store, "load", lambda reference: booking), \
          patch.object(public_booking.public_bookings, "mark_website", lambda booking_id, token_hash: None), \
          patch.object(public_booking.notifications, "booking_event", event), \
