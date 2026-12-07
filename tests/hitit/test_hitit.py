@@ -189,6 +189,17 @@ def test_client_sends_the_operation_and_credentials_in_headers_and_maps_errors()
         hitit.HititClient("https://uat.example/x", "u", None)
 
 
+def test_unsafe_or_oversized_xml_is_refused_in_any_encoding():
+    bomb = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><x>&b;</x>'
+    assert hitit._body(bomb.encode()) is None
+    # A UTF-16 document hides "<!DOCTYPE" from any byte search; the parser itself refuses it.
+    utf16 = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x SYSTEM "file:///etc/passwd"><x/>'.encode("utf-16")
+    assert hitit._body(utf16) is None
+    assert hitit._body(one_way().encode("utf-16")) is not None  # a plain UTF-16 answer still reads
+    with patch.object(hitit, "MAX_ANSWER_BYTES", 100):
+        assert hitit._body(one_way().encode()) is None
+
+
 # ---------- search and price check ----------
 
 def test_pia_fares_appear_in_staff_search_as_requests_with_selling_prices():

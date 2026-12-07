@@ -13,8 +13,8 @@ Credentials come from settings (.env / SSM), never code, and are never logged.
 from __future__ import annotations
 
 import logging
-import re
-import xml.etree.ElementTree as ET  # nosec: only parsed after _DTD refuses any DTD/entity
+import xml.etree.ElementTree as ET  # nosec: tree building only; parsing is parse(), which refuses any DTD
+from xml.parsers import expat as pyexpat
 
 import httpx
 from pydantic import SecretStr
@@ -112,16 +112,45 @@ class HititClient:
         return await self.call("doAirShopping", envelope)
 
 
-#: Any DTD or entity declaration: refused before parsing (no XXE, no entity expansion), so the stdlib parser is safe here.
-_DTD = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
+#: Answers bigger than this are refused unread (a one-way family search is ~100 KB).
+MAX_ANSWER_BYTES = 20 * 1024 * 1024
+
+
+class _NoDtd(ValueError):
+    pass
+
+
+def _refuse(*_args) -> None:
+    raise _NoDtd()
+
+
+def _name(raw: str) -> str:
+    """expat's "uri}local" (namespace_separator "}") -> ElementTree's "{uri}local"."""
+    return "{" + raw if "}" in raw else raw
+
+
+def parse(content: bytes) -> ET.Element:
+    """An ElementTree built on expat with DTDs refused by the parser itself, whatever the document's encoding: any
+    DOCTYPE, entity declaration or external entity reference stops parsing (no XXE, no entity expansion)."""
+    builder = ET.TreeBuilder()
+    expat = pyexpat.ParserCreate(namespace_separator="}")
+    expat.StartElementHandler = lambda tag, attrs: builder.start(_name(tag), {_name(k): v for k, v in attrs.items()})
+    expat.EndElementHandler = lambda tag: builder.end(_name(tag))
+    expat.CharacterDataHandler = builder.data
+    expat.StartDoctypeDeclHandler = _refuse
+    expat.EntityDeclHandler = _refuse
+    expat.UnparsedEntityDeclHandler = _refuse
+    expat.ExternalEntityRefHandler = _refuse
+    expat.Parse(content, True)
+    return builder.close()
 
 
 def _body(content: bytes) -> ET.Element | None:
-    if not content or _DTD.search(content):
+    if not content or len(content) > MAX_ANSWER_BYTES:
         return None
     try:
-        root = ET.fromstring(content)
-    except ET.ParseError:
+        root = parse(content)
+    except (pyexpat.ExpatError, _NoDtd, ValueError):
         return None
     body = next((child for child in root if local(child.tag) == "Body"), None)
     return next(iter(body), None) if body is not None else None

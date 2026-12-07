@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Supplier = Literal["southair", "sooperfare", "kyte", "dhillu_sahi", "skypass", "al_haider", "al_ayyan"]
+Supplier = Literal["southair", "sooperfare", "kyte", "hitit", "dhillu_sahi", "skypass", "al_haider", "al_ayyan"]
 Product = Literal["flights", "groups"]
 Channel = Literal["b2c", "b2b", "both"]
 
