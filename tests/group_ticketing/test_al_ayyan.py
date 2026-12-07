@@ -32,7 +32,8 @@ def group(**changes):
 def configured():
     inventory._token = None
     with patch.multiple(settings, al_ayyan_base_url="https://al-ayyan.invalid/", al_ayyan_api_token=SecretStr("key-1"), al_ayyan_username="agent",
-                        al_ayyan_password=SecretStr("pass-1")):
+                        al_ayyan_password=SecretStr("pass-1")), \
+            patch.object(inventory, "_now", lambda: datetime(2026, 12, 2, 12, 0, tzinfo=inventory.SUPPLIER_TIME_ZONE)):
         yield
     inventory._token = None
 
@@ -106,6 +107,24 @@ def test_a_failed_refresh_logs_in_again(refresh_answer):
     inventory._token = (inventory._token[0], 0.0, inventory._token[2])
     assert len(fetch(transport)) == 1
     assert [c[0] for c in calls] == ["Login", "SearchGroups", "RefreshToken", "Login", "SearchGroups"]
+
+
+@pytest.mark.parametrize("now, listed", [
+    (datetime(2026, 12, 3, 10, 34, tzinfo=inventory.SUPPLIER_TIME_ZONE), True),
+    (datetime(2026, 12, 3, 10, 35, tzinfo=inventory.SUPPLIER_TIME_ZONE), False),  # the 10:35 flight has left
+    (datetime(2026, 12, 3, 5, 36, tzinfo=timezone.utc), False),  # 10:36 in Pakistan
+])
+def test_a_departed_group_is_not_listed(now, listed):
+    with patch.object(inventory, "_now", lambda: now):
+        assert len(inventory.normalize([group()])) == (1 if listed else 0)
+
+
+def test_without_a_time_a_group_is_listed_for_its_whole_day():
+    row = group(Routes=[{**group()["Routes"][0], "DepartureTime": None}])
+    with patch.object(inventory, "_now", lambda: datetime(2026, 12, 3, 23, 0, tzinfo=inventory.SUPPLIER_TIME_ZONE)):
+        assert len(inventory.normalize([row])) == 1
+    with patch.object(inventory, "_now", lambda: datetime(2026, 12, 4, 0, 1, tzinfo=inventory.SUPPLIER_TIME_ZONE)):
+        assert inventory.normalize([row]) == []
 
 
 @pytest.mark.parametrize("transport_args, code", [
