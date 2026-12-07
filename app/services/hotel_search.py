@@ -3,7 +3,9 @@
 - Destination text or a chosen suggestion -> RateHawk region search, or hotel search for one hotel.
 - RateHawk's search answer has rates but no hotel names: names, stars and city come from the Content
   API (100 hotels per call), cached in memory for CONTENT_TTL so repeat searches don't spend the limit.
-- Selling price = supplier price + HOTEL_MARKUP_PERCENT (unset = 0), rounded up to a whole cent.
+- Selling price = supplier price + HOTEL_MARKUP_PERCENT (unset = 0). Rates arrive in USD until RateHawk's production key
+  prices in PKR: with the USD -> PKR rate set in Settings (gateway#97) they are converted and sold in Rs, rounded up to a
+  whole rupee; without it they stay in the supplier's currency (rounded up to a whole cent) and can't be booked.
 - Callers get opaque hotel and rate IDs bound to them for SEARCH_TTL; supplier hashes stay here.
   Provider name only with "see supplier names", supplier cost only with "see cost and margin".
 - Hotel Inventory (manual hotels) isn't served by the gateway yet (docs/backend-todo.md); D25 merges
@@ -51,6 +53,9 @@ class RateRef:
     hid: int
     match_hash: str | None
     book_hash: str | None
+    rate: normalize.Rate | None = None
+    hotel: normalize.HotelContent | None = None
+    usd_to_pkr: Decimal | None = None
 
 
 @dataclass
@@ -61,6 +66,7 @@ class HotelSearchSession:
     expires_at: float
     hotels: dict[str, int] = field(default_factory=dict)
     rates: dict[str, RateRef] = field(default_factory=dict)
+    views: dict[str, HotelView] = field(default_factory=dict)
 
 
 _sessions: OrderedDict[str, HotelSearchSession] = OrderedDict()
@@ -96,6 +102,38 @@ def to_minor(amount: Decimal) -> int:
 def selling_minor(cost: Decimal) -> int:
     percent = settings.hotel_markup_percent or Decimal("0")
     return int((cost * 100 * (1 + percent / 100)).quantize(Decimal("1"), ROUND_CEILING))
+
+
+@dataclass(frozen=True)
+class Price:
+    currency: str
+    selling_minor: int
+    cost_minor: int  # the supplier price in `currency` (converted when sold in Rs)
+
+
+def price(amount: Decimal, currency: str, usd_to_pkr: Decimal | None) -> Price:
+    """The selling price of a supplier amount: in Rs (whole rupees, rounded up) when the supplier prices in PKR or the USD
+    rate is set; otherwise in the supplier's currency."""
+    if currency == "USD" and usd_to_pkr:
+        amount, currency = amount * usd_to_pkr, "PKR"
+    if currency != "PKR":
+        return Price(currency, selling_minor(amount), to_minor(amount))
+    percent = settings.hotel_markup_percent or Decimal("0")
+    rupees = (amount * (1 + percent / 100)).quantize(Decimal("1"), ROUND_CEILING)
+    return Price("PKR", int(rupees) * 100, to_minor(amount))
+
+
+async def exchange_rate() -> Decimal | None:
+    """The USD -> PKR rate from Settings; None when not set or the database can't be read (rates then stay in USD)."""
+    from starlette.concurrency import run_in_threadpool
+
+    from app.db import hotel_bookings
+
+    try:
+        return await run_in_threadpool(hotel_bookings.usd_to_pkr)
+    except Exception as error:  # noqa: BLE001 - no database: search still works, unbookable in USD
+        logger.warning("Hotel exchange rate not read", extra={"exception_type": type(error).__name__})
+        return None
 
 
 # ---------- suggestions ----------
@@ -155,16 +193,18 @@ async def _hotel_content(hids: list[int], client: RateHawkClient) -> tuple[dict[
     return found, failed
 
 
-def _rate_view(rate_id: str, rate: normalize.Rate, viewer: BackOfficeUser) -> HotelRateView:
-    total = selling_minor(rate.amount)
+def _rate_view(rate_id: str, rate: normalize.Rate, viewer: BackOfficeUser, usd_to_pkr: Decimal | None = None) -> HotelRateView:
+    priced = price(rate.amount, rate.currency, usd_to_pkr)
+    total = priced.selling_minor
     view = HotelRateView(
         id=rate_id, room_type=rate.room_name, board=rate.board, nights=rate.nights,
-        total=HotelMoney(amount_minor=total, currency=rate.currency),
-        per_night=HotelMoney(amount_minor=int((Decimal(total) / rate.nights).quantize(Decimal("1"), ROUND_CEILING)), currency=rate.currency),
+        total=HotelMoney(amount_minor=total, currency=priced.currency),
+        per_night=HotelMoney(amount_minor=int((Decimal(total) / rate.nights).quantize(Decimal("1"), ROUND_CEILING)), currency=priced.currency),
         cancellation=rate.cancellation, free_cancellation_until=rate.free_cancellation_until,
+        bookable=priced.currency == "PKR",
     )
     if viewer.visibility.cost_and_margin:
-        view.supplier_cost = HotelMoney(amount_minor=to_minor(rate.amount), currency=rate.currency)
+        view.supplier_cost = HotelMoney(amount_minor=priced.cost_minor, currency=priced.currency)
     return view
 
 
@@ -191,6 +231,7 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
         found.sort(key=lambda hotel: min(rate.amount for rate in hotel.rates))
         found = found[:MAX_HOTELS]
         content, content_failed = await _hotel_content([hotel.hid for hotel in found], client)
+        usd_to_pkr = await exchange_rate()
     except RateHawkNotConfigured:
         return _unavailable(session, expires_at, destination, "not_configured", viewer)
     except RateHawkError as error:
@@ -209,13 +250,15 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
         rate_views = []
         for rate in sorted(hotel.rates, key=lambda r: r.amount):
             rate_id = secrets.token_urlsafe(12)
-            session.rates[rate_id] = RateRef(hotel.hid, rate.match_hash, rate.book_hash)
-            rate_views.append(_rate_view(rate_id, rate, viewer))
-        hotels.append(HotelView(
+            session.rates[rate_id] = RateRef(hotel.hid, rate.match_hash, rate.book_hash, rate, info, usd_to_pkr)
+            rate_views.append(_rate_view(rate_id, rate, viewer, usd_to_pkr))
+        hotel_view = HotelView(
             id=hotel_id, name=info.name, star_rating=info.star_rating, city=info.city,
             country_code=info.country_code, address=info.address, rates=rate_views,
             source=PROVIDER_LABEL if viewer.visibility.supplier_names else None,
-        ))
+        )
+        session.views[hotel_id] = hotel_view
+        hotels.append(hotel_view)
     _store(session)
     view = HotelSearchView(search_id=session.id, expires_at=expires_at, status="complete",
                            destination=destination, hotels=hotels)

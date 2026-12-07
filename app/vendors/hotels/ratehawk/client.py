@@ -151,6 +151,54 @@ class RateHawkClient:
         return data if isinstance(data, list) else []
 
 
+    # ---------- booking (gateway#97) ----------
+
+    async def hotel_page(self, *, hid: int, **common) -> dict:
+        return await self.call("hotel_page", {**common, "hid": hid}) or {}
+
+    async def prebook(self, book_hash: str, price_increase_percent: int = 0) -> dict:
+        return await self.call("prebook", {"hash": book_hash, "price_increase_percent": price_increase_percent}) or {}
+
+    async def booking_form(self, *, partner_order_id: str, book_hash: str, language: str, user_ip: str) -> dict:
+        return await self.call("booking_form", {"partner_order_id": partner_order_id, "book_hash": book_hash, "language": language,
+                                                "user_ip": user_ip}) or {}
+
+    async def booking_finish(self, payload: dict) -> None:
+        await self.call("booking_finish", payload)
+
+    async def finish_status(self, partner_order_id: str) -> tuple[str, str | None]:
+        """RateHawk's booking state: ("ok", None) booked; ("processing", None) not final yet; ("error", code) failed, where
+        code "timeout" / "unknown" (or a 5xx) means the outcome isn't known yet and must be checked again."""
+        operation = BY_KEY["booking_status"]
+        response = await self._send(operation, {"partner_order_id": partner_order_id})
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if response.status_code >= 500:
+            return "error", "unknown"
+        if not isinstance(body, dict):
+            raise RateHawkError("invalid_response", "The hotel supplier returned an unusable response.", status=response.status_code)
+        status = str(body.get("status") or "")
+        if status == "ok":
+            return "ok", None
+        if status == "processing":
+            return "processing", None
+        code = str(body.get("error") or f"http_{response.status_code}")
+        logger.info("RateHawk booking not completed", extra={"error_code": code})
+        return "error", code
+
+    async def order_info(self, partner_order_id: str, language: str) -> dict | None:
+        data = await self.call("order_info", {"ordering": {"ordering_type": "desc", "ordering_by": "created_at"},
+                                              "pagination": {"page_size": "1", "page_number": "1"},
+                                              "search": {"partner_order_ids": [partner_order_id]}, "language": language}) or {}
+        orders = data.get("orders") or []
+        return orders[0] if orders else None
+
+    async def voucher(self, partner_order_id: str, language: str) -> Download:
+        return await self.download("voucher_download", {"partner_order_id": partner_order_id, "language": language})
+
+
 def configured_client() -> RateHawkClient:
     return RateHawkClient(
         settings.ratehawk_endpoint, settings.ratehawk_key_id, settings.ratehawk_api_key,

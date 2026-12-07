@@ -167,3 +167,50 @@ async def run_job(viewer: SuperAdmin, job_id: Annotated[str, Path(max_length=40)
     await _run(store.log_action, viewer, "job_run_now", job_id)
     await jobs.run_now(job_id)
     return await _run(_jobs)
+
+
+# ---------- hotel exchange rate (gateway#97) ----------
+
+class HotelExchangeRate(BaseModel):
+    usd_to_pkr: str | None = Field(None, description='Rs for one US dollar, e.g. "280.50". None: not set, so hotel rates stay in USD and '
+                                                     "can't be booked.")
+    updated_at: datetime | None = None
+    supplier_prices_in: str = Field(description="The currency the hotel supplier prices in (RATEHAWK_CURRENCY).")
+
+
+class HotelExchangeRateInput(BaseModel):
+    usd_to_pkr: str = Field(pattern=r"^\d{1,4}(\.\d{1,4})?$", description="Rs for one US dollar, up to 4 decimals.")
+
+    @field_validator("usd_to_pkr")
+    @classmethod
+    def sensible(cls, value: str) -> str:
+        from decimal import Decimal
+
+        if not Decimal("50") <= Decimal(value) <= Decimal("2000"):
+            raise ValueError("Enter the rate as Rs for one US dollar, between 50 and 2000.")
+        return value
+
+
+def _hotel_rate() -> HotelExchangeRate:
+    from app.db import hotel_bookings
+
+    row = hotel_bookings.rate_row()
+    return HotelExchangeRate(usd_to_pkr=f"{row['usd_to_pkr']:.4f}".rstrip("0").rstrip(".") if row else None,
+                             updated_at=row["updated_at"] if row else None, supplier_prices_in=settings.ratehawk_currency)
+
+
+@router.get("/hotel-exchange-rate", response_model=HotelExchangeRate)
+async def get_hotel_exchange_rate(_: SuperAdmin) -> HotelExchangeRate:
+    """The USD to PKR rate hotel prices are converted with (Rs, rounded up to a whole rupee, plus the hotel markup)."""
+    return await _run(_hotel_rate)
+
+
+@router.put("/hotel-exchange-rate", response_model=HotelExchangeRate, responses={422: {}})
+async def save_hotel_exchange_rate(body: HotelExchangeRateInput, viewer: SuperAdmin) -> HotelExchangeRate:
+    """Set the rate. New searches use it at once; prices already checked keep the rate they were checked with. Audited."""
+    from decimal import Decimal
+
+    from app.db import hotel_bookings
+
+    await _run(hotel_bookings.save_usd_to_pkr, viewer, Decimal(body.usd_to_pkr))
+    return await _run(_hotel_rate)

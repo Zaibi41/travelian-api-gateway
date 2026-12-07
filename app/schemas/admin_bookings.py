@@ -448,6 +448,41 @@ class BookingSegment(BaseModel):
     meal: str | None = None
 
 
+class HotelGuestName(BaseModel):
+    first_name: str
+    last_name: str
+
+
+class HotelStayRoom(BaseModel):
+    adults: int
+    children_ages: list[int] = []
+    guests: list[HotelGuestName]
+
+
+class HotelStayView(BaseModel):
+    """A hotel booking's stay (gateway#97)."""
+    hotel_name: str
+    star_rating: int | None = None
+    city: str | None = None
+    country_code: str | None = None
+    address: str | None = None
+    check_in: date
+    check_out: date
+    nights: int
+    room_type: str
+    board: str
+    cancellation: Literal["free_until", "non_refundable", "charges_apply"]
+    free_cancellation_until: datetime | None = None
+    rooms: list[HotelStayRoom]
+    state: Literal["confirmed", "processing", "failed", "requested", "pending_payment"] = Field(
+        description="confirmed: booked at the hotel (voucher ready); processing: the hotel is confirming it; failed: not booked; "
+                    "requested: a website request, nothing booked; pending_payment: waiting for the customer's card payment.")
+    voucher_available: bool
+    can_check_status: bool = Field(False, description="Ask the hotel supplier again (while processing).")
+    supplier_amount: str | None = Field(None, description='e.g. "USD 96.00". Cost and margin permission only.')
+    exchange_rate: str | None = Field(None, description="The USD to PKR rate used. Cost and margin permission only.")
+
+
 class BookingDetail(BaseModel):
     fare_terms: FareTermsView | None = Field(None, description="Group bookings: the stored non-refundable, non-changeable acknowledgement.")
     source: Literal["gateway_bookings"] = SOURCE
@@ -493,6 +528,7 @@ class BookingDetail(BaseModel):
                                                             "(issue tickets permission, paid in full; the endpoint still checks).")
     customer_email_problems: list[CustomerEmailProblem] | None = Field(None, description="Customer emails not sent: staff contact the customer.")
     supplier_booking: SupplierBookingView | None = Field(None, description="SooperFare bookings, supplier-names permission only.")
+    hotel_stay: HotelStayView | None = Field(None, description="Hotel bookings: the stay, its guests and its state at the hotel supplier.")
     itinerary_available: bool = Field(True, description="The itinerary PDF / PNG can be downloaded. Group bookings: only once Ticketed.")
 
 

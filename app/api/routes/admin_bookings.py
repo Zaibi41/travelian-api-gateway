@@ -30,6 +30,7 @@ from app.services import group_terms
 from app.services import issuance as issuance_service
 from app.vendors.flights.southair import normalize as southair_normalize
 from app.vendors.flights.southair.client import SouthairError, configured_client
+from app.schemas.admin_bookings import HotelStayView
 from app.schemas.admin_bookings import AddBookingNote, BookingNote, BookingNotes, CorrectionResult, CustomerNameCorrection, TravelerCorrection
 from app.schemas.admin_bookings import (
     BookingDetail, BookingList, BookingMoney, ResendEmailResult, CustomerEmailChange, CustomerEmailChanged, CustomerContactChange, CustomerContactChanged, BookingPayment, BookingStatus, Card, DateType, IssuanceAttempt, IssuanceChecklist, IssuanceRequest, ReholdBody, ReholdResult, SupplierBookingView,
@@ -111,7 +112,71 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
         supplier["can_cancel"] = supplier["can_cancel"] and viewer.can(ISSUE_TICKETS)
         supplier["can_rehold"] = supplier["can_rehold"] and viewer.can(ISSUE_TICKETS)
         detail.supplier_booking = SupplierBookingView(**supplier)
+    if booking.product == "hotel":
+        detail.hotel_stay = await _hotel_stay(booking.booking_id, viewer)
     return detail
+
+
+async def _hotel_stay(reference: str, viewer):
+    from app.db import hotel_bookings as hotel_store
+    from app.schemas.admin_bookings import HotelStayView
+    from app.services import hotel_bookings
+
+    try:
+        stored = await run_in_threadpool(hotel_store.read, reference)
+    except Exception:  # noqa: BLE001 - the rest of the booking still shows
+        logger.warning("Hotel stay not read")
+        return None
+    if stored is None:
+        return None
+    stay = stored.stay
+    state = hotel_bookings._view_status(stored)
+    view = HotelStayView(hotel_name=stay.hotel_name, star_rating=stay.star_rating, city=stay.city, country_code=stay.country_code,
+                         address=stay.address, check_in=stay.check_in, check_out=stay.check_out, nights=stay.nights, room_type=stay.room_name,
+                         board=stay.board, cancellation=stay.cancellation, free_cancellation_until=stay.free_cancellation_until,
+                         rooms=stay.rooms, state=state, voucher_available=state == "confirmed", can_check_status=state == "processing")
+    if viewer.visibility.cost_and_margin:
+        view.supplier_amount = f"{stay.supplier_currency} {stay.supplier_amount:,.2f}"
+        view.exchange_rate = str(stay.exchange_rate) if stay.exchange_rate is not None else None
+    return view
+
+
+async def _hotel_booking(viewer, booking_id: str):
+    bookings = await run_in_threadpool(_read_bookings)
+    booking = service.find_booking(bookings, booking_id)
+    if booking is None or not service.visible_to(booking, viewer.visibility) or booking.product != "hotel":
+        raise HTTPException(404, "Hotel booking not found.")
+    return booking
+
+
+@router.get("/{booking_id}/hotel-voucher", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}, "description": "The hotel voucher from the hotel supplier."},
+                       404: {"description": "Not a confirmed hotel booking."}, 502: {"description": "The supplier didn't send it."}})
+async def hotel_voucher(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+    """The voucher of a confirmed hotel booking, fetched from the hotel supplier when asked (not stored)."""
+    from app.services import hotel_bookings
+
+    booking = await _hotel_booking(viewer, booking_id)
+    try:
+        document = await hotel_bookings.voucher(booking.booking_id)
+    except hotel_bookings.HotelBookingError as error:
+        raise HTTPException(error.status, error.message) from None
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
+    return Response(document.content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-hotel-voucher.pdf"', "Cache-Control": "no-store"})
+
+
+@router.post("/{booking_id}/hotel-check", response_model=HotelStayView, response_model_exclude_none=True, responses={404: {"description": "Not a hotel booking."}})
+async def hotel_check(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+    """Ask the hotel supplier again about a booking it is still confirming. Returns the booking's hotel stay."""
+    from app.services import hotel_bookings
+
+    booking = await _hotel_booking(viewer, booking_id)
+    try:
+        await hotel_bookings.check_status(booking.booking_id, viewer.user_id)
+    except hotel_bookings.HotelBookingError as error:
+        raise HTTPException(error.status, error.message) from None
+    return await _hotel_stay(booking.booking_id, viewer)
 
 
 @router.post("/{booking_id}/supplier-cancel", response_model=SupplierBookingView,
