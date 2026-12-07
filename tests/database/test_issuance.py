@@ -124,6 +124,11 @@ def test_unresolved_becomes_unknown_and_blocks_issuing_until_resolved(held, afte
     with pytest.raises(IssuanceRefused) as error:
         asyncio.run(issuance.resolve(reference, APPROVER, "issued", "Confirmed by phone with the supplier", {0: "2147483647001"}))
     assert error.value.status == 422
+    connection.execute(text("UPDATE bookings SET cost_known = false WHERE reference = :r"), {"r": reference})
+    with pytest.raises(IssuanceRefused) as error:  # without the supplier cost its profit would never be known
+        asyncio.run(issuance.resolve(reference, APPROVER, "issued", "Confirmed by phone with the supplier", {0: "2147483647001", 1: "2147483647002"}))
+    assert error.value.status == 409 and "supplier cost" in error.value.message and status(connection, reference).issuance_status == "unknown"
+    connection.execute(text("UPDATE bookings SET cost_known = true WHERE reference = :r"), {"r": reference})
     outcome = asyncio.run(issuance.resolve(reference, APPROVER, "issued", "Confirmed by phone with the supplier", {0: "2147483647001", 1: "2147483647002"}))
     assert outcome.result == "issued" and tickets(connection) == ["2147483647001", "2147483647002"]
     assert actions(connection)[-1] == "issuance_resolved"
@@ -267,3 +272,18 @@ def test_request_needs_full_payment(database):
     with pytest.raises(IssuanceRefused) as error:
         asyncio.run(issuance.request(reference, STAFF))
     assert error.value.status == 409 and "Full payment" in error.value.message
+
+
+def test_a_sandbox_ticket_saves_its_pnr_and_costs_nothing(database):
+    from app.db import issuance as store
+
+    connection, metadata, _ = database
+    reference = save(connection, metadata)
+    connection.execute(text("UPDATE bookings SET provider_id = 'kyte', pnr = NULL, issuance_status = 'processing',"
+                            " supplier_response = '{\"sandbox\": true, \"transaction_id\": \"tx-1\", \"payer_id\": \"SH1\"}'::jsonb WHERE reference = :r"), {"r": reference})
+    target = store.load(reference)
+    assert target.sandbox is True and (target.kyte_transaction, target.kyte_payer) == ("tx-1", "SH1")
+    store.mark_issued(target, ACTOR, {}, "issuance_issued", {}, {"payment": "ok"}, pnr="X9VLHP")
+    row = connection.execute(text("SELECT pnr, booking_status, issuance_status, id FROM bookings WHERE reference = :r"), {"r": reference}).one()
+    assert tuple(row)[:3] == ("X9VLHP", "ticket_issued", "issued")
+    assert connection.scalar(text("SELECT count(*) FROM supplier_charges WHERE booking_id = :b"), {"b": row.id}) == 0

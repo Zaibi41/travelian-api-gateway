@@ -2,6 +2,8 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
+from typing import Literal
+
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -42,6 +44,15 @@ class Settings(BaseSettings):
     # Al Haider holds (create/booking): off until Al Haider confirms that an unpaid booking expires by itself.
     # agency_info comes from the token's own profile (GET /api/user), not from settings.
     group_al_haider_hold_enabled: bool = False
+    # Al Ayyan (Group Ticketing): API key (X-Api-Token) and the agent login. Customers see its fares only with
+    # AL_AYYAN_PUBLIC_ENABLED=true. AL_AYYAN_TEST_SYSTEM=true while AL_AYYAN_BASE_URL is Al Ayyan's test system: its seats
+    # aren't real, so a hold takes no payment. Going live: the live URL, key and login, then AL_AYYAN_TEST_SYSTEM=false.
+    al_ayyan_public_enabled: bool = False
+    al_ayyan_test_system: bool = False
+    al_ayyan_base_url: str | None = None
+    al_ayyan_api_token: SecretStr | None = None
+    al_ayyan_username: str | None = None
+    al_ayyan_password: SecretStr | None = None
     skypass_endpoint: str | None = None
     skypass_client_id: SecretStr | None = None
     skypass_client_secret: SecretStr | None = None
@@ -101,6 +112,12 @@ class Settings(BaseSettings):
     kyte_timeout_seconds: float = Field(25.0, gt=0, le=60)
     # Website searches include Kyte only with this on (default: back-office searches only, e.g. while on the sandbox).
     kyte_public_enabled: bool = False
+    # Staff can book Kyte fares. Sandbox (KYTE_BASE_URL above): test bookings, paid with Kyte's test cards; no real seat.
+    # Going live: KYTE_BASE_URL and KYTE_API_KEY from Kyte, KYTE_LIVE_BOOKING_ENABLED=true and KYTE_PAYMENT_METHOD, the method
+    # Kyte set up for Travelian (agencyWallet: a wallet at the airline; agencyCash: BSP). No card is ever sent on live.
+    kyte_live_booking_enabled: bool = False
+    kyte_payment_method: Literal["", "agencyWallet", "agencyCash"] = ""
+    kyte_booking_enabled: bool = False
     # SooperFare (airline aggregator: Airblue, AirSial, PIA, Fly Jinnah, ...). Calls go out from the static IP it whitelists.
     sooperfare_base_url: str | None = None
     sooperfare_username: str | None = None

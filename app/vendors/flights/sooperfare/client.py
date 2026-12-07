@@ -183,6 +183,10 @@ class SooperfareClient:
     async def search(self, *, provider: str, **search: Any) -> dict[str, Any]:
         return await self._send("POST", "/v1/airline/search", search_body(provider=provider, **search))
 
+    async def fares(self, search_ref_id: str, leg_ref_id: str) -> dict[str, Any]:
+        """Fares On Request: the fares of one option whose search answer says fares_on_request."""
+        return await self._send("POST", "/v1/airline/fares", {"ref_id": search_ref_id, "legs": [{"ref_id": leg_ref_id}]})
+
     async def quote(self, search_ref_id: str, selections: list[tuple[str, str, str]]) -> dict[str, Any]:
         """selections: (leg ref_id, flight ref_id, fare ref_id), one per flight (outbound, then return)."""
         legs = [{"ref_id": leg, "flight": {"ref_id": flight, "fare": {"ref_id": fare}}} for leg, flight, fare in selections]

@@ -9,6 +9,7 @@ Rules:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -67,9 +68,59 @@ class AuditEntry:
     before: Any
     after: Any
     reason: str | None
+    #: Names for the ids: who did it, what it is about (a ticket sale's number, passenger and amount, a user, an agency).
+    actor_name: str | None = None
+    subject: str | None = None
+    subject_supplier: str | None = None
+    pnr: str | None = None
 
 
-def list_audit(*, action: str | None = None, entity_type: str | None = None, booking_reference: str | None = None,
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _ids_in(value: Any, found: set[str]) -> None:
+    if isinstance(value, dict):
+        for item in value.values():
+            _ids_in(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _ids_in(item, found)
+    elif isinstance(value, str) and _UUID.match(value):
+        found.add(value)
+
+
+def audit_names(entries: list[AuditEntry]) -> dict[str, str]:
+    """Names for the ids inside the entries' values: users, agencies, payment accounts and bookings."""
+    found: set[str] = set()
+    for entry in entries:
+        _ids_in(entry.before, found)
+        _ids_in(entry.after, found)
+    if not found:
+        return {}
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text(
+            "SELECT id, coalesce(nullif(display_name, ''), email) AS name FROM users WHERE id = ANY(:ids)"
+            " UNION ALL SELECT id, name FROM agencies WHERE id = ANY(:ids)"
+            " UNION ALL SELECT id, label FROM payment_accounts WHERE id = ANY(:ids)"
+            " UNION ALL SELECT id, reference FROM bookings WHERE id = ANY(:ids)"), {"ids": sorted(found)}).all()
+    return {row[0]: row[1] for row in rows if row[1]}
+
+
+def audit_people() -> list[tuple[str, str]]:
+    """Everyone with an entry, for the Who filter."""
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text(
+            "SELECT u.id, coalesce(nullif(u.display_name, ''), u.email, 'User without a name') AS name FROM users u"
+            " WHERE EXISTS (SELECT 1 FROM finance_audit_log l WHERE l.actor_user_id = u.id) ORDER BY 2, 1")).all()
+    return [(row[0], row[1]) for row in rows]
+
+
+_AUDIT_FROM = (
+    " FROM finance_audit_log l LEFT JOIN bookings b ON b.id = coalesce(l.booking_id, (SELECT x.id FROM bookings x"
+    " WHERE l.entity_type = 'booking' AND (x.id = l.entity_id OR x.reference = l.entity_id) LIMIT 1))")
+
+
+def list_audit(*, kind: str | None = None, actor_user_id: str | None = None, action: str | None = None, entity_type: str | None = None, booking_reference: str | None = None,
                date_from: datetime | None = None, date_to: datetime | None = None, limit: int = 50, offset: int = 0) -> tuple[list[AuditEntry], int]:
     where, params = ["true"], {"limit": limit, "offset": offset}
     if action:
@@ -87,14 +138,35 @@ def list_audit(*, action: str | None = None, entity_type: str | None = None, boo
     if date_to:
         where.append("l.at < :to")
         params["to"] = date_to
+    if kind == "people":
+        where.append("l.actor_user_id IS NOT NULL")
+    elif kind == "automatic":
+        where.append("l.actor_user_id IS NULL")
+    if actor_user_id:
+        where.append("l.actor_user_id = :actor")
+        params["actor"] = actor_user_id
     clause = " AND ".join(where)
     with agencies.application_engine().begin() as connection:
-        total = connection.scalar(text(f"SELECT count(*) FROM finance_audit_log l LEFT JOIN bookings b ON b.id = l.booking_id WHERE {clause}"), params)
+        total = connection.scalar(text(f"SELECT count(*){_AUDIT_FROM} WHERE {clause}"), params)
         rows = connection.execute(text(
-            "SELECT l.*, b.reference AS booking_reference FROM finance_audit_log l LEFT JOIN bookings b ON b.id = l.booking_id"
+            "SELECT l.*, b.reference AS booking_reference, coalesce(nullif(a.display_name, ''), a.email) AS actor_name,"
+            " coalesce(nullif(tu.display_name, ''), tu.email) AS user_name, ag.name AS agency_name,"
+            " t.number AS sale_number, t.passenger_name, t.sale_minor, t.pnr AS sale_pnr, s.name AS sale_supplier"
+            f"{_AUDIT_FROM} LEFT JOIN users a ON a.id = l.actor_user_id"
+            " LEFT JOIN users tu ON l.entity_type = 'user' AND tu.id = l.entity_id"
+            " LEFT JOIN agencies ag ON l.entity_type IN ('agency', 'agency_wallet') AND ag.id = l.entity_id"
+            " LEFT JOIN ticket_sale_entries t ON l.entity_type = 'ticket_sale' AND t.id = l.entity_id LEFT JOIN suppliers s ON s.id = t.supplier_id"
             f" WHERE {clause} ORDER BY l.at DESC, l.id DESC LIMIT :limit OFFSET :offset"), params).mappings().all()
     return [AuditEntry(r["id"], r["at"], r["actor_user_id"], r["actor_role"], r["action"], r["entity_type"], r["entity_id"],
-                       r["booking_reference"], r["before"], r["after"], r["reason"]) for r in rows], total
+                       r["booking_reference"], r["before"], r["after"], r["reason"], r["actor_name"], _subject(r), r["sale_supplier"], r["sale_pnr"])
+            for r in rows], total
+
+
+def _subject(row) -> str | None:
+    if row["sale_number"] is not None:
+        whole, paisa = divmod(row["sale_minor"], 100)
+        return f"#{row['sale_number']} – {row['passenger_name']} – Rs {whole:,}" + (f".{paisa:02d}" if paisa else "")
+    return row["user_name"] or row["agency_name"]
 
 
 # ---------------------------------------------------------------------------------------------------------------- bookings

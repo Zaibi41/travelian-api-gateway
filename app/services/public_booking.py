@@ -30,8 +30,8 @@ from app.db import booking_people, group_holds as store, public_bookings
 from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupHoldRequest
 from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
-from app.services import group_holds, notifications
-from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory
+from app.services import group_holds, notifications, suppliers
+from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_customers
 from app.services.group_ticketing_view import inventory_view
 from app.services import customer_emails
 from app.vendors.payments import alfalah, payfast
@@ -99,7 +99,7 @@ async def cached_inventory() -> list[GroupInventory]:
         if _cache and _cache[0] > time.monotonic():
             return _cache[1]
         try:
-            groups = await fetch_all_group_inventory()
+            groups = for_customers(await fetch_all_group_inventory())
         except GroupInventoryUnavailable:
             raise PublicError(503, "Group fares can't be loaded right now. Please try again shortly.", "unavailable") from None
         _cache = (time.monotonic() + ttl, groups) if ttl else None
@@ -187,6 +187,19 @@ async def search_flights(request) -> object:
             _flight_cache.pop(stale, None)
             _flight_locks.pop(stale, None)
         return view
+
+
+def forget_group_results() -> None:
+    """Integrations changed: the next group search asks the suppliers that are on."""
+    global _cache
+    _cache = None
+
+
+def forget_flight_prices() -> None:
+    """Flight pricing rules changed: drop the cached website searches and the remembered calendar fares, so the next
+    search and calendar show the new prices at once (app.api.routes.flight_pricing)."""
+    _flight_cache.clear()
+    _fares_by_date.clear()
 
 
 # ---------- flight fare calendar (real lowest fares per date, never guessed) ----------
@@ -430,6 +443,15 @@ def jazzcash_accounts() -> list[BankAccountView]:
             for a in payment_accounts.list_accounts() if a.method == "jazzcash" and a.account_number]
 
 
+async def payfast_on() -> bool:
+    """PayFast may take a new payment: allowed by its own settings and not turned off in Integrations > Payments."""
+    return payfast.payments_allowed() and await suppliers.enabled("payfast")
+
+
+async def alfalah_on() -> bool:
+    return alfalah.payments_allowed() and await suppliers.enabled("alfalah")
+
+
 async def payment_methods() -> PaymentMethodsView:
     """What checkout may offer. Each method only when it can really be paid: card only on production PayFast; bank transfer
     and JazzCash only with an active receiving account that has the full account number (Accounts & Ledgers)."""
@@ -441,7 +463,7 @@ async def payment_methods() -> PaymentMethodsView:
         logo = (await run_in_threadpool(site_assets)).get("site_logo")
     except Exception:  # noqa: BLE001 - the logo is optional
         logo = None
-    return PaymentMethodsView(card=payfast.payments_allowed(), alfalah=alfalah.payments_allowed(), bank_transfer=any(a.account_number for a in accounts), jazzcash=bool(wallets),
+    return PaymentMethodsView(card=await payfast_on(), alfalah=await alfalah_on(), bank_transfer=any(a.account_number for a in accounts), jazzcash=bool(wallets),
                               flights=settings.public_flight_booking_enabled, bank_accounts=accounts, jazzcash_accounts=wallets, logo_url=logo)
 
 
@@ -460,7 +482,7 @@ async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated
     except group_holds.GroupHoldError as error:
         raise PublicError(error.status, error.message, error.code) from None
     token, token_hash = public_bookings.new_token()
-    booking = await run_in_threadpool(store.load, view.reference)
+    booking = await run_in_threadpool(store.load, view.booking_id)
     await run_in_threadpool(public_bookings.mark_website, booking.id, token_hash)
     # D43: bank transfer and JazzCash never confirm anything themselves. The booking stays held and staff are told (in the
     # admin and by email) to check the money arrived, record it, and only then issue.
@@ -468,14 +490,14 @@ async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated
         lead = request.passengers[0]
         method = "bank transfer" if request.payment_method == "bank_transfer" else "JazzCash"
         await notifications.booking_event(
-            "bank_transfer_hold", reference=view.reference, passenger=f"{lead.title or ''} {lead.first_name} {lead.last_name}".strip(),
+            "bank_transfer_hold", reference=view.booking_id, passenger=f"{lead.title or ''} {lead.first_name} {lead.last_name}".strip(),
             route=booking.itinerary[0].get("sector") if booking.itinerary and isinstance(booking.itinerary[0], dict) else None,
             fare_minor=booking.total_minor, currency=booking.currency, pnr=booking.pnr, hold_expires_at=booking.hold_expires_at,
             note=f"Customer chose {method}. Check the {method} payment has arrived, record it in the Payments tab, then issue. "
                  "Nothing is issued automatically. The hold keeps the supplier's own expiry (D29).")
     if live:
-        await customer_emails.send(view.reference, HOLD_EMAIL.get(request.payment_method or "card", "booking_held"))
-    return PublicBookingCreated(reference=view.reference, access_token=token, booking=await booking_view(view.reference))
+        await customer_emails.send(view.booking_id, HOLD_EMAIL.get(request.payment_method or "card", "booking_held"))
+    return PublicBookingCreated(reference=view.booking_id, access_token=token, booking=await booking_view(view.booking_id))
 
 
 class PublicFlightRequest(BaseModel):
@@ -518,7 +540,7 @@ def card_allowed(provider: str | None) -> bool:
     """Online payment (card / 1Link through PayFast, or card through Bank Alfalah) for every flight supplier, only while one
     of them may take payments (production, or its test mode switched on). Where the gateway
     can't issue a supplier's tickets yet (SooperFare), a paid booking goes to staff with a red alert."""
-    return payfast.payments_allowed() or alfalah.payments_allowed()
+    return (payfast.payments_allowed() and suppliers.on_now("payfast")) or (alfalah.payments_allowed() and suppliers.on_now("alfalah"))
 
 
 class FlightPaymentOptions(BaseModel):
@@ -547,7 +569,7 @@ async def flight_payment_options(search_id: str, fare_ids: list[str]) -> FlightP
         return FlightPaymentOptions(held=False, card=False, bank_transfer=False, jazzcash=False)
     methods = await payment_methods()
     online = card_allowed(provider)
-    return FlightPaymentOptions(held=True, card=online and payfast.payments_allowed(), alfalah=online and alfalah.payments_allowed(),
+    return FlightPaymentOptions(held=True, card=online and await payfast_on(), alfalah=online and await alfalah_on(),
                                 bank_transfer=methods.bank_transfer, jazzcash=methods.jazzcash)
 
 
@@ -829,7 +851,7 @@ class CheckoutView(BaseModel):
 
 async def start_payment(reference: str, token: str) -> CheckoutView:
     view = await open_booking(reference, token)
-    if not payfast.payments_allowed():  # UAT PayFast only with PAYFAST_ALLOW_UAT (test money)
+    if not await payfast_on():  # UAT PayFast only with PAYFAST_ALLOW_UAT (test money)
         raise PublicError(503, "Online payment isn't available right now.", "payments_off")
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now." if view.live else
@@ -850,7 +872,9 @@ async def start_payment(reference: str, token: str) -> CheckoutView:
     try:
         payfast_token = await payfast.access_token(basket_id, charge, "PKR")
     except payfast.PayFastError as error:
+        suppliers.record("payfast", False, "unavailable")
         raise PublicError(503, error.message, "payments_unavailable") from None
+    suppliers.record("payfast", True)
     await run_in_threadpool(lambda: public_bookings.create_attempt(reference, basket_id, charge, "PKR", card_fee_minor=fee))
     return_url = f"{settings.public_site_url}/my-bookings?ref={quote(reference)}"
     form = payfast.checkout_form(
@@ -896,7 +920,7 @@ def alfalah_return_url() -> str:
 async def start_alfalah_payment(reference: str, token: str) -> CheckoutView:
     """The APG checkout form for the amount due (plus the card fee). The browser posts `fields` to `action`."""
     view = await open_booking(reference, token)
-    if not alfalah.payments_allowed():  # sandbox APG only with ALFALAH_ALLOW_SANDBOX (test money)
+    if not await alfalah_on():  # sandbox APG only with ALFALAH_ALLOW_SANDBOX (test money)
         raise PublicError(503, "Online payment isn't available right now.", "payments_off")
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now." if view.live else
@@ -917,7 +941,9 @@ async def start_alfalah_payment(reference: str, token: str) -> CheckoutView:
         auth_token = await alfalah.handshake(order_id, return_url)
         form = alfalah.checkout_form(auth_token=auth_token, order_id=order_id, amount_minor=charge, return_url=return_url)
     except alfalah.AlfalahError as error:
+        suppliers.record("alfalah", False, "unavailable")
         raise PublicError(503, error.message, "payments_unavailable") from None
+    suppliers.record("alfalah", True)
     await run_in_threadpool(lambda: public_bookings.create_attempt(reference, order_id, charge, "PKR", card_fee_minor=fee,
                                                                    provider="alfalah", test_money=alfalah.sandbox()))
     return CheckoutView(action=form.action, fields=form.fields, sandbox=alfalah.sandbox())

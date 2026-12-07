@@ -1,0 +1,174 @@
+"""Integrations: the suppliers and payment gateways the gateway really has, whether each is on, and its last answer.
+
+- The list is fixed here (one entry per integration in code). What can be changed in the admin is stored in
+  supplier_settings (migration 0046): on/off, priority, environment, and a group supplier's public label and category.
+- Off takes the supplier out of every new search (or the payment gateway out of checkout). Bookings already made keep
+  working: holds, payments already started, ticketing and refunds never look at this switch.
+- Health is the supplier's last answer in real use (supplier_health). No extra supplier calls are made.
+- Nothing here may break a search: without the database every supplier counts as on, in the built-in order.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+from typing import Callable
+
+from starlette.concurrency import run_in_threadpool
+
+from app.core.config import settings
+from app.vendors.flights.kyte import client as kyte
+from app.vendors.flights.sooperfare import client as sooperfare
+from app.vendors.group_ticketing.al_ayyan.inventory import is_configured as al_ayyan_configured
+from app.vendors.group_ticketing.al_haider.inventory import is_configured as al_haider_configured
+from app.vendors.group_ticketing.dhillu_sahi.inventory import is_configured as dhillu_sahi_configured
+from app.vendors.group_ticketing.skypass.inventory import is_configured as skypass_configured
+from app.vendors.payments import alfalah, payfast
+
+logger = logging.getLogger(__name__)
+CACHE_SECONDS = 5.0
+#: A repeated same answer is written at most this often.
+HEALTH_WRITE_SECONDS = 60.0
+
+
+@dataclass(frozen=True)
+class Supplier:
+    code: str
+    name: str
+    product: str  # flights | groups | hotels | payments
+    configured: Callable[[], bool]
+    address: Callable[[], str | None]
+    #: Where its credentials are kept (a name only, never a value).
+    secret: str
+
+
+def _southair_configured() -> bool:
+    return bool(settings.southair_base_url and settings.southair_username and settings.southair_password)
+
+
+def _ratehawk_configured() -> bool:
+    return bool(settings.ratehawk_endpoint and settings.ratehawk_key_id and settings.ratehawk_api_key)
+
+
+SUPPLIERS: tuple[Supplier, ...] = (
+    Supplier("southair", "Southair", "flights", _southair_configured, lambda: settings.southair_base_url, "SOUTHAIR_USERNAME, SOUTHAIR_PASSWORD"),
+    Supplier("sooperfare", "SooperFare", "flights", sooperfare.configured, lambda: settings.sooperfare_base_url, "SOOPERFARE_USERNAME, SOOPERFARE_PASSWORD"),
+    Supplier("kyte", "Kyte", "flights", kyte.configured, lambda: settings.kyte_base_url, "flights/kyte/api-key"),
+    Supplier("dhillu_sahi", "Dhillu & Sahi", "groups", dhillu_sahi_configured, lambda: settings.dhillu_sahi_base_url, "group-ticketing/dhillu-sahi/password"),
+    Supplier("skypass", "Skypass", "groups", skypass_configured, lambda: settings.skypass_endpoint, "group-ticketing/skypass/client-secret"),
+    Supplier("al_haider", "Al Haider", "groups", al_haider_configured, lambda: settings.al_haider_base_url, "AL_HAIDER_ACCESS_TOKEN"),
+    Supplier("al_ayyan", "Al Ayyan", "groups", al_ayyan_configured, lambda: settings.al_ayyan_base_url, "group-ticketing/al-ayyan/password"),
+    Supplier("ratehawk", "RateHawk", "hotels", _ratehawk_configured, lambda: settings.ratehawk_endpoint, "RATEHAWK_KEY_ID, RATEHAWK_API_KEY"),
+    Supplier("payfast", "PayFast", "payments", payfast.configured, lambda: settings.payfast_base_url, "payments/payfast/secured-key"),
+    Supplier("alfalah", "Bank Alfalah", "payments", alfalah.configured, lambda: settings.alfalah_base_url, "payments/alfalah/merchant-password"),
+)
+BY_CODE = {supplier.code: supplier for supplier in SUPPLIERS}
+_TEST_WORDS = ("sandbox", "uat", "staging", "test")
+
+
+def default_environment(supplier: Supplier) -> str:
+    address = (supplier.address() or "").lower()
+    if supplier.code == "payfast":
+        return "test" if payfast.sandbox() else "live"
+    if supplier.code == "alfalah":
+        return "test" if alfalah.sandbox() else "live"
+    return "test" if any(word in address for word in _TEST_WORDS) else "live"
+
+
+# ---------- settings used by search and checkout ----------
+
+_settings: dict[str, dict] = {}
+_settings_until = 0.0
+
+
+def forget() -> None:
+    global _settings_until
+    _settings_until = 0.0
+
+
+def _load() -> dict[str, dict]:
+    from app.db import suppliers as store
+
+    return store.stored()
+
+
+async def current() -> dict[str, dict]:
+    """The stored settings by code, re-read every few seconds. The last known ones when the database doesn't answer."""
+    global _settings, _settings_until
+    if monotonic() < _settings_until:
+        return _settings
+    try:
+        _settings = await run_in_threadpool(_load)
+    except Exception as error:  # noqa: BLE001 - a search never fails because of this
+        logger.info("Supplier settings not read", extra={"exception_type": type(error).__name__})
+    _settings_until = monotonic() + CACHE_SECONDS
+    return _settings
+
+
+async def enabled(code: str) -> bool:
+    return (await current()).get(code, {}).get("enabled", True)
+
+
+def on_now(code: str) -> bool:
+    """As last read, without asking the database (for plain functions; the paying step itself asks)."""
+    return _settings.get(code, {}).get("enabled", True)
+
+
+def group_labels(code: str | None) -> dict[str, str | None]:
+    """The public label and category of a group supplier, as last read."""
+    mine = _settings.get(code or "", {})
+    return {"public_label": mine.get("public_label"), "category": mine.get("category")}
+
+
+def rank(code: str, stored: dict[str, dict]) -> int:
+    """The supplier's place in its product: the saved priority, else its built-in place."""
+    place = stored.get(code, {}).get("priority")
+    if place is not None:
+        return place
+    same = [s.code for s in SUPPLIERS if s.product == BY_CODE[code].product]
+    return same.index(code) + 1
+
+
+# ---------- health ----------
+
+_last_write: dict[str, tuple[bool, float]] = {}
+_writes: set[asyncio.Task] = set()
+
+
+def record(code: str, ok: bool, error_code: str | None = None) -> None:
+    """Remember the supplier's answer. Returns at once; written in the background. Never raises."""
+    if code not in BY_CODE:
+        return
+    last = _last_write.get(code)
+    if last and last[0] == ok and monotonic() - last[1] < HEALTH_WRITE_SECONDS:
+        return
+    _last_write[code] = (ok, monotonic())
+    try:
+        task = asyncio.get_running_loop().create_task(run_in_threadpool(_write, code, ok, error_code))
+    except RuntimeError:
+        return
+    _writes.add(task)
+    task.add_done_callback(_writes.discard)
+
+
+def _write(code: str, ok: bool, error_code: str | None) -> None:
+    from app.db import suppliers as store
+
+    try:
+        store.save_health(code, ok, (error_code or "")[:80] or None, datetime.now(timezone.utc))
+    except Exception as error:  # noqa: BLE001 - health is a by-product
+        logger.info("Supplier health not saved", extra={"exception_type": type(error).__name__})
+
+
+def health_state(configured: bool, row: dict | None, now: datetime | None = None) -> str:
+    """not_set_up | unknown (never used, or not in the last day) | ok | failing."""
+    if not configured:
+        return "not_set_up"
+    if row is None:
+        return "unknown"
+    if not row["ok"]:
+        return "failing"
+    return "ok" if (now or datetime.now(timezone.utc)) - row["checked_at"] < timedelta(days=1) else "unknown"

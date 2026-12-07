@@ -233,6 +233,7 @@ def test_identity_route_returns_only_verified_identity(auth):
         "agency_id": None,
         "agency_status": None,
         "application_status": None,
+        "modules": {},
     }
     assert "token" not in response.text
 
@@ -477,3 +478,55 @@ def test_machine_endpoint_scopes_registry_and_human_routes(auth, monkeypatch):
     registry.side_effect = HTTPException(403, "Integration access denied.")
     assert asyncio.run(request("/v1/auth/integration", signed)).status_code == 403
     machine_verifier.cache_clear()
+
+
+# --- POST /v1/auth/me/profile: name and email from the user's own verified ID token (migration 0042) ---------------
+
+
+def _id_token(token, **changes):
+    claims = {"token_use": "id", "aud": CLIENT, "email": "Sana@Travelian.pk", "email_verified": True, "name": "  Sana   Khan ",
+              "cognito:username": "sana-username"}
+    claims.update(changes)
+    return token(claims, remove=("client_id",))
+
+
+def test_profile_sync_saves_name_email_and_username(auth, monkeypatch):
+    _, token, _, _ = auth
+    saved = []
+    monkeypatch.setattr("app.api.routes.identity.save_profile", lambda *args: saved.append(args[1:]))
+    response = call("/v1/auth/me/profile", {"Authorization": "Bearer " + token()}, "POST", {"id_token": _id_token(token)})
+    assert response.status_code == 204
+    assert saved == [("sana@travelian.pk", "Sana Khan", "sana-username")]
+
+
+@pytest.mark.parametrize("changes", [
+    {"sub": "someone-else"},          # another user's ID token
+    {"aud": "anotherclient"},         # another app's token
+    {"token_use": "access"},          # an access token, not an ID token
+    {"exp": int(time.time()) - 5},    # expired
+    {"iss": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_OTHER"},
+])
+def test_profile_sync_refuses_a_token_that_is_not_this_users_id_token(auth, monkeypatch, changes):
+    _, token, _, _ = auth
+    saved = []
+    monkeypatch.setattr("app.api.routes.identity.save_profile", lambda *args: saved.append(args))
+    response = call("/v1/auth/me/profile", {"Authorization": "Bearer " + token()}, "POST", {"id_token": _id_token(token, **changes)})
+    assert response.status_code == 401 and saved == []
+
+
+def test_profile_sync_needs_a_signed_in_user(auth):
+    _, token, _, _ = auth
+    assert call("/v1/auth/me/profile", None, "POST", {"id_token": _id_token(token)}).status_code == 401
+
+
+@pytest.mark.parametrize("flag, kept", [(True, True), ("true", True), (False, False), ("false", False), (None, False)])
+def test_profile_sync_keeps_only_a_verified_email(auth, monkeypatch, flag, kept):
+    """Agency users are added by email: an unverified address (anyone can type someone else's) is never saved."""
+    _, token, _, _ = auth
+    saved = []
+    monkeypatch.setattr("app.api.routes.identity.save_profile", lambda *args: saved.append(args[1:]))
+    changes = {"email_verified": flag} if flag is not None else {}
+    id_token = token({"token_use": "id", "aud": CLIENT, "email": "victim@agency.pk", "name": "Someone", "cognito:username": "u", **changes},
+                     remove=("client_id",) + (() if flag is not None else ("email_verified",)))
+    assert call("/v1/auth/me/profile", {"Authorization": "Bearer " + token()}, "POST", {"id_token": id_token}).status_code == 204
+    assert saved == [("victim@agency.pk" if kept else None, "Someone", "u")]

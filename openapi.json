@@ -723,6 +723,67 @@
         "title": "AgencyApplicationResponse",
         "type": "object"
       },
+      "AgencyCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "agency_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Agency Name",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "contact_email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Contact Email",
+            "type": "string"
+          },
+          "contact_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Contact Name",
+            "type": "string"
+          },
+          "contact_phone": {
+            "maxLength": 16,
+            "pattern": "^\\+[1-9][0-9]{1,14}$",
+            "title": "Contact Phone",
+            "type": "string"
+          },
+          "parent_agency_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Agency Id"
+          }
+        },
+        "required": [
+          "agency_name",
+          "contact_name",
+          "contact_email",
+          "contact_phone"
+        ],
+        "title": "AgencyCreate",
+        "type": "object"
+      },
       "AgencyEvent": {
         "properties": {
           "action": {
@@ -824,6 +885,234 @@
           "expected_revision"
         ],
         "title": "AgencyUpdate",
+        "type": "object"
+      },
+      "AgencyUser": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "email",
+          "role",
+          "active",
+          "added_at"
+        ],
+        "title": "AgencyUser",
+        "type": "object"
+      },
+      "AgencyUserAdd": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "agency_owner",
+              "agency_staff"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "role",
+          "reason"
+        ],
+        "title": "AgencyUserAdd",
+        "type": "object"
+      },
+      "AgencyView": {
+        "properties": {
+          "agency_id": {
+            "title": "Agency Id",
+            "type": "string"
+          },
+          "agency_name": {
+            "title": "Agency Name",
+            "type": "string"
+          },
+          "agency_status": {
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Agency Status",
+            "type": "string"
+          },
+          "application_status": {
+            "enum": [
+              "pending_review",
+              "more_information_required",
+              "approved",
+              "rejected"
+            ],
+            "title": "Application Status",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "contact_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Email"
+          },
+          "contact_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Name"
+          },
+          "contact_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Phone"
+          },
+          "parent_agency_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Agency Id"
+          },
+          "parent_agency_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Agency Name"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sub_agency_count": {
+            "title": "Sub Agency Count",
+            "type": "integer"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "title": "Submitted At",
+            "type": "string"
+          },
+          "user_count": {
+            "title": "User Count",
+            "type": "integer"
+          },
+          "wallet_balance_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Balance Minor"
+          }
+        },
+        "required": [
+          "agency_id",
+          "agency_name",
+          "city",
+          "parent_agency_id",
+          "parent_agency_name",
+          "agency_status",
+          "application_status",
+          "submitted_at",
+          "revision",
+          "contact_name",
+          "contact_email",
+          "contact_phone",
+          "user_count",
+          "sub_agency_count",
+          "wallet_balance_minor"
+        ],
+        "title": "AgencyView",
         "type": "object"
       },
       "AgencyWalletEntryRequest": {
@@ -1260,6 +1549,17 @@
             "title": "Action",
             "type": "string"
           },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
           "actor_role": {
             "anyOf": [
               {
@@ -1324,6 +1624,18 @@
             "title": "Id",
             "type": "integer"
           },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ticket sale's PNR.",
+            "title": "Pnr"
+          },
           "reason": {
             "anyOf": [
               {
@@ -1334,6 +1646,30 @@
               }
             ],
             "title": "Reason"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it is about, in words: a ticket sale's number, passenger and amount, a user, an agency.",
+            "title": "Subject"
+          },
+          "subject_supplier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with the supplier names permission.",
+            "title": "Subject Supplier"
           }
         },
         "required": [
@@ -1354,6 +1690,22 @@
             "title": "Entries",
             "type": "array"
           },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Names for the ids inside before / after.",
+            "title": "Names",
+            "type": "object"
+          },
+          "people": {
+            "description": "Everyone with an entry, for the Who filter.",
+            "items": {
+              "$ref": "#/components/schemas/AuditPerson"
+            },
+            "title": "People",
+            "type": "array"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -1364,6 +1716,24 @@
           "total"
         ],
         "title": "AuditLogPage",
+        "type": "object"
+      },
+      "AuditPerson": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AuditPerson",
         "type": "object"
       },
       "BankAccountView": {
@@ -1583,6 +1953,222 @@
           "billable_amount"
         ],
         "title": "BillingView",
+        "type": "object"
+      },
+      "BlogPostInput": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Plain text; blank lines separate paragraphs.",
+            "maxLength": 50000,
+            "title": "Content",
+            "type": "string"
+          },
+          "cover_key": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Key"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 400,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 160,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "content",
+          "status"
+        ],
+        "title": "BlogPostInput",
+        "type": "object"
+      },
+      "BlogPostList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BlogPostView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BlogPostList",
+        "type": "object"
+      },
+      "BlogPostUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Plain text; blank lines separate paragraphs.",
+            "maxLength": 50000,
+            "title": "Content",
+            "type": "string"
+          },
+          "cover_key": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Key"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 400,
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 160,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "content",
+          "status",
+          "expected_revision"
+        ],
+        "title": "BlogPostUpdate",
+        "type": "object"
+      },
+      "BlogPostView": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "cover_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Key"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "summary",
+          "content",
+          "cover_key",
+          "cover_url",
+          "status",
+          "revision",
+          "published_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "BlogPostView",
         "type": "object"
       },
       "BookingAuditEntry": {
@@ -3512,6 +4098,61 @@
         "title": "BookingStatuses",
         "type": "object"
       },
+      "Branding": {
+        "properties": {
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteContact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "favicon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Favicon Url"
+          },
+          "logo_dark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Dark Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          }
+        },
+        "required": [
+          "logo_url",
+          "logo_dark_url",
+          "favicon_url",
+          "contact"
+        ],
+        "title": "Branding",
+        "type": "object"
+      },
       "BusinessResults": {
         "description": "Follows all filters. Money is summed per currency, never converted.",
         "properties": {
@@ -3713,6 +4354,33 @@
           "account_id"
         ],
         "title": "ChooseAccountRequest",
+        "type": "object"
+      },
+      "CityChange": {
+        "additionalProperties": false,
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "CityChange",
         "type": "object"
       },
       "ConfirmSlipRequest": {
@@ -4022,8 +4690,78 @@
         "title": "CorrectionResult",
         "type": "object"
       },
+      "CoverUpload": {
+        "properties": {
+          "asset_key": {
+            "title": "Asset Key",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "fields",
+          "asset_key",
+          "max_bytes"
+        ],
+        "title": "CoverUpload",
+        "type": "object"
+      },
+      "CoverUploadRequest": {
+        "properties": {
+          "content_type": {
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Content Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_type"
+        ],
+        "title": "CoverUploadRequest",
+        "type": "object"
+      },
       "CreateAnnouncementRequest": {
         "properties": {
+          "audience": {
+            "default": "staff",
+            "enum": [
+              "staff",
+              "agencies",
+              "both"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
           "ends_at": {
             "anyOf": [
               {
@@ -4148,11 +4886,25 @@
             "title": "Issuer",
             "type": "string"
           },
+          "modules": {
+            "additionalProperties": {
+              "enum": [
+                "view",
+                "edit"
+              ],
+              "type": "string"
+            },
+            "title": "Modules",
+            "type": "object"
+          },
           "role": {
             "enum": [
               "customer",
               "agency_owner",
-              "super_admin"
+              "super_admin",
+              "staff",
+              "admin",
+              "agency_staff"
             ],
             "title": "Role",
             "type": "string"
@@ -4590,6 +5342,24 @@
         "title": "DeletedAnnouncement",
         "type": "object"
       },
+      "DeletedFlightPricingRule": {
+        "properties": {
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DeletedFlightPricingRule",
+        "type": "object"
+      },
       "DestinationSuggestRequest": {
         "properties": {
           "query": {
@@ -4844,6 +5614,84 @@
         "title": "DuplicateChoice",
         "type": "object"
       },
+      "ErrorEvent": {
+        "properties": {
+          "area": {
+            "enum": [
+              "search",
+              "booking",
+              "payment",
+              "supplier"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "booking_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Booking Reference"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "area",
+          "message"
+        ],
+        "title": "ErrorEvent",
+        "type": "object"
+      },
+      "ErrorEvents": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorEvent"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ErrorEvents",
+        "type": "object"
+      },
       "FarePerPassenger": {
         "properties": {
           "count": {
@@ -5013,6 +5861,18 @@
               }
             ],
             "title": "Refund"
+          },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the supplier says this fare can be refunded (fees may apply). Omitted when it doesn't say; `refund` holds the rule's own words.",
+            "title": "Refundable"
           },
           "selling_price": {
             "anyOf": [
@@ -5336,6 +6196,14 @@
       },
       "FinanceReport": {
         "properties": {
+          "agencies": {
+            "description": "Agencies with bookings, for the Agency filter.",
+            "items": {
+              "$ref": "#/components/schemas/ReportAgency"
+            },
+            "title": "Agencies",
+            "type": "array"
+          },
           "by_booking": {
             "anyOf": [
               {
@@ -5677,6 +6545,193 @@
         "title": "FlightPaymentQuery",
         "type": "object"
       },
+      "FlightPricingRule": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "airline_code": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IATA code; empty = any airline.",
+            "title": "Airline Code"
+          },
+          "amount_minor": {
+            "description": "Rs per passenger, in paisa (whole rupees): negative takes it off the selling price (even below the supplier's cost), positive adds it.",
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "channel": {
+            "default": "both",
+            "description": "b2c: the website and Travelian staff; b2b: agency users; both.",
+            "enum": [
+              "b2c",
+              "b2b",
+              "both"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "product": {
+            "default": "flights",
+            "description": "Flights, or group fares.",
+            "enum": [
+              "flights",
+              "groups"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SooperFare only; empty = any source.",
+            "title": "Source"
+          },
+          "supplier": {
+            "enum": [
+              "southair",
+              "sooperfare",
+              "kyte",
+              "dhillu_sahi",
+              "skypass",
+              "al_haider",
+              "al_ayyan"
+            ],
+            "title": "Supplier",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier",
+          "amount_minor",
+          "id",
+          "updated_at"
+        ],
+        "title": "FlightPricingRule",
+        "type": "object"
+      },
+      "FlightPricingRuleInput": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "airline_code": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IATA code; empty = any airline.",
+            "title": "Airline Code"
+          },
+          "amount_minor": {
+            "description": "Rs per passenger, in paisa (whole rupees): negative takes it off the selling price (even below the supplier's cost), positive adds it.",
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "channel": {
+            "default": "both",
+            "description": "b2c: the website and Travelian staff; b2b: agency users; both.",
+            "enum": [
+              "b2c",
+              "b2b",
+              "both"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "product": {
+            "default": "flights",
+            "description": "Flights, or group fares.",
+            "enum": [
+              "flights",
+              "groups"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SooperFare only; empty = any source.",
+            "title": "Source"
+          },
+          "supplier": {
+            "enum": [
+              "southair",
+              "sooperfare",
+              "kyte",
+              "dhillu_sahi",
+              "skypass",
+              "al_haider",
+              "al_ayyan"
+            ],
+            "title": "Supplier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier",
+          "amount_minor"
+        ],
+        "title": "FlightPricingRuleInput",
+        "type": "object"
+      },
+      "FlightPricingRuleList": {
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/FlightPricingRule"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "title": "FlightPricingRuleList",
+        "type": "object"
+      },
       "FlightSearchRequest": {
         "properties": {
           "adults": {
@@ -5824,6 +6879,78 @@
           "journeys"
         ],
         "title": "FlightSearchView",
+        "type": "object"
+      },
+      "FlightSupplier": {
+        "properties": {
+          "code": {
+            "enum": [
+              "southair",
+              "sooperfare",
+              "kyte",
+              "dhillu_sahi",
+              "skypass",
+              "al_haider",
+              "al_ayyan"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "product": {
+            "default": "flights",
+            "enum": [
+              "flights",
+              "groups"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "sources": {
+            "default": [],
+            "description": "SooperFare only: the sources a rule can be limited to.",
+            "items": {
+              "$ref": "#/components/schemas/SupplierSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "description": "live: its fares are searched for customers; not_public: searched for staff only (Kyte until KYTE_PUBLIC_ENABLED); not_configured: no credentials on this server, so its rules apply to nothing yet.",
+            "enum": [
+              "live",
+              "not_public",
+              "not_configured"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "status"
+        ],
+        "title": "FlightSupplier",
+        "type": "object"
+      },
+      "FlightSupplierList": {
+        "properties": {
+          "suppliers": {
+            "items": {
+              "$ref": "#/components/schemas/FlightSupplier"
+            },
+            "title": "Suppliers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "suppliers"
+        ],
+        "title": "FlightSupplierList",
         "type": "object"
       },
       "FlightView": {
@@ -6807,6 +7934,19 @@
             ],
             "description": "With traveler_id: which saved document (needed when the person has several).",
             "title": "Document Id"
+          },
+          "document_issue_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Passport issue date: only for the fares that need it (needs_passport_issue_date).",
+            "title": "Document Issue Date"
           },
           "document_number": {
             "anyOf": [
@@ -8085,6 +9225,18 @@
             "title": "Can Hold",
             "type": "boolean"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The category set for this group supplier (Integrations), e.g. Umrah.",
+            "title": "Category"
+          },
           "departure_date": {
             "anyOf": [
               {
@@ -8200,6 +9352,18 @@
             ],
             "title": "Meal"
           },
+          "needs_passport_issue_date": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sent (true) when a hold on this fare needs every traveler's passport issue date.",
+            "title": "Needs Passport Issue Date"
+          },
           "pnr": {
             "anyOf": [
               {
@@ -8211,6 +9375,18 @@
             ],
             "description": "Supplier PNR. Only with the supplier names permission.",
             "title": "Pnr"
+          },
+          "public_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The collection name set for this group supplier (Integrations). Never the supplier's name.",
+            "title": "Public Label"
           },
           "remaining": {
             "anyOf": [
@@ -8567,6 +9743,19 @@
             "description": "With traveler_id: which saved document (needed when the person has several).",
             "title": "Document Id"
           },
+          "document_issue_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Passport issue date: only for the fares that need it (needs_passport_issue_date).",
+            "title": "Document Issue Date"
+          },
           "document_number": {
             "anyOf": [
               {
@@ -8775,8 +9964,16 @@
             "title": "Label"
           },
           "pnr": {
-            "title": "Pnr",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The airline's PNR. Absent while the supplier gives none (Kyte, until the booking is paid).",
+            "title": "Pnr"
           },
           "profit": {
             "anyOf": [
@@ -8835,7 +10032,6 @@
         },
         "required": [
           "booking_id",
-          "pnr",
           "selling_total"
         ],
         "title": "HoldView",
@@ -9552,6 +10748,92 @@
         "title": "IssueTicketRequest",
         "type": "object"
       },
+      "JobList": {
+        "properties": {
+          "failed": {
+            "description": "How many jobs' last run failed (the red dot on the menu).",
+            "title": "Failed",
+            "type": "integer"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobView"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs",
+          "failed"
+        ],
+        "title": "JobList",
+        "type": "object"
+      },
+      "JobView": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "JobView",
+        "type": "object"
+      },
       "JourneyView": {
         "properties": {
           "destination": {
@@ -9866,6 +11148,16 @@
       },
       "ManagedAnnouncement": {
         "properties": {
+          "audience": {
+            "description": "Who sees it in their top bar.",
+            "enum": [
+              "staff",
+              "agencies",
+              "both"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -9931,6 +11223,7 @@
           "id",
           "message",
           "created_at",
+          "audience",
           "status"
         ],
         "title": "ManagedAnnouncement",
@@ -10191,6 +11484,47 @@
         "title": "MismatchView",
         "type": "object"
       },
+      "ModuleAccess": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "none",
+              "view",
+              "edit"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "module": {
+            "enum": [
+              "dashboard",
+              "bookings",
+              "customers",
+              "finance",
+              "b2b",
+              "pricing",
+              "integrations",
+              "users",
+              "reports",
+              "website",
+              "system"
+            ],
+            "title": "Module",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "label",
+          "level"
+        ],
+        "title": "ModuleAccess",
+        "type": "object"
+      },
       "NeedsAction": {
         "description": "Not affected by the date filter.",
         "properties": {
@@ -10246,6 +11580,111 @@
           "email_enabled"
         ],
         "title": "NotificationList",
+        "type": "object"
+      },
+      "NotificationSettings": {
+        "properties": {
+          "email_enabled": {
+            "title": "Email Enabled",
+            "type": "boolean"
+          },
+          "email_ready": {
+            "description": "Email is switched on on the server (Amazon SES). Off: nothing is emailed whatever is saved here.",
+            "title": "Email Ready",
+            "type": "boolean"
+          },
+          "emails": {
+            "description": "Where staff alerts are emailed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Emails",
+            "type": "array"
+          },
+          "reminder_enabled": {
+            "title": "Reminder Enabled",
+            "type": "boolean"
+          },
+          "reminder_hours": {
+            "title": "Reminder Hours",
+            "type": "integer"
+          },
+          "reminder_placeholders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reminder Placeholders",
+            "type": "array"
+          },
+          "reminder_text": {
+            "description": "The message, or the built-in one when none was saved.",
+            "title": "Reminder Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "emails",
+          "email_enabled",
+          "email_ready",
+          "reminder_enabled",
+          "reminder_hours",
+          "reminder_text",
+          "reminder_placeholders"
+        ],
+        "title": "NotificationSettings",
+        "type": "object"
+      },
+      "NotificationSettingsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "email_enabled": {
+            "title": "Email Enabled",
+            "type": "boolean"
+          },
+          "emails": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Emails",
+            "type": "array"
+          },
+          "reminder_enabled": {
+            "title": "Reminder Enabled",
+            "type": "boolean"
+          },
+          "reminder_hours": {
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Reminder Hours",
+            "type": "integer"
+          },
+          "reminder_text": {
+            "maxLength": 1000,
+            "title": "Reminder Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "emails",
+          "email_enabled",
+          "reminder_enabled",
+          "reminder_hours",
+          "reminder_text"
+        ],
+        "title": "NotificationSettingsInput",
         "type": "object"
       },
       "NotificationView": {
@@ -10663,6 +12102,22 @@
         "title": "PassengerPrice",
         "type": "object"
       },
+      "PasswordReset": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "PasswordReset",
+        "type": "object"
+      },
       "PasswordResetMessage": {
         "properties": {
           "message": {
@@ -11016,6 +12471,22 @@
         "title": "ProductResults",
         "type": "object"
       },
+      "ProfileSync": {
+        "additionalProperties": false,
+        "properties": {
+          "id_token": {
+            "maxLength": 16384,
+            "minLength": 20,
+            "title": "Id Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id_token"
+        ],
+        "title": "ProfileSync",
+        "type": "object"
+      },
       "ProfitView": {
         "properties": {
           "fees_charged": {
@@ -11115,6 +12586,109 @@
           "status"
         ],
         "title": "ProviderStatus",
+        "type": "object"
+      },
+      "PublicArticle": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "cover_url",
+          "published_at",
+          "content"
+        ],
+        "title": "PublicArticle",
+        "type": "object"
+      },
+      "PublicArticleList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicArticleSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PublicArticleList",
+        "type": "object"
+      },
+      "PublicArticleSummary": {
+        "properties": {
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "cover_url",
+          "published_at"
+        ],
+        "title": "PublicArticleSummary",
         "type": "object"
       },
       "PublicBookingCreated": {
@@ -11607,6 +13181,29 @@
           "currency"
         ],
         "title": "PublicMoney",
+        "type": "object"
+      },
+      "PublicPage": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "PublicPage",
         "type": "object"
       },
       "ReceivableRow": {
@@ -12363,6 +13960,24 @@
         "title": "RejectSlipRequest",
         "type": "object"
       },
+      "ReportAgency": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportAgency",
+        "type": "object"
+      },
       "ReportBucket": {
         "properties": {
           "bookings": {
@@ -12888,6 +14503,105 @@
           "result"
         ],
         "title": "ReturnResult",
+        "type": "object"
+      },
+      "RoleAccess": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleAccess"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "super_admin",
+              "admin",
+              "staff",
+              "agency_owner",
+              "agency_staff"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "role",
+          "label",
+          "locked",
+          "modules"
+        ],
+        "title": "RoleAccess",
+        "type": "object"
+      },
+      "RoleAccessChange": {
+        "additionalProperties": false,
+        "properties": {
+          "modules": {
+            "additionalProperties": {
+              "enum": [
+                "none",
+                "view",
+                "edit"
+              ],
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "dashboard",
+                "bookings",
+                "customers",
+                "finance",
+                "b2b",
+                "pricing",
+                "integrations",
+                "users",
+                "reports",
+                "website",
+                "system"
+              ]
+            },
+            "title": "Modules",
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "modules"
+        ],
+        "title": "RoleAccessChange",
         "type": "object"
       },
       "RoleRecord": {
@@ -14419,6 +16133,29 @@
       "SegmentView": {
         "description": "One flight of a connection, in order. Airports are IATA codes; times are each airport's local time.",
         "properties": {
+          "airline_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IATA code of the airline this flight is sold under (its flight number). Can differ from the connection's airline_code.",
+            "title": "Airline Code"
+          },
+          "airline_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Name"
+          },
           "arrival_local": {
             "anyOf": [
               {
@@ -14481,6 +16218,29 @@
             ],
             "description": "Time on the ground at `origin` before this flight (the stop). Omitted for the first flight.",
             "title": "Layover Minutes"
+          },
+          "operating_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IATA code of the airline that actually flies it (a codeshare). Only sent when it differs from airline_code.",
+            "title": "Operating Code"
+          },
+          "operating_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operating Name"
           },
           "origin": {
             "title": "Origin",
@@ -14677,6 +16437,8 @@
           "purpose": {
             "enum": [
               "site_logo",
+              "site_logo_dark",
+              "favicon",
               "payment_qr",
               "payment_proof",
               "bank_logo"
@@ -14736,28 +16498,69 @@
         "title": "SignedUploadView",
         "type": "object"
       },
-      "SiteAssetRequest": {
+      "SiteConfig": {
         "properties": {
-          "asset_key": {
-            "maxLength": 300,
-            "minLength": 5,
-            "title": "Asset Key",
+          "branding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Branding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "umrah_enabled": {
+            "description": "Show Umrah anywhere on the site (D39). Off: every Umrah entry point and URL is hidden.",
+            "title": "Umrah Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "umrah_enabled"
+        ],
+        "title": "SiteConfig",
+        "type": "object"
+      },
+      "SiteContact": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "phone": {
+            "maxLength": 24,
+            "title": "Phone",
+            "type": "string"
+          },
+          "whatsapp": {
+            "maxLength": 24,
+            "title": "Whatsapp",
             "type": "string"
           }
         },
         "required": [
-          "asset_key"
+          "phone",
+          "whatsapp",
+          "email"
         ],
-        "title": "SiteAssetRequest",
+        "title": "SiteContact",
         "type": "object"
       },
-      "SiteAssetView": {
+      "SiteImage": {
         "properties": {
           "asset_key": {
             "title": "Asset Key",
             "type": "string"
           },
           "slot": {
+            "enum": [
+              "site_logo",
+              "site_logo_dark",
+              "favicon"
+            ],
             "title": "Slot",
             "type": "string"
           },
@@ -14771,21 +16574,120 @@
           "asset_key",
           "url"
         ],
-        "title": "SiteAssetView",
+        "title": "SiteImage",
         "type": "object"
       },
-      "SiteConfig": {
+      "SiteImageChange": {
+        "additionalProperties": false,
         "properties": {
-          "umrah_enabled": {
-            "description": "Show Umrah anywhere on the site (D39). Off: every Umrah entry point and URL is hidden.",
-            "title": "Umrah Enabled",
-            "type": "boolean"
+          "asset_key": {
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Asset Key",
+            "type": "string"
           }
         },
         "required": [
-          "umrah_enabled"
+          "asset_key"
         ],
-        "title": "SiteConfig",
+        "title": "SiteImageChange",
+        "type": "object"
+      },
+      "SitePage": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: the website shows its built-in text.",
+            "title": "Content"
+          },
+          "slug": {
+            "enum": [
+              "about",
+              "terms",
+              "privacy",
+              "refund"
+            ],
+            "title": "Slug",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "slug",
+          "content",
+          "updated_at"
+        ],
+        "title": "SitePage",
+        "type": "object"
+      },
+      "SitePageChange": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Content",
+            "type": "object"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "updated_at of the version being edited.",
+            "title": "Expected Updated At"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "SitePageChange",
+        "type": "object"
+      },
+      "SitePageReset": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          }
+        },
+        "title": "SitePageReset",
         "type": "object"
       },
       "SlipLink": {
@@ -15852,6 +17754,64 @@
         "title": "SupplierBookingView",
         "type": "object"
       },
+      "SupplierChange": {
+        "additionalProperties": false,
+        "description": "Fields left out keep their value. public_label and category: group suppliers only; empty clears them.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "public_label": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Label"
+          }
+        },
+        "title": "SupplierChange",
+        "type": "object"
+      },
       "SupplierChargeView": {
         "properties": {
           "amount": {
@@ -15940,20 +17900,44 @@
         "title": "SupplierChargeView",
         "type": "object"
       },
-      "SupplierList": {
+      "SupplierOrder": {
+        "additionalProperties": false,
         "properties": {
-          "suppliers": {
+          "codes": {
+            "description": "Every supplier of the product, in the new order.",
             "items": {
-              "$ref": "#/components/schemas/SupplierView"
+              "type": "string"
             },
-            "title": "Suppliers",
+            "maxItems": 20,
+            "title": "Codes",
             "type": "array"
+          },
+          "expected": {
+            "description": "The order shown before the change.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Expected",
+            "type": "array"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels",
+              "payments"
+            ],
+            "title": "Product",
+            "type": "string"
           }
         },
         "required": [
-          "suppliers"
+          "product",
+          "codes",
+          "expected"
         ],
-        "title": "SupplierList",
+        "title": "SupplierOrder",
         "type": "object"
       },
       "SupplierPayment": {
@@ -16242,6 +18226,167 @@
           "can_apply_credit"
         ],
         "title": "SupplierRefundView",
+        "type": "object"
+      },
+      "SupplierRow": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "configured": {
+            "description": "Its address and credentials are on the server.",
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "environment": {
+            "enum": [
+              "live",
+              "test"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failing_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failing Since"
+          },
+          "health": {
+            "description": "From its last answer in real use.",
+            "enum": [
+              "ok",
+              "failing",
+              "unknown",
+              "not_set_up"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "priority": {
+            "description": "Place among the suppliers of its product, from 1.",
+            "title": "Priority",
+            "type": "integer"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels",
+              "payments"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "public_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Label"
+          },
+          "secret": {
+            "description": "Where the credentials are kept. A name only, never a value.",
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "product",
+          "configured",
+          "enabled",
+          "priority",
+          "environment",
+          "health",
+          "secret"
+        ],
+        "title": "SupplierRow",
+        "type": "object"
+      },
+      "SupplierSource": {
+        "properties": {
+          "code": {
+            "description": "SooperFare's own source identifier, e.g. PK, PA, ONEAPI.",
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "SupplierSource",
         "type": "object"
       },
       "SupplierSpendRow": {
@@ -16539,6 +18684,24 @@
           "mode"
         ],
         "title": "SupplierWalletView",
+        "type": "object"
+      },
+      "TestEmailResult": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "message"
+        ],
+        "title": "TestEmailResult",
         "type": "object"
       },
       "TicketNumber": {
@@ -17034,6 +19197,60 @@
         "title": "UserAdminEvent",
         "type": "object"
       },
+      "UserInvite": {
+        "additionalProperties": false,
+        "properties": {
+          "agency_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Id"
+          },
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "super_admin",
+              "admin",
+              "staff",
+              "agency_owner",
+              "agency_staff"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "role",
+          "reason"
+        ],
+        "title": "UserInvite",
+        "type": "object"
+      },
       "UserRecord": {
         "properties": {
           "active": {
@@ -17051,6 +19268,17 @@
             ],
             "title": "Agency Id"
           },
+          "agency_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Name"
+          },
           "cognito_issuer": {
             "title": "Cognito Issuer",
             "type": "string"
@@ -17064,6 +19292,28 @@
             "title": "Created At",
             "type": "string"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -17073,7 +19323,9 @@
               "customer",
               "agency_owner",
               "super_admin",
-              "staff"
+              "staff",
+              "admin",
+              "agency_staff"
             ],
             "title": "Role",
             "type": "string"
@@ -17119,7 +19371,9 @@
               1,
               2,
               3,
-              4
+              4,
+              5,
+              6
             ],
             "title": "Role Id",
             "type": "integer"
@@ -17438,6 +19692,22 @@
         "title": "WalletThresholdRequest",
         "type": "object"
       },
+      "app__api__routes__finance_ops__SupplierList": {
+        "properties": {
+          "suppliers": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierView"
+            },
+            "title": "Suppliers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "suppliers"
+        ],
+        "title": "SupplierList",
+        "type": "object"
+      },
       "app__api__routes__group_ticketing__BookingPassenger": {
         "additionalProperties": true,
         "properties": {
@@ -17697,6 +19967,22 @@
         ],
         "title": "BookingPassenger",
         "type": "object"
+      },
+      "app__schemas__suppliers__SupplierList": {
+        "properties": {
+          "suppliers": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierRow"
+            },
+            "title": "Suppliers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "suppliers"
+        ],
+        "title": "SupplierList",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -17841,6 +20127,165 @@
                     "$ref": "#/components/schemas/AgencyApplicationResponse"
                   },
                   "title": "Response List Agencies V1 Admin Agencies Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Agencies",
+        "tags": [
+          "agencies"
+        ]
+      },
+      "post": {
+        "description": "Add an agency (or a sub-agency with parent_agency_id). It is active straight away; its people are added after.",
+        "operationId": "create_agency_v1_admin_agencies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Agency",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/list": {
+      "get": {
+        "description": "Agencies list (approved, top level), one agency's sub-agencies (parent_agency_id), or Pending requests.",
+        "operationId": "list_agencies_v1_admin_agencies_list_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "agencies",
+              "enum": [
+                "agencies",
+                "requests"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parent_agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parent Agency Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyView"
+                  },
+                  "title": "Response List Agencies V1 Admin Agencies List Get",
                   "type": "array"
                 }
               }
@@ -18031,6 +20476,64 @@
         ]
       }
     },
+    "/v1/admin/agencies/{agency_id}/city": {
+      "put": {
+        "operationId": "set_city_v1_admin_agencies__agency_id__city_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CityChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set City",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
     "/v1/admin/agencies/{agency_id}/history": {
       "get": {
         "operationId": "admin_history_v1_admin_agencies__agency_id__history_get",
@@ -18102,6 +20605,54 @@
           }
         ],
         "summary": "Admin History",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/profile": {
+      "get": {
+        "operationId": "agency_profile_v1_admin_agencies__agency_id__profile_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Profile",
         "tags": [
           "agencies"
         ]
@@ -18339,6 +20890,119 @@
         ]
       }
     },
+    "/v1/admin/agencies/{agency_id}/users": {
+      "get": {
+        "operationId": "agency_users_v1_admin_agencies__agency_id__users_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyUser"
+                  },
+                  "title": "Response Agency Users V1 Admin Agencies  Agency Id  Users Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Users",
+        "tags": [
+          "agencies"
+        ]
+      },
+      "post": {
+        "description": "Give an existing Travelian account (signed in once) an agency role in this agency.",
+        "operationId": "add_agency_user_v1_admin_agencies__agency_id__users_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyUserAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyUser"
+                  },
+                  "title": "Response Add Agency User V1 Admin Agencies  Agency Id  Users Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Agency User",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
     "/v1/admin/agency-integrations": {
       "get": {
         "operationId": "listing_v1_admin_agency_integrations_get",
@@ -18501,7 +21165,7 @@
     },
     "/v1/admin/announcements": {
       "get": {
-        "description": "What the admin top bar shows, newest first. Empty list when there are none.",
+        "description": "What the viewer's top bar shows, newest first: staff see those for staff or both, agency users those for agencies or\nboth. Empty list when there are none. Customers get 403.",
         "operationId": "list_announcements_v1_admin_announcements_get",
         "responses": {
           "200": {
@@ -18664,6 +21328,67 @@
         "tags": [
           "admin announcements"
         ]
+      },
+      "put": {
+        "description": "Change the text, times or audience of one that hasn't ended.",
+        "operationId": "edit_announcement_v1_admin_announcements__announcement_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "announcement_id",
+            "required": true,
+            "schema": {
+              "title": "Announcement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedAnnouncement"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller may not do this (reading: back office only; changes: Super Admin only)."
+          },
+          "404": {
+            "description": "No announcement with that id."
+          },
+          "409": {
+            "description": "It has ended."
+          },
+          "422": {
+            "description": "As when posting."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit Announcement",
+        "tags": [
+          "admin announcements"
+        ]
       }
     },
     "/v1/admin/announcements/{announcement_id}/end": {
@@ -18815,6 +21540,233 @@
         "summary": "Attention Queue",
         "tags": [
           "admin dashboard"
+        ]
+      }
+    },
+    "/v1/admin/blog": {
+      "get": {
+        "operationId": "list_posts_v1_admin_blog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlogPostList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Posts",
+        "tags": [
+          "blog"
+        ]
+      },
+      "post": {
+        "operationId": "create_post_v1_admin_blog_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlogPostInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlogPostView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Post",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/v1/admin/blog/uploads": {
+      "post": {
+        "description": "A one-time S3 upload for a cover image (PNG, JPEG or WebP, 2 MB at most).",
+        "operationId": "sign_cover_v1_admin_blog_uploads_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverUpload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "S3 not set up."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sign Cover",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/v1/admin/blog/{post_id}": {
+      "put": {
+        "operationId": "update_post_v1_admin_blog__post_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "post_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Post Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlogPostUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlogPostView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Post",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/v1/admin/blog/{post_id}/unpublish": {
+      "post": {
+        "description": "Takes the article off the website. The post stays in the list as a draft.",
+        "operationId": "unpublish_post_v1_admin_blog__post_id__unpublish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "post_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Post Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlogPostView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unpublish Post",
+        "tags": [
+          "blog"
         ]
       }
     },
@@ -21958,9 +24910,46 @@
     },
     "/v1/admin/finance/audit-log": {
       "get": {
-        "description": "Every finance action, newest first. Read-only. Dates are whole days in Pakistan time.",
+        "description": "Every recorded action (finance, users, roles, agencies, suppliers, pricing, settings, website), newest first.\nkind: done by people, or automatic; who: one person. Read-only. Dates are whole days in Pakistan time.",
         "operationId": "audit_log_v1_admin_finance_audit_log_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "people",
+                    "automatic"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "who",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Who"
+            }
+          },
           {
             "in": "query",
             "name": "action",
@@ -23933,7 +26922,7 @@
     },
     "/v1/admin/finance/reports": {
       "get": {
-        "description": "Daily (weekly, monthly) sales and profit, receivables, refunds due, supplier spend, payments by method / account.\nSame sale rule and profit formula as the dashboard and the booking. Profit and supplier figures need cost and margin.",
+        "description": "channel: b2b = bookings of an agency, b2c = the others. agency_id: one agency. With either, supplier top-ups (which\nbelong to no booking) are left out. missing_cost: \"Profit by booking\" lists only bookings whose profit isn't known.\n\nDaily (weekly, monthly) sales and profit, receivables, refunds due, supplier spend, payments by method / account.\nSame sale rule and profit formula as the dashboard and the booking. Profit and supplier figures need cost and margin.",
         "operationId": "finance_report_v1_admin_finance_reports_get",
         "parameters": [
           {
@@ -23996,6 +26985,50 @@
                 }
               ],
               "title": "Product"
+            }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(b2c|b2b)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agency Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "missing_cost",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Missing Cost",
+              "type": "boolean"
             }
           }
         ],
@@ -24115,6 +27148,40 @@
               ],
               "title": "Product"
             }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(b2c|b2b)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agency Id"
+            }
           }
         ],
         "responses": {
@@ -24217,6 +27284,40 @@
                 }
               ],
               "title": "Product"
+            }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(b2c|b2b)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agency Id"
             }
           }
         ],
@@ -25137,7 +28238,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SupplierList"
+                  "$ref": "#/components/schemas/app__api__routes__finance_ops__SupplierList"
                 }
               }
             },
@@ -25464,7 +28565,7 @@
     },
     "/v1/admin/finance/ticket-sales": {
       "get": {
-        "description": "Finance sees every entry; other staff see only the ones they submitted. Deleted entries are never listed.",
+        "description": "Finance sees every entry; other staff see only the ones they submitted. Voided entries are listed only with\nstate=voided (stored as \"deleted\").",
         "operationId": "list_sales_v1_admin_finance_ticket_sales_get",
         "parameters": [
           {
@@ -25478,7 +28579,8 @@
                     "confirmed",
                     "pending",
                     "rejected",
-                    "reversed"
+                    "reversed",
+                    "voided"
                   ],
                   "type": "string"
                 },
@@ -25858,7 +28960,8 @@
     },
     "/v1/admin/finance/ticket-sales/{sale_id}/delete": {
       "post": {
-        "description": "Super Admin. Takes the entry off the list and out of every balance. The record and the audit log keep it.",
+        "deprecated": true,
+        "description": "Kept for older pages: the same as /void.",
         "operationId": "delete_sale_v1_admin_finance_ticket_sales__sale_id__delete_post",
         "parameters": [
           {
@@ -25983,6 +29086,70 @@
         ]
       }
     },
+    "/v1/admin/finance/ticket-sales/{sale_id}/void": {
+      "post": {
+        "description": "Super Admin. Voids the entry (a reason is required): it leaves every balance but is never deleted; it is listed\nunder state=voided and the audit log keeps it as it was (ticket_sale_voided).",
+        "operationId": "void_sale_v1_admin_finance_ticket_sales__sale_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Void Sale",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
     "/v1/admin/flight-operations/group-bookings-awaiting-final-pnr": {
       "get": {
         "description": "Every paid group booking still waiting for the supplier's final PNR (not yet departed), soonest first.",
@@ -26046,6 +29213,251 @@
         "summary": "Group Departures",
         "tags": [
           "flight operations"
+        ]
+      }
+    },
+    "/v1/admin/flight-pricing/rules": {
+      "get": {
+        "operationId": "list_rules_v1_admin_flight_pricing_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightPricingRuleList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Rules",
+        "tags": [
+          "admin flight pricing"
+        ]
+      },
+      "post": {
+        "description": "One rule per product, supplier, source, airline and channel (409 if it exists). Applies to new searches within seconds.",
+        "operationId": "create_rule_v1_admin_flight_pricing_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlightPricingRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightPricingRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Rule",
+        "tags": [
+          "admin flight pricing"
+        ]
+      }
+    },
+    "/v1/admin/flight-pricing/rules/{rule_id}": {
+      "delete": {
+        "operationId": "delete_rule_v1_admin_flight_pricing_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedFlightPricingRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Rule",
+        "tags": [
+          "admin flight pricing"
+        ]
+      },
+      "put": {
+        "operationId": "update_rule_v1_admin_flight_pricing_rules__rule_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlightPricingRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightPricingRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Rule",
+        "tags": [
+          "admin flight pricing"
+        ]
+      }
+    },
+    "/v1/admin/flight-pricing/suppliers": {
+      "get": {
+        "description": "The flight suppliers a rule can be set on, whether each is searched for customers, and SooperFare's sources.",
+        "operationId": "list_suppliers_v1_admin_flight_pricing_suppliers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightSupplierList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Suppliers",
+        "tags": [
+          "admin flight pricing"
         ]
       }
     },
@@ -26220,18 +29632,48 @@
         ]
       }
     },
-    "/v1/admin/site-assets/{slot}": {
+    "/v1/admin/roles/access": {
+      "get": {
+        "description": "Users > Roles: each role's access per admin menu module. Super Admin is locked to full access.",
+        "operationId": "role_access_v1_admin_roles_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoleAccess"
+                  },
+                  "title": "Response Role Access V1 Admin Roles Access Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Role Access",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/roles/{role}/access": {
       "put": {
-        "description": "Website & CMS: point a site slot (the logo) at an uploaded image.",
-        "operationId": "set_site_asset_v1_admin_site_assets__slot__put",
+        "description": "Super Admin only. Sets every module's level (\"none\", \"view\" or \"edit\") for one role; written to the audit log.",
+        "operationId": "change_role_access_v1_admin_roles__role__access_put",
         "parameters": [
           {
             "in": "path",
-            "name": "slot",
+            "name": "role",
             "required": true,
             "schema": {
-              "const": "site_logo",
-              "title": "Slot",
+              "title": "Role",
               "type": "string"
             }
           }
@@ -26240,7 +29682,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SiteAssetRequest"
+                "$ref": "#/components/schemas/RoleAccessChange"
               }
             }
           },
@@ -26251,7 +29693,121 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SiteAssetView"
+                  "$ref": "#/components/schemas/RoleAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Role Access",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/site-assets/{slot}": {
+      "delete": {
+        "description": "Back to the website's built-in image.",
+        "operationId": "reset_site_asset_v1_admin_site_assets__slot__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "enum": [
+                "site_logo",
+                "site_logo_dark",
+                "favicon"
+              ],
+              "title": "Slot",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Site Asset",
+        "tags": [
+          "website"
+        ]
+      },
+      "put": {
+        "description": "Point a site image (logo, white logo, favicon) at an uploaded image.",
+        "operationId": "set_site_asset_v1_admin_site_assets__slot__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "enum": [
+                "site_logo",
+                "site_logo_dark",
+                "favicon"
+              ],
+              "title": "Slot",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteImageChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteImage"
                 }
               }
             },
@@ -26275,7 +29831,368 @@
         ],
         "summary": "Set Site Asset",
         "tags": [
-          "admin uploads"
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-branding": {
+      "get": {
+        "operationId": "get_branding_v1_admin_site_branding_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Branding",
+        "tags": [
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-branding/contact": {
+      "delete": {
+        "operationId": "reset_contact_v1_admin_site_branding_contact_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Contact",
+        "tags": [
+          "website"
+        ]
+      },
+      "put": {
+        "operationId": "save_contact_v1_admin_site_branding_contact_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteContact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Contact",
+        "tags": [
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-pages/{slug}": {
+      "get": {
+        "operationId": "get_page_v1_admin_site_pages__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Page",
+        "tags": [
+          "website"
+        ]
+      },
+      "put": {
+        "operationId": "save_page_v1_admin_site_pages__slug__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SitePageChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Page",
+        "tags": [
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/site-pages/{slug}/reset": {
+      "post": {
+        "operationId": "reset_page_v1_admin_site_pages__slug__reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SitePageReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Page",
+        "tags": [
+          "website"
+        ]
+      }
+    },
+    "/v1/admin/suppliers": {
+      "get": {
+        "description": "Every supplier and payment gateway in the gateway, by product and priority, with its last answer.",
+        "operationId": "list_suppliers_v1_admin_suppliers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__suppliers__SupplierList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Suppliers",
+        "tags": [
+          "admin integrations"
+        ]
+      }
+    },
+    "/v1/admin/suppliers/order": {
+      "put": {
+        "description": "When two suppliers have a flight at the same time, the one higher up is listed first.",
+        "operationId": "reorder_suppliers_v1_admin_suppliers_order_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__suppliers__SupplierList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reorder Suppliers",
+        "tags": [
+          "admin integrations"
         ]
       }
     },
@@ -30850,6 +34767,413 @@
         ]
       }
     },
+    "/v1/admin/suppliers/{code}": {
+      "patch": {
+        "description": "On/off, environment, and a group supplier's public label and category. Off takes it out of new searches (a payment\ngateway: out of checkout); existing bookings keep working.",
+        "operationId": "change_supplier_v1_admin_suppliers__code__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__schemas__suppliers__SupplierList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Supplier",
+        "tags": [
+          "admin integrations"
+        ]
+      }
+    },
+    "/v1/admin/system/errors": {
+      "get": {
+        "description": "Newest first, kept for 90 days. Dates are whole days in Pakistan time.",
+        "operationId": "list_errors_v1_admin_system_errors_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "area",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "search",
+                    "booking",
+                    "payment",
+                    "supplier"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Area"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEvents"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Errors",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/jobs": {
+      "get": {
+        "operationId": "list_jobs_v1_admin_system_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Jobs",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/jobs/{job_id}/run": {
+      "post": {
+        "description": "Runs the job once, now. Its result is in the answer.",
+        "operationId": "run_job_v1_admin_system_jobs__job_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run Job",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/notifications": {
+      "get": {
+        "operationId": "get_notification_settings_v1_admin_system_notifications_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Notification Settings",
+        "tags": [
+          "admin system"
+        ]
+      },
+      "put": {
+        "operationId": "save_notification_settings_v1_admin_system_notifications_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Notification Settings",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/notifications/test-email": {
+      "post": {
+        "description": "Sends a short test to the saved addresses. Goes through the same path as a real alert.",
+        "operationId": "send_test_email_v1_admin_system_notifications_test_email_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestEmailResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Test Email",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
     "/v1/admin/travelers/search": {
       "get": {
         "description": "Live search for \"Use saved traveler\" (hold form): up to 8 people by name (partial: given name, surname or full\nname) or document number (prefix).",
@@ -30949,6 +35273,7 @@
     },
     "/v1/admin/users": {
       "get": {
+        "description": "Users > Users. `audience`: staff (Super Admin, Admin, Staff), agency (Agency Owner, Agency Staff) or all.\n`q` matches name, email or agency name.",
         "operationId": "list_users_v1_admin_users_get",
         "parameters": [
           {
@@ -30982,7 +35307,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maximum": 3,
+                  "maximum": 6,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -31007,6 +35332,44 @@
                 }
               ],
               "title": "Active"
+            }
+          },
+          {
+            "in": "query",
+            "name": "audience",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "staff",
+                    "agency",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Audience"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           }
         ],
@@ -31042,6 +35405,53 @@
           }
         ],
         "summary": "List Users",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/users/invite": {
+      "post": {
+        "description": "Add user: a verified account with this email gets the role; anyone else gets a Cognito invite email with a\ntemporary password and is listed straight away. Agency roles need agency_id. Audited.",
+        "operationId": "invite_user_v1_admin_users_invite_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Invite User",
         "tags": [
           "user administration"
         ]
@@ -31166,6 +35576,65 @@
           }
         ],
         "summary": "User History",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}/reset-password": {
+      "post": {
+        "description": "Cognito emails the user a code to choose a new password at their next sign-in. No password is shown here.",
+        "operationId": "reset_password_v1_admin_users__user_id__reset_password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Password",
         "tags": [
           "user administration"
         ]
@@ -31622,6 +36091,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Forgot Password",
         "tags": [
           "identity"
@@ -31687,6 +36161,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login",
         "tags": [
           "identity"
@@ -31721,6 +36200,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Logout",
         "tags": [
           "identity"
@@ -31748,6 +36232,46 @@
           }
         ],
         "summary": "Current Identity",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
+    "/v1/auth/me/profile": {
+      "post": {
+        "description": "Saves the signed-in user's name, email and Cognito username from their own Cognito ID token (verified: same\npool, this app, same user). Called by the frontend after sign-in so Users can list people by name.",
+        "operationId": "sync_profile_v1_auth_me_profile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileSync"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sync Profile",
         "tags": [
           "identity"
         ]
@@ -31788,6 +36312,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Refresh",
         "tags": [
           "identity"
@@ -31829,6 +36358,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Reset Password",
         "tags": [
           "identity"
@@ -32721,6 +37255,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Health",
         "tags": [
           "operations"
@@ -33205,9 +37744,87 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Logo",
         "tags": [
           "logos"
+        ]
+      }
+    },
+    "/v1/public/blog": {
+      "get": {
+        "operationId": "public_articles_v1_public_blog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicArticleList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Articles",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/blog/{slug}": {
+      "get": {
+        "operationId": "public_article_v1_public_blog__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicArticle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Article",
+        "tags": [
+          "public website"
         ]
       }
     },
@@ -33256,6 +37873,11 @@
             "description": "Too many requests."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Booking By Link",
         "tags": [
           "public website"
@@ -33304,6 +37926,11 @@
             "description": "Too many lookups."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Lookup Booking",
         "tags": [
           "public website"
@@ -33357,6 +37984,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Get Booking",
         "tags": [
           "public website"
@@ -33419,6 +38051,11 @@
             "description": "Too Many Requests"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Choose Account",
         "tags": [
           "public website"
@@ -33491,6 +38128,11 @@
             "description": "Too Many Requests"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Change Contact",
         "tags": [
           "public website"
@@ -33563,6 +38205,11 @@
             "description": "Too Many Requests"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Submit Slip",
         "tags": [
           "public website"
@@ -33635,6 +38282,11 @@
             "description": "Service Unavailable"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Sign Slip Upload",
         "tags": [
           "public website"
@@ -33689,6 +38341,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Start Alfalah",
         "tags": [
           "public website"
@@ -33743,6 +38400,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Start Payfast",
         "tags": [
           "public website"
@@ -33788,6 +38450,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Card Fee Quote",
         "tags": [
           "public website"
@@ -33829,6 +38496,11 @@
             "description": "It couldn't be sent; nothing was saved."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Contact",
         "tags": [
           "public website"
@@ -33871,6 +38543,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Flight Calendar",
         "tags": [
           "public website"
@@ -33922,6 +38599,11 @@
             "description": "The airline's rules couldn't be read; the booking route still checks them."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Flight Documents",
         "tags": [
           "public website"
@@ -33970,6 +38652,11 @@
             "description": "Too many requests."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Flight Payment Options",
         "tags": [
           "public website"
@@ -34017,6 +38704,11 @@
             "description": "The fare couldn't be held; nothing was charged."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Request Flight",
         "tags": [
           "public website"
@@ -34060,6 +38752,11 @@
             "description": "Too many searches."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Search Flights",
         "tags": [
           "public website"
@@ -34101,6 +38798,11 @@
             "description": "Too many bookings."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Book Group",
         "tags": [
           "public website"
@@ -34141,6 +38843,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Group Calendar",
         "tags": [
           "public website"
@@ -34187,7 +38894,65 @@
             "description": "Suppliers unavailable."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Search Groups",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/pages/{slug}": {
+      "get": {
+        "operationId": "public_page_v1_public_pages__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "enum": [
+                "about",
+                "terms",
+                "privacy",
+                "refund"
+              ],
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Page",
         "tags": [
           "public website"
         ]
@@ -34209,6 +38974,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Payment Methods",
         "tags": [
           "public website"
@@ -34257,6 +39027,11 @@
             "description": "The image couldn't be read."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Payment Qr",
         "tags": [
           "public website"
@@ -34279,6 +39054,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Alfalah Return",
         "tags": [
           "public website"
@@ -34301,6 +39081,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Payfast Return",
         "tags": [
           "public website"
@@ -34323,6 +39108,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Site Config",
         "tags": [
           "public website"
@@ -34345,6 +39135,11 @@
             "description": "Application is not ready"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Ready",
         "tags": [
           "operations"
@@ -34370,6 +39165,11 @@
             "description": "Not signed by SNS for our topic."
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Ses Feedback Webhook",
         "tags": [
           "webhooks"

@@ -171,7 +171,8 @@ def test_permitted_roles_do_receive_supplier_fields(monkeypatch):
 
 
 @pytest.mark.parametrize("endpoint", list(READ_CALLS))
-@pytest.mark.parametrize("label", ["customer", "admin", "sub_agency"])
+# "admin" is a back-office role since migration 0042 (full visibility); "sub_agency" is still unknown.
+@pytest.mark.parametrize("label", ["customer", "sub_agency"])
 def test_customer_and_unknown_roles_are_refused(monkeypatch, label, endpoint):
     response = call(monkeypatch, label, endpoint)
     assert response.status_code == 403

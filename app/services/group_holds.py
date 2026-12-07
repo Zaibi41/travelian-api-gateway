@@ -45,8 +45,9 @@ from app.schemas.group_holds import (
 from app.schemas.group_ticketing import GroupInventory, GroupSource, GroupTicket
 from app.schemas.live_flights import HoldContact, HoldPassenger
 from app.services import duplicate_bookings, flight_holds, group_terms, notifications, pricing
+from app.services.flight_pricing_rules import channel_for
 from app.services.group_ticketing_status import ticketing_status
-from app.services.group_ticketing import TicketNotFound, find_ticket, sector_codes, stock_label
+from app.services.group_ticketing import TicketNotFound, find_ticket, sector_codes, staff_only_vendors, stock_label
 from app.services import baggage as bags
 from app.services.group_ticketing_view import GroupLegView, GroupMoney, _departure_time, group_baggage, selling_price, supplier_cost
 from app.services.live_flights import money_text
@@ -121,11 +122,18 @@ def _skypass() -> GroupHoldProvider | None:
     return SkypassHoldProvider() if is_configured() else None
 
 
+def _al_ayyan() -> GroupHoldProvider | None:
+    from app.vendors.group_ticketing.al_ayyan.holds import AlAyyanHoldProvider, is_configured
+
+    return AlAyyanHoldProvider() if is_configured() else None
+
+
 #: Group source (GroupTicket.vendor) -> provider factory (None when its credentials are missing).
 #: Add a source only with its supplier's documented hold and release contracts (gateway AGENTS.md).
-PROVIDERS: dict[str, Callable[[], GroupHoldProvider | None]] = {"skypass": _skypass, "dhillu_sahi": _dhillu_sahi, "al_haider": _al_haider}
+PROVIDERS: dict[str, Callable[[], GroupHoldProvider | None]] = {"skypass": _skypass, "dhillu_sahi": _dhillu_sahi, "al_haider": _al_haider,
+                                                                "al_ayyan": _al_ayyan}
 #: Sources with no release or cancel call: nothing is sent to the supplier when our hold ends (it ends there by itself).
-NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider"}
+NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider", "al_ayyan"}
 
 #: What each group source supports today (reported, not used for routing).
 SUPPORT = {
@@ -135,6 +143,7 @@ SUPPORT = {
                    "release call) behind GROUP_DHILLU_SAHI_HOLD_ENABLED; booking detail read after the hold. No price re-check, no issuing.",
     "al_haider": "Inventory; hold through create/booking behind GROUP_AL_HAIDER_HOLD_ENABLED (default off until Al Haider confirms "
                  "that an unpaid booking expires). No release (its cancel call is permission based and unused), no price re-check, no issuing.",
+    "al_ayyan": "Inventory; hold through BookGroup (On_Hold for an hour, with a PNR). No release call, no price re-check, no issuing.",
 }
 
 NO_ISSUE_REASON = "Issuing is not available for this provider yet"
@@ -210,7 +219,8 @@ async def _mark_failed(booking_id: str, viewer: BackOfficeUser, reason_code: str
 
 
 async def _research(ticket_id: str | None, adults: int, old_cost: GroupMoney | None,
-                    fetch: Callable[[], Awaitable[list[GroupInventory]]] | None, nothing: str) -> GroupHoldError | None:
+                    fetch: Callable[[], Awaitable[list[GroupInventory]]] | None, nothing: str,
+                    channel: str = "b2c") -> GroupHoldError | None:
     """Search again after the supplier refused or said the price or seats changed, and answer with the same messages
     as before a hold: gone, not enough seats, or the new price. None when none of them applies."""
     if not ticket_id:
@@ -221,7 +231,7 @@ async def _research(ticket_id: str | None, adults: int, old_cost: GroupMoney | N
         return None if error.status == 503 else GroupHoldError(409, f"This group fare is no longer available. Search again. {nothing}", "fare_gone")
     if fresh.remaining is not None and fresh.remaining < adults:
         return GroupHoldError(409, f"Only {fresh.remaining} seat{'s' if fresh.remaining != 1 else ''} left on this fare. {nothing}", "not_enough_seats")
-    old, new = selling_price(old_cost), selling_price(supplier_cost(fresh))
+    old, new = selling_price(old_cost, fresh, channel), selling_price(supplier_cost(fresh), fresh, channel)
     if new is not None and old is not None and new != old:
         return GroupHoldError(409, f"The price has changed to {money_text(new.amount_minor, new.currency)} per adult. {nothing} "
                                    "Search again to hold at the new price.", "price_changed",
@@ -232,9 +242,9 @@ async def _research(ticket_id: str | None, adults: int, old_cost: GroupMoney | N
 
 
 async def _after_refusal(request: GroupHoldRequest, ticket: GroupTicket,
-                         fetch: Callable[[], Awaitable[list[GroupInventory]]] | None) -> GroupHoldError:
+                         fetch: Callable[[], Awaitable[list[GroupInventory]]] | None, channel: str) -> GroupHoldError:
     """The supplier refused (e.g. the ticket changed since the listing, or sold out): search again."""
-    return await _research(str(request.ticket_id), request.adults, supplier_cost(ticket), fetch, "Nothing was held.") \
+    return await _research(str(request.ticket_id), request.adults, supplier_cost(ticket), fetch, "Nothing was held.", channel) \
         or GroupHoldError(409, "The supplier didn't hold the seats. Nothing was held.", "not_held")
 
 
@@ -243,7 +253,7 @@ NOT_RECORDED_EXPIRES = "Supplier hold not recorded. It will cancel by itself at 
 NOT_RELEASED = "Supplier hold not released, release manually"
 NOT_RECORDED_RELEASING = "Supplier hold not recorded, the seats are being released"
 #: Sources without a release call whose supplier expiry isn't confirmed: the unrecorded hold must be released by hand.
-EXPIRY_UNCONFIRMED_SOURCES = {"al_haider"}
+EXPIRY_UNCONFIRMED_SOURCES = {"al_haider", "al_ayyan"}
 
 
 def _unreleasable_notice(vendor: str | None) -> str:
@@ -611,6 +621,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         raise GroupHoldError(error.status if error.status != 404 else 409,
                              "This group fare is no longer available. Search again." if error.status != 503
                              else "Group fares can't be checked right now. Nothing was held.", "fare_gone") from None
+    if viewer.role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+        raise GroupHoldError(409, "This group fare is no longer available. Search again.", "fare_gone")
     provider = provider_for(ticket.vendor)
     if provider is None and not request_only:
         raise GroupHoldError(409, "Seats on this group fare can't be held through Travelian yet. Nothing was held.", "hold_not_supported")
@@ -634,7 +646,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     missing = getattr(provider, "check_passengers", lambda passengers: [])(resolved.passengers)
     if missing:
         raise GroupHoldError(422, "This fare needs a passport for every traveler: number and expiry date.", "invalid_passengers",
-                             [(["passengers", index, field], "A passport is needed for this fare.") for index, field in missing])
+                             [(["passengers", index, field], "Enter the passport's issue date." if field == "document_issue_date"
+                               else "A passport is needed for this fare.") for index, field in missing])
 
     # Issue #17: no second booking for a passenger already booked on this route and date (flights or groups), checked
     # before our record is written and before any supplier call. The passengers stay claimed until the record exists.
@@ -648,7 +661,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     # The selling price per adult: the staff's (whole rupees, not below the supplier cost) or the default
     # (supplier price + the group markup; markup 0 when unset). Shared rule: app.services.pricing.
     listing_cost = supplier_cost(ticket)
-    listing_selling = selling_price(listing_cost)
+    listing_selling = selling_price(listing_cost, ticket, channel_for(viewer.role))
     if listing_cost is None or listing_selling is None:
         raise GroupHoldError(409, "The provider sent no price for this fare. Nothing was held.", "no_price")
     selling_each = _selling_each(request, listing_cost, listing_selling, viewer)
@@ -692,7 +705,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         held = await provider.hold(ticket, resolved.passengers, resolved.contact)
     except SupplierRefused:
         await _mark_failed(booking_id, viewer, "refused")
-        raise await _after_refusal(request, ticket, fetch) from None
+        raise await _after_refusal(request, ticket, fetch, channel_for(viewer.role)) from None
     except Exception:  # noqa: BLE001 - unclear outcome, never retried
         logger.warning("Group hold failed", extra={"vendor": ticket.vendor, "reference": reference})
         await _mark_failed(booking_id, viewer, "not_confirmed")
@@ -716,6 +729,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         expires_at = hold_expiry(held.booked_at or held_at, provider)
         extra_hold_time = {"hold_time": {"source": "default", "minutes": hold_minutes(provider), "from": (held.booked_at or held_at).isoformat()}}
     extra: dict = dict(extra_hold_time)
+    if getattr(provider, "sandbox", False):
+        extra["sandbox"] = True  # a test hold: no payment can be recorded on it and no customer email is sent
     if held.supplier_answer is not None:
         extra["supplier_answer"] = held.supplier_answer
         if isinstance(held.supplier_answer.get("amounts"), dict):
@@ -794,14 +809,14 @@ async def _open_hold(reference: str) -> tuple[store.GroupBooking, GroupHoldProvi
     return booking, provider
 
 
-async def _new_cost(booking: store.GroupBooking, provider: GroupHoldProvider) -> tuple[GroupMoney, int]:
+async def _new_cost(booking: store.GroupBooking, provider: GroupHoldProvider, channel: str = "b2c") -> tuple[GroupMoney, int]:
     """(supplier cost per adult, supplier cost total) from the supplier. Read-only at the supplier. The total is the
     supplier's own (no remainder lost); the per-adult figure is only what the supplier's issue call takes."""
     try:
         total = await provider.price(_held_ref(booking))
     except PriceOrSeatsChanged:
         held = _held_ref(booking)
-        raise (await _research(booking.ticket_id, booking.adults, held.cost_per_adult, None, "Nothing was changed.")
+        raise (await _research(booking.ticket_id, booking.adults, held.cost_per_adult, None, "Nothing was changed.", channel)
                or GroupHoldError(409, "The supplier says the price or the seats changed. Nothing was changed.", "price_changed")) from None
     except Exception:  # noqa: BLE001
         raise GroupHoldError(502, "The price couldn't be checked with the supplier. Nothing was changed.", "price_check_failed") from None
@@ -826,7 +841,7 @@ def _check(booking: store.GroupBooking, cost_total: int, viewer: BackOfficeUser)
 
 async def price_check(reference: str, viewer: BackOfficeUser) -> GroupPriceCheck:
     booking, provider = await _open_hold(reference)
-    _, cost_total = await _new_cost(booking, provider)
+    _, cost_total = await _new_cost(booking, provider, channel_for(viewer.role))
     return _check(booking, cost_total, viewer)
 
 
@@ -872,7 +887,7 @@ async def issue(reference: str, viewer: BackOfficeUser, accepted_cost: GroupMone
 
     # 1. Check the supplier cost again (read-only). The selling price never changes here. A different cost needs the
     #    issuer's confirmation, and an explicit one more when the cost is now above the selling price.
-    cost, cost_total = await _new_cost(booking, provider)
+    cost, cost_total = await _new_cost(booking, provider, channel_for(viewer.role))
     check = _check(booking, cost_total, viewer)
     if check.changed:
         confirmed = accepted_cost is not None and accepted_cost.currency == booking.currency and accepted_cost.amount_minor == cost_total

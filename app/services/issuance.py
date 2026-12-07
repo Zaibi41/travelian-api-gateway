@@ -62,7 +62,7 @@ def match_tickets(target: store.Target, state: normalize.PnrState) -> dict[int, 
 
 #: Providers whose tickets the gateway can issue (and check). SooperFare only with SOOPERFARE_TICKETING_ENABLED and
 #: SOOPERFARE_CONFIRM_ENABLED (its /v1/booking/confirm takes payment from Travelian's SooperFare account).
-ISSUING_PROVIDERS = ("southair", "sooperfare")
+ISSUING_PROVIDERS = ("southair", "sooperfare", "kyte")
 NOT_ISSUABLE_HERE = "Tickets for this supplier can't be issued from Travelian. Issue in the supplier's portal, then record the ticket numbers. Nothing was issued."
 
 
@@ -81,6 +81,11 @@ def ticketing_reason(provider: str | None, product: str = "flight") -> str | Non
             return ("SooperFare ticketing from Travelian isn't switched on yet (SOOPERFARE_CONFIRM_ENABLED: waiting for the owner to approve "
                     "the first confirm). Issue in SooperFare's portal, then record the ticket numbers.")
         return None
+    if name == "kyte":
+        from app.services import live_flights
+
+        return None if live_flights.booking_enabled("kyte") else (
+            "Kyte booking is switched off on the server (sandbox: KYTE_BOOKING_ENABLED; live: KYTE_LIVE_BOOKING_ENABLED and KYTE_PAYMENT_METHOD).")
     return f"Tickets for this supplier ({name}) can't be issued from Travelian: issue in the supplier's portal, then record the ticket numbers."
 
 
@@ -137,6 +142,8 @@ async def _issue(reference: str, viewer: BackOfficeUser, client_factory, accepte
                  sooperfare_factory) -> Outcome:
     _require(viewer)
     loaded = await run_in_threadpool(store.load, reference)
+    if loaded.provider == "kyte" and loaded.sandbox:  # a test booking, paid with a test card on the sandbox only
+        return await _issue_kyte(reference, viewer, loaded)
     if loaded.test_booking:  # before anything else: a TEST booking never reaches a supplier's ticketing call
         raise IssuanceRefused(409, f"{store.TEST_BOOKING} Nothing was issued.", "test_booking")
     reason = ticketing_reason(loaded.provider, loaded.product)
@@ -144,6 +151,8 @@ async def _issue(reference: str, viewer: BackOfficeUser, client_factory, accepte
         raise IssuanceRefused(409, f"{reason} Nothing was issued.", "ticketing_off")
     if loaded.provider == "sooperfare":
         return await _issue_sooperfare(reference, viewer, sooperfare_factory)
+    if loaded.provider == "kyte":
+        return await _issue_kyte(reference, viewer, loaded)
     target = await run_in_threadpool(store.claim, reference, viewer.user_id, _now(), settings.ticketing_deadline_margin_seconds)
     previous = target.issuance_status
 
@@ -246,6 +255,11 @@ REASONS = {
     "sooperfare_no_tickets": "SooperFare shows the booking as issued but hasn't given every ticket number yet. Press Check with supplier in a few minutes.",
     "sooperfare_unclear_on_check": "SooperFare's record is unclear (paid but not issued, or not on hold). Check SooperFare's portal before doing anything.",
     "sooperfare_confirm_unclear": "The confirm was sent to SooperFare, but its record doesn't show the booking as issued.",
+    "kyte_check_failed": "The booking couldn't be read at the supplier. Nothing was paid.",
+    "kyte_not_payable": "The supplier shows the booking as no longer payable, or at another price. Nothing was paid.",
+    "kyte_no_card": "There is no test card for this airline. Nothing was paid.",
+    "kyte_no_method": "This airline doesn't take the payment method set up for Travelian (it may take cards only). Nothing was paid.",
+    "kyte_unclear": "The payment was sent, but the booking doesn't show as ticketed.",
     "ticketing_off": "Ticketing is switched off for this supplier.",
 }
 ANSWERS = {"ok": "accepted the request", "not_ok": "did not accept the request", "timeout": "did not answer in time",
@@ -508,6 +522,115 @@ async def _verify_sooperfare(reference: str, viewer: BackOfficeUser, target: sto
                                          "then press Check with supplier again or resolve it with a reason.")
 
 
+def _kyte_unpaid(booking: dict, target: store.Target) -> bool:
+    """Kyte's record says the booking stands, isn't ticketed and the whole cost is still owed."""
+    from app.services import kyte_holds
+
+    return (booking.get("status") == "valid" and booking.get("ticketStatus") == "notTicketed" and target.supplier_cost_minor is not None
+            and kyte_holds.balance(booking) == (target.supplier_cost_minor, target.currency))
+
+
+def _kyte_issued(pnr: str, sandbox: bool) -> str:
+    return f"Test ticket issued, PNR {pnr}. It isn't a real ticket." if sandbox else f"Ticket issued, PNR {pnr}."
+
+
+async def _issue_kyte(reference: str, viewer: BackOfficeUser, loaded: store.Target, factory=None) -> Outcome:
+    """Pay the unpaid Kyte booking once (never retried), then Kyte's own record decides (ticketed: the PNR and any ticket
+    numbers are saved). Sandbox: Kyte's published test card. Live: Travelian's account with the airline
+    (KYTE_PAYMENT_METHOD), charged for real. A booking made on one is never paid on the other."""
+    from app.services import kyte_holds
+    from app.vendors.flights.kyte import client as kyte
+
+    reason = ticketing_reason("kyte")
+    sandbox = kyte.sandbox()
+    if loaded.sandbox != sandbox:
+        raise IssuanceRefused(409, "This booking was made on Kyte's other system (sandbox or live), so it can't be issued here. Nothing was issued.", "ticketing_off")
+    if reason or not loaded.supplier_ref:
+        raise IssuanceRefused(409, f"{reason or 'This booking has no supplier hold to issue.'} Nothing was issued.", "ticketing_off")
+    try:
+        client = (factory or kyte.configured_client)()
+    except kyte.KyteError:
+        raise IssuanceRefused(503, "Ticketing isn't available right now. Nothing was issued.", "not_configured") from None
+    target = await run_in_threadpool(store.claim, reference, viewer.user_id, _now(), 0)
+    previous, flow = target.issuance_status, target.kyte_transaction or kyte.new_transaction_id()
+
+    async def abort(status: int, code: str) -> None:
+        await run_in_threadpool(store.release, target, viewer.user_id, previous, "issuance_aborted", {"reason_code": code})
+        raise IssuanceRefused(status, REASONS[code], code)
+
+    try:
+        before = await client.retrieve(target.supplier_ref, transaction_id=flow, refresh=True)
+    except kyte.KyteError:
+        await abort(502, "kyte_check_failed")
+    if not _kyte_unpaid(before, target):
+        await abort(409, "kyte_not_payable")
+    method = settings.kyte_payment_method
+    card = kyte_holds.card_for(before, target.kyte_payer) if sandbox else None
+    if sandbox and card is None:
+        await abort(409, "kyte_no_card")
+    if not sandbox and method not in (before.get("acceptedPaymentMethods") or []):
+        await abort(409, "kyte_no_method")
+    refused = False  # a definite refusal: Kyte answered that the payment failed, or that the request is invalid
+    try:
+        if sandbox:
+            answer = await client.pay_on_sandbox(target.supplier_ref, card, before["currentBalance"], transaction_id=flow)
+        else:
+            answer = await client.pay_from_account(target.supplier_ref, method, before["currentBalance"], transaction_id=flow)
+        said = str(answer.get("status") or "no status")
+        refused = said == "error"
+    except kyte.KyteError as error:
+        said = error.error_code
+        refused = said == "payment_failed" and error.status in (400, 402, 422)
+    except Exception:  # noqa: BLE001 - any failure after sending is unclear, never a retry
+        said = "unexpected"
+    try:
+        after = await client.retrieve(target.supplier_ref, transaction_id=flow, refresh=True)
+    except kyte.KyteError:
+        after = {}
+    kept = {"payment": said, "booking": kyte_holds.summary(after)}
+    pnr = kyte_holds.record_locator(after)
+    if after.get("ticketStatus") == "ticketed" and pnr:
+        tickets = kyte_holds.ticket_numbers(after, target.traveler_types)
+        await run_in_threadpool(lambda: store.mark_issued(target, viewer.user_id, tickets, "issuance_issued",
+                                                          {"supplier_answer": said, "pnr": pnr, "sandbox": sandbox}, kept, pnr=pnr))
+        return Outcome("issued", "issued", _kyte_issued(pnr, sandbox), tickets)
+    # Only a refusal that leaves the booking unpaid may be tried again.
+    if refused and _kyte_unpaid(after, target):
+        await run_in_threadpool(store.release, target, viewer.user_id, previous, "issuance_failed", {"supplier_error": "not_ok"}, kept)
+        return Outcome("not_issued", previous, "The payment was refused and nothing was paid. You can try again.")
+    await run_in_threadpool(store.release, target, viewer.user_id, "unknown", "issuance_unknown",
+                            {"reason_code": "kyte_unclear", "supplier_answer": said, "pnr_status": after.get("ticketStatus")}, kept)
+    return Outcome("unknown", "unknown", "The payment's result is unclear. Don't issue again: press Check with supplier.")
+
+
+async def _verify_kyte(viewer: BackOfficeUser, target: store.Target, factory=None) -> Outcome:
+    """Check with supplier for a Kyte booking (read-only: never pays)."""
+    from app.services import kyte_holds
+    from app.vendors.flights.kyte import client as kyte
+
+    previous = target.issuance_status
+    if target.sandbox != kyte.sandbox() or not target.supplier_ref:
+        raise IssuanceRefused(409, "This booking can't be checked with the supplier. Nothing was changed.")
+    try:
+        state = await (factory or kyte.configured_client)().retrieve(
+            target.supplier_ref, transaction_id=target.kyte_transaction or kyte.new_transaction_id(), refresh=True)
+    except kyte.KyteError:
+        raise IssuanceRefused(502, "The booking couldn't be checked with the supplier. Nothing was changed.") from None
+    pnr = kyte_holds.record_locator(state)
+    if state.get("ticketStatus") == "ticketed" and pnr:
+        tickets = kyte_holds.ticket_numbers(state, target.traveler_types)
+        await run_in_threadpool(lambda: store.mark_issued(target, viewer.user_id, tickets, "issuance_verified",
+                                                          {"outcome": "issued", "pnr": pnr, "sandbox": target.sandbox}, None, (previous,), pnr=pnr))
+        return Outcome("issued", "issued", _kyte_issued(pnr, target.sandbox), tickets)
+    if previous != "unknown" and _kyte_unpaid(state, target):
+        await run_in_threadpool(store.log_check, target, viewer.user_id, {"outcome": "not_issued", "pnr_status": state.get("ticketStatus")})
+        return Outcome("not_issued", previous, "The supplier shows no ticket and nothing paid. You can try again.")
+    if previous != "unknown":
+        await run_in_threadpool(store.mark_unknown, target, viewer.user_id,
+                                {"reason_code": "kyte_unclear", "pnr_status": state.get("ticketStatus")}, (previous,))
+    return Outcome("unknown", "unknown", "The supplier doesn't show a ticket yet. Check again, or mark it as not issued with a reason.")
+
+
 async def verify(reference: str, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None) -> Outcome:
     """Check with the supplier (read-only: pnr_info only, never ticketing) after an unknown or failed issuance.
     Ticket numbers found -> recorded as issued. Booked, no ticket, nothing paid -> safe to issue again. Unclear -> unknown
@@ -529,6 +652,8 @@ async def _verify(reference: str, viewer: BackOfficeUser, client_factory, sooper
             raise IssuanceRefused(409, "Checking with the supplier is for an unknown or failed issuance only.")
     if target.provider == "sooperfare":
         return await _verify_sooperfare(reference, viewer, target, sooperfare_factory)
+    if target.provider == "kyte":
+        return await _verify_kyte(viewer, target)
     try:
         state = normalize.pnr_state(await (client_factory or configured_client)().pnr_info(target.pnr), target.pnr)
     except SouthairError:
@@ -562,6 +687,8 @@ async def resolve(reference: str, viewer: BackOfficeUser, outcome: str, reason: 
         positions = {position for position, _ in target.traveler_types}
         if not positions or set(tickets) != positions:
             raise IssuanceRefused(422, "Give a ticket number for every traveler.")
+        if not await run_in_threadpool(store.cost_known, reference):
+            raise IssuanceRefused(409, "Record the supplier cost first (the booking's Supplier payment tab), then mark it as issued.")
         await run_in_threadpool(store.mark_issued, target, viewer.user_id, tickets, "issuance_resolved", details, None, ("unknown",))
         return Outcome("issued", "issued", "Marked as issued.", tickets)
     await run_in_threadpool(store.resolve_not_issued, target, viewer.user_id, "issuance_resolved", details)

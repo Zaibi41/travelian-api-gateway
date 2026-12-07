@@ -50,12 +50,16 @@ class Target:
     test_booking: bool = False  # marked as a test, or a passenger is named TEST: never issued
     test_money: bool = False  # paid online on a test system (the Bank Alfalah sandbox): never issued automatically
     shortfall_minor: int = 0  # D57: accepted as not received (discount, goodwill, channel rate), with a reason
+    sandbox: bool = False  # booked on Kyte's sandbox: a test ticket, never a real one (no customer payment, no supplier charge)
+    kyte_transaction: str | None = None  # Kyte's shopping flow id, kept for its later calls
+    kyte_payer: str | None = None  # Kyte's id of the lead passenger
 
 
 def _load(connection, reference: str, lock: bool) -> Target:
     row = connection.execute(
         text("SELECT id, reference, pnr, provider_id, product, booking_status, issuance_status, hold_expires_at, currency, total_minor,"
-             " supplier_cost_minor, supplier_ref, is_test FROM bookings WHERE reference = :r" + (" FOR UPDATE" if lock else "")),
+             " supplier_cost_minor, supplier_ref, is_test, COALESCE(supplier_response ->> 'sandbox', 'false') = 'true' AS sandbox,"
+             " supplier_response ->> 'transaction_id' AS kyte_transaction, supplier_response ->> 'payer_id' AS kyte_payer FROM bookings WHERE reference = :r" + (" FOR UPDATE" if lock else "")),
         {"r": reference},
     ).mappings().one_or_none()
     if row is None:
@@ -72,7 +76,7 @@ def _load(connection, reference: str, lock: bool) -> Target:
                                       {"b": row["id"]}) or 0) if online_attempts.has_finance_ops(connection) else 0
     return Target(row["id"], row["reference"], row["pnr"], row["provider_id"], row["product"], row["booking_status"], row["issuance_status"],
                   row["hold_expires_at"], row["currency"], row["total_minor"], row["supplier_cost_minor"], row["supplier_ref"], paid,
-                  [(t.position, t.passenger_type) for t in travelers], test, test_money, shortfall)
+                  [(t.position, t.passenger_type) for t in travelers], test, test_money, shortfall, bool(row["sandbox"]), row["kyte_transaction"], row["kyte_payer"])
 
 
 def is_test_name(name: str | None) -> bool:
@@ -81,6 +85,18 @@ def is_test_name(name: str | None) -> bool:
 
 
 TEST_BOOKING = "This booking is set to \"Do not issue\" (a traveler is named \"Test\", or staff marked it), so it can't be issued."
+
+
+def cost_known(reference: str) -> bool:
+    """The booking has a supplier cost: its own, the supplier billable amount, or a recorded charge (otherwise its profit
+    isn't known)."""
+    with agencies.application_engine().begin() as connection:
+        billable = " OR EXISTS (SELECT 1 FROM booking_supplier_billing g WHERE g.booking_id = b.id AND g.billable_minor IS NOT NULL)" \
+            if online_attempts.has_finance_ops(connection) else ""
+        return bool(connection.scalar(text(
+            "SELECT 1 FROM bookings b WHERE b.reference = :r AND ((b.cost_known AND b.supplier_cost_minor IS NOT NULL"
+            " AND NOT (b.import_source IS NOT NULL AND b.supplier_cost_minor = b.total_minor))"
+            f" OR EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id){billable})"), {"r": reference}))
 
 
 def load(reference: str) -> Target:
@@ -109,8 +125,13 @@ def hold_blocker(target: Target, now: datetime, margin_seconds: int) -> str | No
 def blockers(target: Target, now: datetime, margin_seconds: int, products: tuple[str, ...] = ("flight",)) -> list[str]:
     """Why this booking can't be issued now (empty when it can). Same rules for request and issue.
     `products`: the products the caller's issuing path handles (Southair: flight; Group Ticketing: group)."""
+    if target.provider == "kyte":
+        margin_seconds = 0  # some of its airlines hold for minutes only; a payment after the limit is refused, not charged
+    if target.sandbox and target.provider == "kyte":  # a sandbox booking takes no customer payment
+        hold = hold_blocker(target, now, margin_seconds)
+        return ([] if target.supplier_ref else ["This booking has no supplier hold to issue."]) + ([hold] if hold else [])
     reasons = [TEST_BOOKING] if target.test_booking else []
-    if target.product not in products or not target.pnr or not target.supplier_ref:
+    if target.product not in products or not (target.pnr or target.provider == "kyte") or not target.supplier_ref:  # Kyte: no PNR until issued
         reasons.append("This booking has no supplier hold to issue.")
     hold = hold_blocker(target, now, margin_seconds)
     if hold:
@@ -202,18 +223,21 @@ def release(target: Target, actor: str, status: str, action: str, details: dict[
 
 
 def mark_issued(target: Target, actor: str, tickets: dict[int, str], action: str, details: dict[str, Any],
-                response: dict[str, Any] | None = None, expected: tuple[str, ...] = ("processing",)) -> None:
+                response: dict[str, Any] | None = None, expected: tuple[str, ...] = ("processing",), pnr: str | None = None) -> None:
     with agencies.application_engine().begin() as connection:
         current = connection.scalar(text("SELECT issuance_status FROM bookings WHERE id = :b FOR UPDATE"), {"b": target.id})
         if current not in expected:
             raise IssuanceRefused(409, "The issuance changed meanwhile.")
         extra, params = _store_response(response)
+        if pnr:
+            extra, params = extra + ", pnr = :pnr", {**params, "pnr": pnr}
         _set(connection, target.id, "issued", ", booking_status = 'ticket_issued'" + extra, params)
         for position, number in tickets.items():
             connection.execute(text("UPDATE booking_travelers SET ticket_number = :t WHERE booking_id = :b AND position = :p"),
                                {"t": number, "b": target.id, "p": position})
         _event(connection, target.id, actor, action, {**details, "tickets": len(tickets)})
-        finance.record_issue_charges(connection, target.id, actor)  # travelian#91: the actual supplier charge per ticket
+        if not target.sandbox:  # a test ticket costs nothing
+            finance.record_issue_charges(connection, target.id, actor)  # travelian#91: the actual supplier charge per ticket
 
 
 #: Audit actions that end an issuing attempt or a check (newest one = what the admin shows as the last attempt).

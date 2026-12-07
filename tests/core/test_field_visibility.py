@@ -93,3 +93,10 @@ def test_agency_and_customer_are_refused_before_any_data(monkeypatch, role):
 ])
 def test_action_permissions(role, granted, expected):
     assert fv.resolve_actions(role, granted) == expected
+
+
+def test_admin_sees_everything_but_its_actions_are_granted_one_by_one():
+    assert fv.resolve_visibility("admin", set()) == fv.ALL
+    assert fv.resolve_actions("admin", set()) == frozenset()
+    assert fv.resolve_actions("admin", {fv.ISSUE_TICKETS, fv.SEE_COST_AND_MARGIN}) == frozenset({fv.ISSUE_TICKETS})
+    assert fv.resolve_actions("super_admin", set()) == frozenset(fv.ACTIONS)

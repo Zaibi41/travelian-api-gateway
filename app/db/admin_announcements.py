@@ -15,6 +15,7 @@ from uuid import uuid4
 from sqlalchemy import text
 
 from app.db import agencies
+from app.db.finance import Actor, audit
 
 MIN_LENGTH = 2
 MAX_LENGTH = 240
@@ -43,6 +44,7 @@ class Announcement:
     ends_at: datetime | None
     active: bool
     ended_at: datetime | None
+    audience: str
     status: str
 
 
@@ -81,7 +83,7 @@ def status_of(active: bool, starts_at: datetime | None, ends_at: datetime | None
     return "active"
 
 
-_COLUMNS = "id, message, created_at, created_by_user_id, starts_at, ends_at, active, ended_at"
+_COLUMNS = "id, message, created_at, created_by_user_id, starts_at, ends_at, active, ended_at, audience"
 
 
 def _row(row, now: datetime) -> Announcement:
@@ -98,14 +100,18 @@ def _event(connection, announcement_id: str, action: str, actor_user_id: str | N
                        {"id": announcement_id, "action": action, "user": actor_user_id, "role": actor_role})
 
 
-def list_live() -> list[Announcement]:
+def _audit(connection, actor_user_id: str | None, actor_role: str | None, action: str, announcement_id: str, before=None, after=None) -> None:
+    audit(connection, Actor(actor_user_id, actor_role), action, "announcement", announcement_id, before=before, after=after)
+
+
+def list_live(agency: bool = False) -> list[Announcement]:
     """What the top bar shows: active, not deleted, started (or no start) and not yet ended. Newest first."""
     with agencies.application_engine().begin() as connection:
         now = _now(connection)
         rows = connection.execute(text(
-            f"SELECT {_COLUMNS} FROM admin_announcements WHERE active AND deleted_at IS NULL"
+            f"SELECT {_COLUMNS} FROM admin_announcements WHERE active AND deleted_at IS NULL AND audience IN (:audience, 'both')"
             " AND (starts_at IS NULL OR starts_at <= :now) AND (ends_at IS NULL OR ends_at > :now)"
-            " ORDER BY created_at DESC, id"), {"now": now}).mappings().all()
+            " ORDER BY created_at DESC, id"), {"now": now, "audience": "agencies" if agency else "staff"}).mappings().all()
     return [_row(row, now) for row in rows]
 
 
@@ -119,17 +125,44 @@ def list_all() -> list[Announcement]:
 
 
 def create(message: str, actor_user_id: str | None, actor_role: str | None, *, starts_at: datetime | None = None,
-           ends_at: datetime | None = None) -> Announcement:
+           ends_at: datetime | None = None, audience: str = "staff") -> Announcement:
     value = clean_message(message)
     announcement_id = str(uuid4())
     with agencies.application_engine().begin() as connection:
         now = _now(connection)
         check_window(starts_at, ends_at, now)
         row = connection.execute(text(
-            "INSERT INTO admin_announcements (id, message, created_by_user_id, starts_at, ends_at)"
-            f" VALUES (:id, :message, :user, :starts, :ends) RETURNING {_COLUMNS}"),
-            {"id": announcement_id, "message": value, "user": actor_user_id, "starts": starts_at, "ends": ends_at}).mappings().one()
+            "INSERT INTO admin_announcements (id, message, created_by_user_id, starts_at, ends_at, audience)"
+            f" VALUES (:id, :message, :user, :starts, :ends, :audience) RETURNING {_COLUMNS}"),
+            {"id": announcement_id, "message": value, "user": actor_user_id, "starts": starts_at, "ends": ends_at, "audience": audience}).mappings().one()
         _event(connection, announcement_id, "create", actor_user_id, actor_role)
+        _audit(connection, actor_user_id, actor_role, "announcement_posted", announcement_id, after={"message": value, "audience": audience})
+    return _row(row, now)
+
+
+def update(announcement_id: str, message: str, actor_user_id: str | None, actor_role: str | None, *, starts_at: datetime | None,
+           ends_at: datetime | None, audience: str) -> Announcement:
+    """Change one that hasn't ended. An end time already saved may stay as it is."""
+    value = clean_message(message)
+    with agencies.application_engine().begin() as connection:
+        now = _now(connection)
+        before = connection.execute(text(f"SELECT {_COLUMNS} FROM admin_announcements WHERE id = :id AND deleted_at IS NULL FOR UPDATE"),
+                                    {"id": announcement_id}).mappings().one_or_none()
+        if before is None:
+            raise AnnouncementError("No announcement with that id.", 404)
+        if status_of(before["active"], before["starts_at"], before["ends_at"], now) == "ended":
+            raise AnnouncementError("This announcement has ended. Post a new one.", 409)
+        check_window(starts_at, ends_at, now)
+        row = connection.execute(text(
+            "UPDATE admin_announcements SET message = :message, starts_at = :starts, ends_at = :ends, audience = :audience"
+            f" WHERE id = :id RETURNING {_COLUMNS}"),
+            {"id": announcement_id, "message": value, "starts": starts_at, "ends": ends_at, "audience": audience}).mappings().one()
+        fields = ("message", "audience", "starts_at", "ends_at")
+        changed = [f for f in fields if before[f] != row[f]]
+        if changed:
+            _event(connection, announcement_id, "update", actor_user_id, actor_role)
+            _audit(connection, actor_user_id, actor_role, "announcement_changed", announcement_id,
+                   before={f: before[f] for f in changed}, after={f: row[f] for f in changed})
     return _row(row, now)
 
 
@@ -144,6 +177,7 @@ def end(announcement_id: str, actor_user_id: str | None, actor_role: str | None)
         if not row:
             raise AnnouncementError("No active announcement with that id.", 404)
         _event(connection, announcement_id, "end", actor_user_id, actor_role)
+        _audit(connection, actor_user_id, actor_role, "announcement_ended", announcement_id, after={"message": row["message"]})
     return _row(row, now)
 
 
@@ -154,11 +188,12 @@ def delete(announcement_id: str, actor_user_id: str | None, actor_role: str | No
         found = connection.execute(text(
             "UPDATE admin_announcements SET deleted_at = :now, deleted_by_user_id = :user,"
             " active = false, ended_at = COALESCE(ended_at, :now), ended_by_user_id = COALESCE(ended_by_user_id, :user)"
-            " WHERE id = :id AND deleted_at IS NULL RETURNING id"),
+            " WHERE id = :id AND deleted_at IS NULL RETURNING message"),
             {"id": announcement_id, "user": actor_user_id, "now": now}).scalar_one_or_none()
         if not found:
             raise AnnouncementError("No announcement with that id.", 404)
         _event(connection, announcement_id, "delete", actor_user_id, actor_role)
+        _audit(connection, actor_user_id, actor_role, "announcement_deleted", announcement_id, before={"message": found})
 
 
 def events(announcement_id: str) -> list[dict]:

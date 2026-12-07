@@ -126,5 +126,7 @@ def test_audit_log_hides_cost_details_without_cost_grant(monkeypatch):
     entry = finance.AuditEntry(1, datetime.now(timezone.utc), "u", "super_admin", "supplier_charge_recorded", "supplier_charge", "c1", "TRV-1",
                                {"charges_total_minor": 0}, {"amount_minor": 45_770}, "x")
     monkeypatch.setattr(finance, "list_audit", lambda **kw: ([entry], 1))
+    monkeypatch.setattr(finance, "audit_names", lambda entries: {})
+    monkeypatch.setattr(finance, "audit_people", lambda: [])
     body = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()
     assert body["entries"][0]["after"] is None and body["entries"][0]["action"] == "supplier_charge_recorded"

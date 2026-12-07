@@ -29,6 +29,7 @@ from app.schemas.hotels import (
     DestinationSuggestView, DestinationView, HotelMoney, HotelProviderStatus, HotelRateView, HotelSearchRequest,
     HotelSearchView, HotelView,
 )
+from app.services import suppliers
 from app.vendors.hotels.ratehawk import normalize
 from app.vendors.hotels.ratehawk.client import RateHawkClient, RateHawkError, RateHawkNotConfigured, configured_client
 
@@ -172,6 +173,8 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
                                  expires_at=_now() + SEARCH_TTL_SECONDS)
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     destination = request.destination
+    if not await suppliers.enabled("ratehawk"):  # turned off in Integrations
+        return _unavailable(session, expires_at, destination, "not_configured", viewer)
     try:
         client = (client_factory or configured_client)()
         kind, destination_id, destination = await _resolve(request, client)
@@ -192,7 +195,9 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
         return _unavailable(session, expires_at, destination, "not_configured", viewer)
     except RateHawkError as error:
         logger.warning("Hotel search failed", extra={"error_code": error.error_code})
+        suppliers.record("ratehawk", False, error.error_code)
         return _unavailable(session, expires_at, destination, "failed", viewer)
+    suppliers.record("ratehawk", True)
 
     hotels = []
     for hotel in found:

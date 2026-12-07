@@ -389,20 +389,20 @@ def correct_sale(actor: finance.Actor, sale_id: str, sale: SaleInput, reason: st
         return _sale(connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": result_id}).mappings().one())
 
 
-def delete_sale(actor: finance.Actor, sale_id: str, reason: str) -> Sale:
-    """Super Admin delete. The row is kept, marked deleted: it leaves the list and every balance (a confirmed, issued entry's
+def delete_sale(actor: finance.Actor, sale_id: str, reason: str, action: str = "ticket_sale_voided") -> Sale:
+    """Super Admin void. The row is kept (stored state "deleted"): it leaves the list and every balance (a confirmed, issued entry's
     supplier deduction is given back, shown on that supplier's ledger). The audit log keeps the whole entry as it was."""
     reason = (reason or "").strip()
     if not reason:
-        raise Refused(422, "Say why the entry is being deleted.", "reason_required")
+        raise Refused(422, "Say why the entry is being voided.", "reason_required")
     with agencies.application_engine().begin() as connection:
-        row = _locked(connection, sale_id, ("confirmed", "pending", "rejected"), "A corrected entry can't be deleted; delete the corrected one.")
+        row = _locked(connection, sale_id, ("confirmed", "pending", "rejected"), "A corrected entry can't be voided; void the corrected one.")
         if row["supplier_id"]:
             ledger.lock(connection, row["supplier_id"])
         connection.execute(text("UPDATE ticket_sale_entries SET state = 'deleted', reversed_at = :n, reversed_by_user_id = :u, correction_reason = :r"
                                 " WHERE id = :id"), {"n": _now(), "u": actor.user_id, "r": reason, "id": sale_id})
         entry = {k: _jsonable(v) for k, v in _stored_as_input(row).__dict__.items()}
-        finance.audit(connection, actor, "ticket_sale_deleted", "ticket_sale", sale_id, reason=reason,
+        finance.audit(connection, actor, action, "ticket_sale", sale_id, reason=reason,
                       before={**entry, "number": row["number"], "state": row["state"]}, after={"state": "deleted"})
         return _sale(connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": sale_id}).mappings().one())
 

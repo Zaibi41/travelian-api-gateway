@@ -14,6 +14,10 @@ PARAMETER_SETTINGS = {
     "skypass_endpoint": "group-ticketing/skypass/endpoint",
     "skypass_client_id": "group-ticketing/skypass/client-id",
     "skypass_client_secret": "group-ticketing/skypass/client-secret",
+    "al_ayyan_base_url": "group-ticketing/al-ayyan/base-url",
+    "al_ayyan_api_token": "group-ticketing/al-ayyan/api-token",
+    "al_ayyan_username": "group-ticketing/al-ayyan/username",
+    "al_ayyan_password": "group-ticketing/al-ayyan/password",
     # Payments (D): rotated in Parameter Store without a code change; restart the service to pick them up.
     "payfast_merchant_id": "payments/payfast/merchant-id",
     "payfast_secured_key": "payments/payfast/secured-key",

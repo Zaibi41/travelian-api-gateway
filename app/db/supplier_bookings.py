@@ -195,12 +195,12 @@ def replace_hold(reference: str, *, provider: str, pnr: str, supplier_ref: str, 
     return reference
 
 
-def save_hold(*, provider: str, pnr: str, supplier_ref: str, hold_expires_at: datetime | None, currency: str,
+def save_hold(*, provider: str, pnr: str | None, supplier_ref: str, hold_expires_at: datetime | None, currency: str,
               selling_total_minor: int, supplier_total_minor: int, supplier_response: dict[str, Any],
               actor_user_id: str, audit: dict[str, Any],
               customer: CustomerRecord | None = None, travelers: list[TravelerRecord] | None = None,
               itinerary: list[dict[str, Any]] | None = None, product: str = "flight", source: str | None = None,
-              reference_prefix: str = "TRV-") -> str:
+              reference_prefix: str = "TRV-", is_test: bool = False) -> str:
     """Insert a held, unpaid, not-issued booking (Southair and SooperFare flights; Group Ticketing: product
     'group', no import source), its customer and travelers, and the audit entry, in one
     transaction. Returns the reference."""
@@ -209,13 +209,13 @@ def save_hold(*, provider: str, pnr: str, supplier_ref: str, hold_expires_at: da
         connection.execute(
             text(
                 "INSERT INTO bookings (id, reference, pnr, product, provider_id, created_by_user_id, booking_status, payment_status,"
-                " issuance_status, hold_expires_at, currency, total_minor, supplier_cost_minor, import_source, supplier_ref, supplier_response, itinerary)"
+                " issuance_status, hold_expires_at, currency, total_minor, supplier_cost_minor, import_source, supplier_ref, supplier_response, itinerary, is_test)"
                 " VALUES (:id, :ref, :pnr, :product, :provider, :actor, 'held', 'unpaid', 'not_issued', :expires, :currency, :total,"
-                " :cost, :source, :supplier_ref, CAST(:response AS jsonb), CAST(:itinerary AS jsonb))"
+                " :cost, :source, :supplier_ref, CAST(:response AS jsonb), CAST(:itinerary AS jsonb), :is_test)"
             ),
             {"id": booking_id, "ref": reference, "pnr": pnr, "provider": provider, "actor": actor_user_id, "expires": hold_expires_at,
              "currency": currency, "total": selling_total_minor, "cost": supplier_total_minor, "source": source, "product": product,
-             "supplier_ref": supplier_ref, "response": json.dumps(supplier_response),
+             "supplier_ref": supplier_ref, "is_test": is_test, "response": json.dumps(supplier_response),
              "itinerary": json.dumps(itinerary) if itinerary else None},
         )
         if customer is not None:

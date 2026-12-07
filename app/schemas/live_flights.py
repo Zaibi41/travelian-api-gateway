@@ -28,6 +28,8 @@ class FareView(BaseModel):
                                                    "'7 kg + 1 pc', or 'Baggage: check with airline'.")
     baggage_detail: str | None = Field(None, description="In full words, e.g. '7 kg hand carry + 20 kg checked'.")
     refund: str | None = None
+    refundable: bool | None = Field(None, description="Whether the supplier says this fare can be refunded (fees may apply). "
+                                                      "Omitted when it doesn't say; `refund` holds the rule's own words.")
     time_limit: str | None = Field(None, description="Supplier's hold time text, e.g. '1 hours for domestic'.")
     selling_price: FlightMoney | None = Field(None, description="Per adult. Omitted when no markup is configured or the supplier sent no total.")
     total_price: FlightMoney | None = Field(None, description="Selling total of this fare for every traveler searched (adults, "
@@ -44,6 +46,12 @@ class FareView(BaseModel):
 class SegmentView(BaseModel):
     """One flight of a connection, in order. Airports are IATA codes; times are each airport's local time."""
     flight_number: str | None = None
+    airline_code: str | None = Field(None, description="IATA code of the airline this flight is sold under (its flight "
+                                                       "number). Can differ from the connection's airline_code.")
+    airline_name: str | None = None
+    operating_code: str | None = Field(None, description="IATA code of the airline that actually flies it (a codeshare). "
+                                                         "Only sent when it differs from airline_code.")
+    operating_name: str | None = None
     origin: str
     destination: str
     departure_local: str | None = Field(None, description="Local time at origin, YYYY-MM-DDTHH:MM.")
@@ -150,6 +158,7 @@ class HoldPassenger(BaseModel):
     document_number: str | None = Field(None, pattern=r"^[A-Za-z0-9]{1,15}$")
     document_country: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     document_expiry: date | None = None
+    document_issue_date: date | None = Field(None, description="Passport issue date: only for the fares that need it (needs_passport_issue_date).")
     nationality: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     travels_with: int | None = Field(None, ge=0, le=8, description="Infants only: the adult it travels with, counted among adults from 0 (Adult 1 = 0). Default: infant n with adult n.")
     traveler_id: str | None = Field(None, min_length=8, max_length=36, description="A saved person; identity fields are then loaded by the gateway.")
@@ -217,7 +226,7 @@ class HoldRequest(BaseModel):
 
 class HoldView(BaseModel):
     booking_id: str = Field(description="Travelian reference, e.g. TRV-AB12CD.")
-    pnr: str
+    pnr: str | None = Field(None, description="The airline's PNR. Absent while the supplier gives none (Kyte, until the booking is paid).")
     time_limit: datetime | None = Field(None, description="The hold expires then unless ticketed. There is no cancel call.")
     selling_total: FlightMoney
     supplier_cost: FlightMoney | None = Field(None, description="The airline's cost total. Only with the cost and margin permission.")

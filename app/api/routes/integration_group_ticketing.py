@@ -28,9 +28,9 @@ router = APIRouter(
 # Agency machines: the agency view (no supplier, cost or raw supplier fields; D23).
 @router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def inventory():
-    return await inventory_for(NONE)
+    return await inventory_for(NONE, "b2b")
 
 
 @router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def search(body: GroupSearchRequest):
-    return await search_for(body, NONE)
+    return await search_for(body, NONE, "b2b")

@@ -16,6 +16,9 @@ from typing import Any
 
 from app.services.baggage import Baggage, from_sooperfare
 
+#: SooperFare's name for an airline -> the name customers know.
+AIRLINE_NAMES = {"XY": "Flynas"}
+
 TYPES = {"adult": "ADT", "child": "CHD", "infant": "INF"}
 
 
@@ -29,6 +32,8 @@ class Fare:
     per_type: dict[str, tuple[int, int]]
     baggage: Baggage = field(default_factory=Baggage)
     refund: str | None = None
+    #: SooperFare's own is_refundable; None when it doesn't say.
+    refundable: bool | None = None
     change: str | None = None
 
     @property
@@ -89,8 +94,13 @@ def _policy(policies: list[dict], kind: str, currency: str) -> str | None:
     rows = [p for p in policies if p.get("type") == kind and p.get("traveler_type", "adult") == "adult"]
     if not rows:
         return None
-    label = "Rs" if currency == "PKR" else currency
-    return "; ".join(f"{p.get('description')}: {label} {int(p.get('price') or 0):,}" for p in rows if p.get("description"))[:300] or None
+
+    def label(row: dict) -> str:  # the fee's own currency (Emirates USD, Flynas SAR), which can differ from the fare's
+        own = row.get("currency")
+        code = str((own.get("code") if isinstance(own, dict) else own) or currency).upper()
+        return "Rs" if code == "PKR" else code
+
+    return "; ".join(f"{p.get('description')}: {label(p)} {int(p.get('price') or 0):,}" for p in rows if p.get("description"))[:300] or None
 
 
 def parse_fare(raw: dict) -> Fare | None:
@@ -107,7 +117,12 @@ def parse_fare(raw: dict) -> Fare | None:
     return Fare(ref_id=str(raw["ref_id"]), signature=str(raw["signature"]), name=str(raw.get("name") or raw.get("class") or "Fare").strip(),
                 currency=currency, per_type=per_type, baggage=from_sooperfare(raw.get("baggage_policies")),
                 refund=_policy(policies, "refund", currency) or ("Refundable (airline fees apply)" if raw.get("is_refundable") else "Non-refundable"),
+                refundable=raw["is_refundable"] if isinstance(raw.get("is_refundable"), bool) else None,
                 change=_policy(policies, "exchange", currency))
+
+
+def _carrier_name(carrier: dict) -> str | None:
+    return AIRLINE_NAMES.get(str(carrier.get("iata") or ""), carrier.get("name"))
 
 
 def parse_flight(raw: dict) -> Flight | None:
@@ -121,11 +136,13 @@ def parse_flight(raw: dict) -> Flight | None:
     return Flight(
         ref_id=str(raw["ref_id"]), signature=str(raw["signature"]),
         origin=str((raw.get("from") or {}).get("iata") or ""), destination=str((raw.get("to") or {}).get("iata") or ""),
-        airline_code=carrier.get("iata"), airline_name=carrier.get("name"), logo=carrier.get("logo"),
+        airline_code=carrier.get("iata"), airline_name=_carrier_name(carrier), logo=carrier.get("logo"),
         flight_number=" / ".join(numbers) or None, departure_local=_local(raw.get("departure_at")), arrival_local=_local(raw.get("arrival_at")),
         duration_minutes=raw.get("travel_time") if isinstance(raw.get("travel_time"), int) else None,
         stops=max(len(segments) - 1, 0), stop_cities=stops,
         segments=[{"flight_number": s.get("flight_number"), "operating": (s.get("operating_carrier") or {}).get("iata"),
+                   "operating_name": _carrier_name(s.get("operating_carrier") or {}),
+                   "airline_code": (s.get("marketing_carrier") or {}).get("iata"), "airline_name": _carrier_name(s.get("marketing_carrier") or {}),
                    "origin": (s.get("from") or {}).get("iata"),
                    "destination": (s.get("to") or {}).get("iata"), "departure_local": _local(s.get("departure_at")),
                    "arrival_local": _local(s.get("arrival_at")),
@@ -133,6 +150,38 @@ def parse_flight(raw: dict) -> Flight | None:
                   for s in segments],
         fares=fares,
     )
+
+
+def _legs(answer: Any) -> list[tuple[dict, dict]]:
+    data = answer.get("data") if isinstance(answer, dict) else None
+    if not isinstance(data, dict):
+        return []
+    return [(provider, leg) for provider in data.get("providers") or [] if isinstance(provider, dict)
+            for leg in provider.get("legs") or [] if isinstance(leg, dict)]
+
+
+def on_request(answer: dict) -> list[tuple[str, str]]:
+    """(search ref, leg ref) of every option whose fares must be asked for separately."""
+    data = answer.get("data") if isinstance(answer, dict) else None
+    ref = str(data.get("ref_id") or "") if isinstance(data, dict) else ""
+    return [(ref, str(leg["ref_id"])) for _, leg in _legs(answer) if ref and leg.get("fares_on_request") and leg.get("ref_id")]
+
+
+def with_fares(answer: dict, priced: list[dict]) -> dict:
+    """The search answer with the Fares On Request answers in place of their options. Only an answer for the same search
+    and the same option (same flights) is used: the price must belong to the flight shown."""
+    ref = answer["data"]["ref_id"]
+    fresh = {leg.get("ref_id"): leg for item in priced if (item.get("data") or {}).get("ref_id") == ref for _, leg in _legs(item)}
+
+    def flights(leg: dict) -> list:
+        return [f.get("signature") for f in leg.get("flights") or []]
+
+    def pick(leg: dict) -> dict:
+        found = fresh.get(leg.get("ref_id")) if leg.get("fares_on_request") else None
+        return {**found, "fares_on_request": False} if found and flights(found) == flights(leg) else leg
+
+    providers = [{**provider, "legs": [pick(leg) for leg in provider.get("legs") or []]} for provider in answer["data"].get("providers") or []]
+    return {**answer, "data": {**answer["data"], "providers": providers}}
 
 
 def parse_search(answer: dict, origin: str, two_way: bool) -> list[Result]:

@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 
 from app.core.config import settings
+from app.services import site_contact
 
 # ---------- brand (from the website: src/index.css, admin-tokens.css, site-config.ts) ----------
 
@@ -34,13 +35,24 @@ FONT = "'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 DISPLAY = "'Plus Jakarta Sans', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 MONO = "'SFMono-Regular', Menlo, Consolas, 'Courier New', monospace"
 
-PHONE = "+92 324 4440014"
-WHATSAPP = "https://wa.me/923244440014"
-EMAIL = "info@travelian.pk"
 ADDRESS = "589-J2, Johar Town, Lahore"
 SOCIAL = (("Facebook", "https://www.facebook.com/Travelian.pk/"), ("Instagram", "https://www.instagram.com/travelian.pk/"),
           ("YouTube", "https://www.youtube.com/@Travelianpk"), ("TikTok", "https://www.tiktok.com/@travelian.pk"))
 PKT = timezone(timedelta(hours=5))
+
+
+def contact() -> site_contact.Contact:
+    """Phone, WhatsApp and email (Website > Branding), read when a message is built."""
+    return site_contact.current()
+
+
+def _call_or_whatsapp(joiner: str, *, bold: bool = False, capital: bool = False) -> str:
+    """"call or WhatsApp <number>", or both numbers when they differ."""
+    value, verb = contact(), "Call" if capital else "call"
+    show = (lambda number: f"<strong>{_e(number)}</strong>") if bold else (lambda number: number)
+    if value.phone == value.whatsapp:
+        return f"{verb} or WhatsApp{joiner}{show(value.phone)}"
+    return f"{verb}{joiner}{show(value.phone)} or WhatsApp {show(value.whatsapp)}"
 
 
 def _site() -> str:
@@ -304,9 +316,9 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
   <tr><td class="pad" style="padding:28px 32px 10px;">{body}</td></tr>
   <tr><td class="pad" style="padding:20px 32px 24px;background:#F8FAFC;border-top:1px solid {LINE};font-family:{FONT};font-size:13px;line-height:1.6;color:{MUTED};">
     <p style="margin:0 0 6px;font-family:{DISPLAY};font-size:14px;font-weight:700;color:{NAVY};">Travelian</p>
-    <p style="margin:0;">Call <a href="tel:+923244440014" style="color:{BLUE};text-decoration:none;">{PHONE}</a> &nbsp;·&nbsp;
-      WhatsApp <a href="{_e(_whatsapp(reference))}" style="color:{BLUE};text-decoration:none;">{PHONE}</a></p>
-    <p style="margin:0;"><a href="mailto:{EMAIL}" style="color:{BLUE};text-decoration:none;">{EMAIL}</a> &nbsp;·&nbsp; <a href="{_site()}" style="color:{BLUE};text-decoration:none;">www.travelian.pk</a></p>
+    <p style="margin:0;">Call <a href="tel:{_e(contact().tel)}" style="color:{BLUE};text-decoration:none;">{contact().phone}</a> &nbsp;·&nbsp;
+      WhatsApp <a href="{_e(_whatsapp(reference))}" style="color:{BLUE};text-decoration:none;">{_e(contact().whatsapp)}</a></p>
+    <p style="margin:0;"><a href="mailto:{contact().email}" style="color:{BLUE};text-decoration:none;">{contact().email}</a> &nbsp;·&nbsp; <a href="{_site()}" style="color:{BLUE};text-decoration:none;">www.travelian.pk</a></p>
     <p style="margin:0 0 10px;">{ADDRESS}</p>
     <p style="margin:0 0 10px;">{socials}</p>
     <p style="margin:0;font-size:12px;">{_e(footer_note)}</p>
@@ -322,7 +334,7 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
 
 def _text(status: str, lines: list[str], *, audience: str = "customer", reference: str | None = None) -> str:
     footer = [
-        "", "--", "Travelian", f"Call {PHONE}" + (f" · WhatsApp {_whatsapp(reference)}" if reference else f" or WhatsApp {PHONE}"), f"{EMAIL} · www.travelian.pk", ADDRESS,
+        "", "--", "Travelian", f"Call {contact().phone}" + (f" · WhatsApp {_whatsapp(reference)}" if reference else f" or WhatsApp {contact().whatsapp}"), f"{contact().email} · www.travelian.pk", ADDRESS,
         "Please quote your booking reference in every message." if audience == "customer" else "Internal notification for Travelian staff.",
     ]
     return "\n".join([status.upper(), "", *lines, *footer]) + "\n"
@@ -386,7 +398,7 @@ def _fallback_text(booking: Booking) -> str:
 def _whatsapp(reference: str) -> str:
     from urllib.parse import quote
 
-    return f"{WHATSAPP}?text={quote(f'Hello Travelian, I have a question about booking {reference}.')}"
+    return f"{contact().whatsapp_url}?text={quote(f'Hello Travelian, I have a question about booking {reference}.')}"
 
 
 # ---------- customer templates ----------
@@ -453,16 +465,16 @@ def transfer_instructions(booking: Booking, accounts: list[Account], kind: str =
             + _p("", margin="0 0 10px")
             + _section_title("How your ticket is issued")
             + _steps([("Send the payment:", f"{_e(amount)} by {method}, with <strong>{_e(booking.reference)}</strong> as the reference."),
-                      ("Send the receipt:", f"reply to this email or WhatsApp it to <strong>{PHONE}</strong>."),
+                      ("Send the receipt:", f"reply to this email or WhatsApp it to <strong>{_e(contact().whatsapp)}</strong>."),
                       ("Get your e-ticket:", "once our team confirms the payment, we issue your ticket and email it to you.")])
-            + _button("Send receipt on WhatsApp", f"{WHATSAPP}?text={_e('Payment receipt for booking ' + booking.reference)}", TEAL)
+            + _button("Send receipt on WhatsApp", f"{contact().whatsapp_url}?text={_e('Payment receipt for booking ' + booking.reference)}", TEAL)
             + _p(f'<a href="{_e(_manage(booking))}" style="color:{BLUE};">View my booking</a>', size=14, margin="-10px 0 18px"))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Your seats are on hold. Send {amount} by {method} before the hold ends, then send us the receipt."]
                  + ([f"Pay before: {pkt(expires)} ({utc(expires)})"] if expires else [])
                  + _text_accounts(accounts, booking.reference, amount, "bank" if kind == "bank" else "jazzcash") + [""]
                  + _text_summary(booking, f"On hold, awaiting {method}")
                  + ["", "HOW YOUR TICKET IS ISSUED", f"1. Send {amount} by {method} with {booking.reference} as the reference.",
-                    f"2. Send the receipt: reply to this email or WhatsApp {PHONE}.", "3. Once we confirm the payment, we issue and email your e-ticket.",
+                    f"2. Send the receipt: reply to this email or WhatsApp {contact().whatsapp}.", "3. Once we confirm the payment, we issue and email your e-ticket.",
                     "", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Pay {amount} by {method} for booking {booking.reference}", _layout(
         reference=booking.reference, status=status, tone="waiting", preheader=preheader, body=body), text, preheader)
@@ -518,11 +530,11 @@ def issuance_pending(booking: Booking) -> Email:
                  "will email your e-ticket as soon as it's ready. You don't need to do anything.")
             + _summary(booking, "Paid, ticket being issued", "info", total_label="Total paid")
             + _p("", margin="0 0 10px")
-            + _p(f"If you travel within 24 hours, call or WhatsApp us on <strong>{PHONE}</strong>.", size=14)
+            + _p(f"If you travel within 24 hours, {_call_or_whatsapp(" us on ", bold=True)}.", size=14)
             + _button("View my booking", _manage(booking)) + _fallback(booking))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", "Your payment is received and safe. Issuing your ticket is taking a little longer than usual;",
                           "our team will email your e-ticket as soon as it's ready. You don't need to do anything.", ""]
-                 + _text_summary(booking, "Paid, ticket being issued") + ["", f"Travelling within 24 hours? Call or WhatsApp {PHONE}.",
+                 + _text_summary(booking, "Paid, ticket being issued") + ["", f"Travelling within 24 hours? {_call_or_whatsapp(" ", capital=True)}.",
                                                                         f"View my booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"We're issuing your ticket: booking {booking.reference}", _layout(
         reference=booking.reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
@@ -544,12 +556,12 @@ def paid_not_ticketed(booking: Booking) -> Email:
             + _summary(booking, "Paid, not ticketed", "urgent", total_label="Total paid")
             + _p("", margin="0 0 10px")
             + _p("Reply to this email or message us on WhatsApp with your choice. A Travelian agent will also call you.", size=14)
-            + _button("Message us on WhatsApp", f"{WHATSAPP}?text={_e('Booking ' + booking.reference + ': refund or rebook')}", TEAL)
+            + _button("Message us on WhatsApp", f"{contact().whatsapp_url}?text={_e('Booking ' + booking.reference + ': refund or rebook')}", TEAL)
             + _p(f'<a href="{_e(_manage(booking))}" style="color:{BLUE};">View my booking</a>', size=14, margin="-10px 0 18px"))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"We received your payment of {paid}, but the airline released the seats before we could issue the ticket.",
                           "Your money is safe. Choose what happens next:", f"1. Full refund: we return {paid} to the way you paid.",
                           "2. New booking: we find you seats; any fare difference is agreed with you first.", ""]
-                 + _text_summary(booking, "Paid, not ticketed") + ["", f"Reply to this email or WhatsApp {PHONE} with your choice.",
+                 + _text_summary(booking, "Paid, not ticketed") + ["", f"Reply to this email or WhatsApp {contact().whatsapp} with your choice.",
                                                                  f"View my booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Booking {booking.reference}: choose a refund or a new booking", _layout(
         reference=booking.reference, status=status, tone="urgent", preheader=preheader, body=body), text, preheader)
@@ -616,7 +628,24 @@ def contact_changed(reference: str, changed: list[str]) -> Email:
         reference=reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
 
 
+def journey_reminder(reference: str, message: str) -> Email:
+    """A safe journey message before the flight (System > Settings). The text is staff's own, escaped here."""
+    status = "Safe journey"
+    preheader = f"Your flight is coming up. Booking {reference}."
+    body = _heading("Have a safe journey") + "".join(_p(_e(part).replace("\n", "<br>")) for part in message.split("\n\n") if part.strip())
+    text = _text(status, reference=reference, lines=message.split("\n"))
+    return Email(f"Safe journey: booking {reference}", _layout(
+        reference=reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
+
+
 # ---------- staff templates ----------
+
+def test_email() -> Email:
+    """System > Settings > Send test."""
+    status, message = "Test email", "This is a test from System > Settings. Staff alerts arrive at this address."
+    return Email("Travelian: test email", _layout(reference="", status=status, tone="info", preheader=message, body=_heading(status) + _p(message),
+                                                  audience="staff"), _text(status, lines=[message], audience="staff"), message)
+
 
 def _admin_link(reference: str) -> str:
     return f"{_site()}/admin/bookings/{reference}/payments"

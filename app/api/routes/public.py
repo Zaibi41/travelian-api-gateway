@@ -14,6 +14,7 @@ from fastapi import APIRouter, Header, Path, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.routes.site import Branding
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import RequiredDocument
 from app.services import public_booking as service
@@ -233,14 +234,20 @@ async def payment_qr(request: Request, account_id: Annotated[str, Path(max_lengt
 
 class SiteConfig(BaseModel):
     umrah_enabled: bool = Field(description="Show Umrah anywhere on the site (D39). Off: every Umrah entry point and URL is hidden.")
+    branding: Branding | None = None
 
 
-@router.get("/site-config", response_model=SiteConfig)
+@router.get("/site-config", response_model=SiteConfig, response_model_exclude_none=True)
 async def site_config() -> SiteConfig:
     """Switches the website reads at load time, so they change with a server setting and no rebuild."""
+    from app.api.routes import site
     from app.core.config import settings
 
-    return SiteConfig(umrah_enabled=settings.umrah_enabled)
+    try:
+        current = await run_in_threadpool(site.branding)
+    except Exception:  # noqa: BLE001 - branding is optional: the website then shows its built-in logo and contact details
+        current = None
+    return SiteConfig(umrah_enabled=settings.umrah_enabled, branding=current)
 
 
 @router.post("/bookings/{reference}/payments/jazzcash", include_in_schema=False)

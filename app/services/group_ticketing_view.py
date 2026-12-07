@@ -21,6 +21,7 @@ from app.core.field_visibility import FieldVisibility
 from app.schemas.group_ticketing import GroupInventory, GroupSource, GroupTicket
 from app.services import group_terms, supplier_logos
 from app.services.baggage import Baggage, from_group
+from app.services import suppliers
 from app.services.group_ticketing import group_ticket_id, stock_label
 
 from uuid import NAMESPACE_URL, uuid5
@@ -77,7 +78,10 @@ class GroupTicketView(BaseModel):
     ticket_type: str | int | None = None
     legs: list[GroupLegView] = Field(default_factory=list, description="Every flight, outbound then return.")
     selling_price: GroupMoney | None = Field(None, description="Per adult: listing price + markup (0 when none is set). Omitted only when the provider sent no usable price.")
+    public_label: str | None = Field(None, description="The collection name set for this group supplier (Integrations). Never the supplier's name.")
+    category: str | None = Field(None, description="The category set for this group supplier (Integrations), e.g. Umrah.")
     stock: Literal["supplier", "owned"] = Field("supplier", description="Supplier stock or Travelian-owned stock. Never names the supplier.")
+    needs_passport_issue_date: bool | None = Field(None, description="Sent (true) when a hold on this fare needs every traveler's passport issue date.")
     can_hold: bool = Field(False, description="Whether Hold seats can be used on this fare: its source holds seats and it has a price.")
     hold_unavailable_reason: str | None = Field(None, description="Why Hold seats is off for this fare, when it is.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
@@ -113,16 +117,30 @@ def supplier_cost(ticket: GroupTicket) -> GroupMoney | None:
     return GroupMoney(amount_minor=int((amount * 100).quantize(Decimal("1"), ROUND_HALF_UP)), currency=currency)
 
 
-def selling_price(cost: GroupMoney | None) -> GroupMoney | None:
-    """Listing price + percent + fixed, rounded up to a whole unit. An unset markup counts as 0.
-    None only when there is no listing price."""
+def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, channel: str = "b2c") -> GroupMoney | None:
+    """Listing price + percent + fixed, rounded up to a whole unit, then the pricing rule for the ticket's supplier, airline
+    and channel (Rs per passenger, may be negative). An unset markup counts as 0. None when there is no listing price, or a
+    rule would leave nothing to pay."""
     if cost is None:
         return None
     percent = settings.group_ticketing_markup_percent or Decimal("0")
     fixed = settings.group_ticketing_markup_fixed_minor or 0
     raw = Decimal(cost.amount_minor) * (1 + percent / 100) + fixed
     whole = (raw / 100).quantize(Decimal("1"), ROUND_CEILING) * 100
-    return GroupMoney(amount_minor=int(whole), currency=cost.currency)
+    amount = int(whole) + (pricing_rule(ticket, cost.currency, channel) if ticket is not None else 0)
+    return GroupMoney(amount_minor=amount, currency=cost.currency) if amount > 0 else None
+
+
+_FLIGHT_AIRLINE = re.compile(r"^\s*([A-Z][A-Z0-9]|[0-9][A-Z])[\s-]*\d", re.IGNORECASE)
+
+
+def pricing_rule(ticket: GroupTicket, currency: str, channel: str) -> int:
+    """The pricing rule's amount per passenger for a group ticket (0 when none applies)."""
+    from app.services import flight_pricing_rules
+
+    first = next((leg for leg in _legs(ticket) if leg.direction == "outbound"), None)
+    match = _FLIGHT_AIRLINE.match(str((first.flight_number if first else None) or ""))
+    return flight_pricing_rules.adjustment(ticket.vendor, None, match.group(1).upper() if match else None, currency, product="groups", channel=channel)
 
 
 def _kilos(value: str | int | None) -> Decimal | None:
@@ -175,7 +193,7 @@ def ticket_source(ticket: GroupTicket) -> GroupSource | None:
     return GroupSource.of(ticket.vendor, ticket.pnr, ticket.supplier_group_id, ticket.supplier_ticket_id)
 
 
-def ticket_view(ticket: GroupTicket, visibility: FieldVisibility) -> GroupTicketView:
+def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str = "b2c") -> GroupTicketView:
     cost = supplier_cost(ticket)
     legs = _legs(ticket)
     first = next((leg for leg in legs if leg.direction == "outbound"), legs[0] if legs else None)
@@ -187,11 +205,12 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility) -> GroupTicket
         remaining=ticket.remaining, baggage=ticket.baggage, hand_carry=ticket.hand_carry,
         baggage_label=group_baggage(ticket.baggage, ticket.hand_carry).short(), baggage_detail=group_baggage(ticket.baggage, ticket.hand_carry).detail(),
         meal=meal_text(ticket.meal) or (first.meal if first else None),
-        ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost),
-        stock=stock_label(ticket.vendor),
+        ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost, ticket, channel),
+        stock=stock_label(ticket.vendor), **suppliers.group_labels(ticket.vendor),
     )
     view.hold_unavailable_reason = hold_unavailable_reason(ticket.vendor, view.selling_price, visibility)
     view.can_hold = view.hold_unavailable_reason is None
+    view.needs_passport_issue_date = True if ticket.vendor in NEEDS_PASSPORT_ISSUE_DATE else None
     if visibility.supplier_names:
         view.supplier, view.pnr = ticket.vendor, ticket.pnr
         view.group_source = ticket_source(ticket)
@@ -207,6 +226,8 @@ NO_HOLD_PROVIDER = "Holding isn't available for this provider"
 # detail) has no hold, release or cancel call. Names the supplier, so only for viewers with
 # the supplier names permission; everyone else gets NO_HOLD_PROVIDER.
 NO_HOLD_API = {"dhillu_sahi": "Dhillu & Sahi has no hold API", "al_haider": "Holding is not wired for Al Haider yet"}
+#: Suppliers whose hold refuses a passport without its issue date.
+NEEDS_PASSPORT_ISSUE_DATE = {"al_ayyan"}
 NO_PRICE = "The provider sent no price for this fare"
 
 
@@ -223,12 +244,12 @@ def hold_unavailable_reason(vendor: str, price: GroupMoney | None, visibility: F
     return None
 
 
-def inventory_view(groups: list[GroupInventory], visibility: FieldVisibility) -> GroupInventoryView:
+def inventory_view(groups: list[GroupInventory], visibility: FieldVisibility, channel: str = "b2c") -> GroupInventoryView:
     return GroupInventoryView(data=[
         GroupView(
             id=str(uuid5(NAMESPACE_URL, f"travelian:group-ticketing:{group.vendor}:{group.id}")),
             sector=group.sector, airline=group.airline, logo_url=supplier_logos.register(group.airline_logo, group.airline),
-            tickets=[ticket_view(ticket, visibility) for ticket in group.tickets],
+            tickets=[ticket_view(ticket, visibility, channel) for ticket in group.tickets],
         )
         for group in groups
     ])
