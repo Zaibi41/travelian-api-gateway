@@ -265,3 +265,40 @@ echo "Deployment successful"
 echo "Release: $RELEASE_ID"
 echo "Health: OK"
 echo "============================================"
+
+# ------------------------------------------------------------
+# 11. Remove old releases
+# ------------------------------------------------------------
+# Each release holds its own .venv (~210 MB). On 8 December 2026 130 of them filled the
+# 38 GB disk (shared with PostgreSQL) and a deployment failed with "No space left on
+# device". Keep the live release and the KEEP_RELEASES newest earlier successful ones
+# (rollback.sh targets); remove the rest, failed attempts included. Best effort: a
+# failure here never fails the deployment.
+
+KEEP_RELEASES="${KEEP_RELEASES:-4}"
+
+prune_releases() {
+    local live kept=0 name path
+
+    live="$(readlink -f "$CURRENT")" || return 0
+    [[ -d "$live" ]] || return 0
+
+    while IFS= read -r name; do
+        path="$RELEASES_DIR/$name"
+
+        [[ "$name" =~ ^[a-f0-9]{40}(-[0-9]+-[0-9]+)?$ ]] || continue
+        [[ -d "$path" && ! -L "$path" ]] || continue
+        [[ "$path" == "$live" ]] && continue
+
+        if [[ -f "$path/.deployment-success" ]] && (( kept < KEEP_RELEASES )); then
+            kept=$((kept + 1))
+            continue
+        fi
+
+        echo "Removing old release: $name"
+        rm -rf -- "$path"
+    done < <(ls -1t -- "$RELEASES_DIR")
+}
+
+prune_releases || echo "WARNING: Old releases could not all be removed."
+df -h "$APP_DIR" | tail -1 || true
