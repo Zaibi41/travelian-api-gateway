@@ -2,7 +2,7 @@
 
 Contract: Agent API Integration Documentation (Test), read live on 2 December 2026. The API key goes in `X-Api-Token` (the
 document's `x-api-key` is refused). POST /api/AgentApi/Authenticate/Login {username, password} -> {AccessToken, ExpiresIn
-(seconds), RefreshToken, ...}; POST /api/AgentApi/SearchGroups {fromDate, toDate, flexible} -> {"Results": [{BookingId, Name,
+(seconds), RefreshToken, ...}; POST /api/AgentApi/RefreshToken {refreshToken} -> the same three; POST /api/AgentApi/SearchGroups {fromDate, toDate, flexible} -> {"Results": [{BookingId, Name,
 AirLineName, AirLineCode ("F3"), DepartureDate, ArrivalDate, SalePrice (rupees, per adult), DepartureAirportCode,
 ArrivalAirportCode, RouteCodes, Luggage ("25+07": checked + hand carry), MealNote, AvailableSeats, Routes: [{Order, FlightNo,
 DepartureAirportCode, ArrivalAirportCode, DepartureDate, DepartureTime, ArrivalDate, ArrivalTime, ...}]}]}.
@@ -14,7 +14,8 @@ Credentials and tokens are never logged or returned.
 from __future__ import annotations
 
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import httpx
@@ -28,8 +29,10 @@ from app.vendors.group_ticketing.skypass.inventory import split_baggage
 NAME = "al_ayyan"
 #: How far ahead groups are searched.
 SEARCH_DAYS = 365
+#: Al Ayyan's dates and times are Pakistan time.
+SUPPLIER_TIME_ZONE = ZoneInfo("Asia/Karachi")
 
-_token: tuple[str, float] | None = None  # (access token, when to stop using it: time.monotonic())
+_token: tuple[str, float, str | None] | None = None  # (access token, when to stop using it: time.monotonic(), refresh token)
 
 
 class AlAyyanError(RuntimeError):
@@ -103,12 +106,35 @@ def _flight_number(route: AlAyyanRoute) -> str | None:
     return (route.FlightNo or "").replace("-", "").replace(" ", "").upper() or None
 
 
+def _departed(routes: list[AlAyyanRoute], group_day: str | None, now: datetime) -> bool:
+    """True once the first flight has left (Pakistan time). SearchGroups keeps listing a group after it departs: on
+    8 December 2026 it still listed a 7 December 10:35 flight. Without a time, the group is kept for its whole day."""
+    first = routes[0] if routes else None
+    day = _day(first.DepartureDate) if first else None
+    day = day or _day(group_day)
+    clock = _clock(first.DepartureTime) if first else None
+    if not day:
+        return False
+    try:
+        departs = datetime.strptime(f"{day} {clock or '23:59'}", "%Y-%m-%d %H:%M").replace(tzinfo=SUPPLIER_TIME_ZONE)
+    except ValueError:
+        return False
+    return departs <= now
+
+
+def _now() -> datetime:
+    return datetime.now(SUPPLIER_TIME_ZONE)
+
+
 def normalize(rows: list[dict[str, Any]]) -> list[GroupInventory]:
+    now = _now()
     groups = []
     for row in rows:
         group = AlAyyanGroup.model_validate(row)
         checked, hand = split_baggage(group.Luggage)
         routes = sorted(group.Routes, key=lambda route: route.Order or 0)
+        if _departed(routes, group.DepartureDate, now):
+            continue
         legs = [GroupLeg(
             direction="outbound", flight_number=_flight_number(route), origin=_code(route.DepartureAirportCode),
             destination=_code(route.ArrivalAirportCode), departure_date=_day(route.DepartureDate), departure_time=_clock(route.DepartureTime),
@@ -145,19 +171,34 @@ async def _post(client: httpx.AsyncClient, path: str, body: dict, operation: str
         raise AlAyyanError(f"Al Ayyan {operation} request failed") from exc
 
 
+def _keep(payload: Any, operation: str) -> str:
+    """Keeps the access token (used for half its life) and the refresh token from a login or refresh answer."""
+    global _token
+    token = payload.get("AccessToken") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or not token.strip():
+        raise AlAyyanError(f"Al Ayyan {operation} response did not include an access token", error_code="invalid_response")
+    seconds = payload.get("ExpiresIn")
+    seconds = seconds if isinstance(seconds, int) and not isinstance(seconds, bool) and seconds > 0 else 0
+    refresh = payload.get("RefreshToken")
+    _token = (token, time.monotonic() + seconds / 2, refresh if isinstance(refresh, str) and refresh.strip() else None)  # well before it ends
+    return token
+
+
 async def _access_token(client: httpx.AsyncClient, fresh: bool = False) -> str:
+    """The kept token; when it has ended, RefreshToken (read live 8 December 2026: {AccessToken, ExpiresIn, RefreshToken}),
+    and a new login if that fails. `fresh` always logs in again."""
     global _token
     if not fresh and _token and _token[1] > time.monotonic():
         return _token[0]
+    refresh = _token[2] if _token and not fresh else None
     _token = None
+    if refresh:
+        try:
+            return _keep(await _post(client, "RefreshToken", {"refreshToken": refresh}, "token refresh"), "token refresh")
+        except AlAyyanError:
+            pass  # log in again
     payload = await _post(client, "Authenticate/Login", {"username": settings.al_ayyan_username, "password": _secret(settings.al_ayyan_password)}, "login")
-    token = payload.get("AccessToken") if isinstance(payload, dict) else None
-    if not isinstance(token, str) or not token.strip():
-        raise AlAyyanError("Al Ayyan login response did not include an access token", error_code="invalid_response")
-    seconds = payload.get("ExpiresIn")
-    seconds = seconds if isinstance(seconds, int) and not isinstance(seconds, bool) and seconds > 0 else 0
-    _token = (token, time.monotonic() + seconds / 2)  # well before it ends
-    return token
+    return _keep(payload, "login")
 
 
 async def fetch_inventory(transport: httpx.AsyncBaseTransport | None = None) -> list[GroupInventory]:
