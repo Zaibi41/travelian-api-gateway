@@ -12408,6 +12408,24 @@
         "title": "PaymentShortfall",
         "type": "object"
       },
+      "PictureUploadRequest": {
+        "properties": {
+          "content_type": {
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "title": "Content Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_type"
+        ],
+        "title": "PictureUploadRequest",
+        "type": "object"
+      },
       "ProductResults": {
         "description": "One product's share of the business results (same rules, same filters).",
         "properties": {
@@ -29461,6 +29479,56 @@
         "summary": "List Suppliers",
         "tags": [
           "admin flight pricing"
+        ]
+      }
+    },
+    "/v1/admin/me/picture-upload": {
+      "post": {
+        "description": "A one-time S3 upload for the signed-in user's own profile picture (PNG, JPEG or WebP, 2 MB at most). Any back-office\nuser. The picture is public (a random name under site/profile/); the browser then saves `public_url` on the user's own\nsign-in account, as it does for the name.",
+        "operationId": "sign_profile_picture_v1_admin_me_picture_upload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PictureUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedUploadView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "S3 not set up."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sign Profile Picture",
+        "tags": [
+          "admin uploads"
         ]
       }
     },

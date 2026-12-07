@@ -171,3 +171,32 @@ def test_site_logo_route_saves_only_an_uploaded_logo_key():
     with patch.object(admin_uploads, "site_assets", lambda: {"site_logo": "https://assets.example/site/abc.png"}), \
          patch.object(public_booking, "bank_accounts", lambda: []):
         assert client.get("/v1/public/payment-methods").json()["logo_url"] == "https://assets.example/site/abc.png"
+
+
+# ---------- own profile picture (Edit profile, 8 Dec 2026) ----------
+
+def test_any_back_office_user_can_sign_an_upload_for_their_own_picture(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.core.field_visibility import NONE, BackOfficeUser, require_back_office
+    from app.main import app
+
+    for name, value in {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLEEXAMPLE", "AWS_SECRET_ACCESS_KEY": "dummy", "AWS_CONFIG_FILE": "/dev/null",
+                        "AWS_SHARED_CREDENTIALS_FILE": "/dev/null"}.items():
+        monkeypatch.setenv(name, value)
+    client = TestClient(app)
+    assert client.post("/v1/admin/me/picture-upload", json={"content_type": "image/png"}).status_code in (401, 503)  # no sign-in, no upload
+    app.dependency_overrides[require_back_office] = lambda: BackOfficeUser("u9", "staff", NONE)
+    try:
+        with patch.object(settings, "assets_bucket", "travelian-assets-test"), patch.object(settings, "assets_region", "ap-southeast-1"), \
+             patch.object(settings, "assets_public_base_url", "https://assets.example"):
+            answer = client.post("/v1/admin/me/picture-upload", json={"content_type": "image/webp"})
+            assert answer.status_code == 200
+            body = answer.json()
+            assert body["asset_key"].startswith("site/profile/") and body["asset_key"].endswith(".webp")
+            assert body["public_url"] == f"https://assets.example/{body['asset_key']}" and body["max_bytes"] == 2 * 1024 * 1024
+            assert client.post("/v1/admin/me/picture-upload", json={"content_type": "image/svg+xml"}).status_code == 422
+        with patch.object(settings, "assets_bucket", None):
+            assert client.post("/v1/admin/me/picture-upload", json={"content_type": "image/png"}).status_code == 503
+    finally:
+        app.dependency_overrides.clear()
