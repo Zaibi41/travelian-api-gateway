@@ -50,7 +50,7 @@ from app.schemas.hotels import HotelMoney
 from app.services import hotel_search, notifications, suppliers
 from app.services import hotel_voucher_pdf, hotelbeds_hotels
 from app.vendors.hotels.hotelbeds import normalize as hb_normalize
-from app.vendors.hotels.hotelbeds.client import HotelbedsClient, HotelbedsError, HotelbedsNotConfigured
+from app.vendors.hotels.hotelbeds.client import HotelbedsClient, HotelbedsError, HotelbedsNotConfigured, HotelbedsWritesDisabled
 from app.vendors.hotels.hotelbeds.client import configured_client as hotelbeds_client
 from app.vendors.hotels.ratehawk import normalize
 from app.vendors.hotels.ratehawk.client import Download
@@ -557,14 +557,19 @@ async def voucher(reference: str, client_factory=None):
 
 # ---------- website ----------
 
-def public_card_on() -> bool:
-    return bool(settings.public_hotel_booking_enabled)
+def public_card_on(quote_id: str | None = None) -> bool:
+    """Website card payment for hotels. With a quote: also only when its supplier's booking is switched on here, so a card
+    is never charged for a stay the gateway can't book (Hotelbeds has its own HOTELBEDS_WRITE_ENABLED)."""
+    if not settings.public_hotel_booking_enabled:
+        return False
+    quote = _quotes.get(quote_id) if quote_id else None
+    return quote is None or quote.supplier != "hotelbeds" or writes_enabled("hotelbeds")
 
 
 async def website_book(request: HotelBookRequest, viewer: BackOfficeUser, card_allowed: bool) -> tuple[str, str]:
     """A website booking: card on -> pending payment (booked after the verified payment); otherwise a request. (reference, status)."""
     quote = _checked(request, viewer)
-    pay = public_card_on() and card_allowed
+    pay = public_card_on(quote.id) and card_allowed
     status = "pending_payment" if pay else "requested"
     reference = await run_in_threadpool(lambda: store.create(
         status=status, currency="PKR", total_minor=quote.price.selling_minor, cost_minor=quote.price.cost_minor, actor_user_id=None,
@@ -606,6 +611,10 @@ async def _hotelbeds_book(stored: store.StoredStay, actor: str | None, client: H
     try:
         client = client or hotelbeds_client()
         answer = await client.book(payload)
+    except (HotelbedsNotConfigured, HotelbedsWritesDisabled) as error:
+        # Never sent to Hotelbeds: certainly not booked (a paid website booking alerts staff).
+        logger.warning("Hotelbeds booking not sent", extra={"reference": reference, "error_code": error.error_code})
+        return await _failed(reference, actor, error.error_code, paid)
     except HotelbedsError as error:
         logger.warning("Hotelbeds booking not placed", extra={"reference": reference, "error_code": error.error_code})
         if error.error_code in ("timeout", "upstream_error", "invalid_response") or error.status is None or error.status >= 500:
@@ -630,6 +639,13 @@ async def _hotelbeds_result(stored: store.StoredStay, actor: str | None, booking
         await run_in_threadpool(lambda: store.set_result(reference, booking_status="confirmed", issuance_status="issued", supplier_status="ok",
                                                          actor=actor, action="hotel_booking_confirmed", details=details,
                                                          supplier_order_id=supplier_reference))
+        if "supplier_total_higher" in details:
+            # Already booked at Hotelbeds: staff decide whether to keep it or cancel it (Super Admin cancel).
+            await notifications.booking_event(
+                "supplier_price_higher", reference=reference, passenger=_lead(stored), route=stored.stay.hotel_name, fare_minor=stored.total_minor,
+                currency=stored.currency, pnr=supplier_reference, hold_expires_at=None,
+                note=f"Hotelbeds confirmed this stay at {booking.get('currency') or stored.stay.supplier_currency} {details['supplier_total_higher']}, "
+                     f"more than the quoted {stored.stay.supplier_amount}. Check the cost; keep it or cancel it at Hotelbeds.")
         return "confirmed"
     if status in ("CANCELLED", "REJECTED"):
         return await _failed(reference, actor, status.lower(), paid)

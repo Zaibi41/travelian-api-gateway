@@ -107,6 +107,7 @@ async def booking_event(kind: str, *, reference: str, passenger: str | None, rou
         "paid_not_ticketed": "Paid, not ticketed: refund or rebook",
         "payment_slip_uploaded": "Payment slip uploaded: check and confirm",
         "possible_double_booking": "Possible double booking: check before taking payment",
+        "supplier_price_higher": "Booked at a higher supplier price: check the cost",
     }
     title = f"{titles.get(kind, 'Booking')}: {reference}"
     details = {"reference": reference, "passenger": passenger, "route": route, "fare": _money(fare_minor, currency),

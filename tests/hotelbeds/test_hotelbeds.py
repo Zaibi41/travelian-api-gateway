@@ -326,3 +326,34 @@ def test_voucher_is_travelians_pdf_with_the_payable_line(setup):
     for wanted in ("Desert Rose Hotel", "Sheikh Zayed Road 1", "102-4352345", view.reference, "Ali Khan", "Sara Khan", "Bed And Breakfast",
                    "Tourism fee payable at the hotel.", "Payable by HOTELBEDS DMCC", "VAT: 100000000000003", "+97140000000"):
         assert wanted in text, wanted
+
+
+# ---------- safety (security review) ----------
+
+def test_a_higher_confirmed_price_alerts_staff(setup):
+    fake = FakeHotelbeds(book=booked(net="130.00"))
+    q = quote(fake)
+    view = asyncio.run(hotel_bookings.staff_book(book_request(q), STAFF, client_factory=fake.client))
+    assert view.status == "confirmed"
+    alert = hotel_bookings.notifications.booking_event.await_args
+    assert alert.args[0] == "supplier_price_higher" and "130.00" in alert.kwargs["note"]
+
+
+def test_a_paid_booking_that_cant_be_sent_fails_and_alerts_staff(setup):
+    fake = FakeHotelbeds(book=booked())
+    view = run_search(fake, hotel_bookings.BackOfficeUser("website", "website", NONE))
+    rate = view.hotels[0].rates[0]
+    website = BackOfficeUser("website", "website", NONE)
+    q = asyncio.run(hotel_bookings.price_check(hotel_bookings.HotelPriceCheckRequest(search_id=view.search_id, rate_id=rate.id), website,
+                                               client_factory=fake.client))
+    with patch.object(settings, "public_hotel_booking_enabled", True):
+        assert hotel_bookings.public_card_on(q.quote_id) is True
+        with patch.object(settings, "hotelbeds_write_enabled", False):
+            assert hotel_bookings.public_card_on(q.quote_id) is False  # no card charge for a stay that can't be booked
+        reference, status = asyncio.run(hotel_bookings.website_book(book_request(q), website, True))
+    assert status == "pending_payment"
+    setup.rows[reference]["booking_status"] = "payment_received"
+    with patch.object(settings, "hotelbeds_write_enabled", False):
+        outcome = asyncio.run(hotel_bookings.book_at_supplier(reference, None, hotel_bookings.PAID_STATUSES, paid=True))
+    assert outcome == "failed" and setup.rows[reference]["booking_status"] == "paid_not_ticketed"
+    assert hotel_bookings.notifications.booking_event.await_args.args[0] == "paid_not_issued"
