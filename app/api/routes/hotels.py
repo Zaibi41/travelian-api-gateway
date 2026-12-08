@@ -7,10 +7,12 @@ price for everyone; provider name and supplier cost only with permission; suppli
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 
-from app.core.field_visibility import BackOfficeUser, require_search_viewer
+from app.core.field_visibility import BackOfficeUser, require_back_office, require_search_viewer
 from app.schemas.hotels import DestinationSuggestRequest, DestinationSuggestView, HotelSearchRequest, HotelSearchView
-from app.services import hotel_search
+from app.services import hotel_bookings, hotel_search
+from app.services.hotel_bookings import HotelBookingView, HotelBookRequest, HotelPriceCheckRequest, HotelQuoteView
 
 router = APIRouter(
     prefix="/hotels",
@@ -36,3 +38,34 @@ async def suggest_destinations(request: DestinationSuggestRequest, viewer: Viewe
 async def search_hotels(request: HotelSearchRequest, viewer: Viewer) -> HotelSearchView:
     """Hotels with their rates, cheapest first. Rate IDs stay valid for 15 minutes, for the user who searched."""
     return await hotel_search.search(request, viewer)
+
+
+def _error(error: hotel_bookings.HotelBookingError) -> JSONResponse:
+    return JSONResponse({"detail": error.message, "code": error.code}, status_code=error.status)
+
+
+@router.post(
+    "/price-check", response_model=HotelQuoteView, response_model_exclude_none=True,
+    responses={404: {"description": "Search or rate expired."}, 409: {"description": "Room gone, or no Rs price."},
+               502: {"description": "Supplier failed."}},
+)
+async def price_check(request: HotelPriceCheckRequest, viewer: Viewer):
+    """The final price of one room from a search (gateway#97), before booking. The quote is valid for 30 minutes."""
+    try:
+        return await hotel_bookings.price_check(request, viewer)
+    except hotel_bookings.HotelBookingError as error:
+        return _error(error)
+
+
+@router.post(
+    "/bookings", response_model=HotelBookingView, status_code=201,
+    responses={404: {"description": "Quote expired."}, 409: {"description": "Price changed, or hotel booking is off."},
+               422: {"description": "Guest names don't match the rooms."}},
+)
+async def book_hotel(request: HotelBookRequest, viewer: Annotated[BackOfficeUser, Depends(require_back_office)]):
+    """Book the quoted room at the hotel supplier now, on Travelian's balance (staff). The customer pays Travelian; record
+    it on the booking's Payments tab. status 'processing': the hotel is still confirming; the booking updates itself."""
+    try:
+        return await hotel_bookings.staff_book(request, viewer)
+    except hotel_bookings.HotelBookingError as error:
+        return _error(error)

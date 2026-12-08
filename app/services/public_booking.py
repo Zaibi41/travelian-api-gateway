@@ -318,8 +318,37 @@ class PublicLeg(BaseModel):
     arrival_time: str | None = None
 
 
+class PublicHotelGuest(BaseModel):
+    first_name: str
+    last_name: str
+
+
+class PublicHotelRoom(BaseModel):
+    adults: int
+    children_ages: list[int] = []
+    guests: list[PublicHotelGuest] = []
+
+
+class PublicHotelStay(BaseModel):
+    hotel_name: str
+    star_rating: int | None = None
+    city: str | None = None
+    address: str | None = None
+    check_in: date
+    check_out: date
+    nights: int
+    room_type: str
+    board: str
+    cancellation: str
+    free_cancellation_until: datetime | None = None
+    rooms: list[PublicHotelRoom]
+    voucher_available: bool = Field(False, description="The voucher can be downloaded (GET /v1/public/bookings/{reference}/hotel-voucher).")
+
+
 class PublicBookingView(BaseModel):
     reference: str
+    product: str | None = Field(None, description="flight, group or hotel.")
+    hotel: PublicHotelStay | None = Field(None, description="Hotel bookings: the stay.")
     status: Literal["requested", "held", "confirmed", "issued", "expired", "released", "processing", "unknown", "not_recorded",
                     "paid_not_ticketed"] = Field(description="paid_not_ticketed: paid, and Travelian's team will contact the customer.")
     payment_status: Literal["unpaid", "part_paid", "paid"]
@@ -697,6 +726,50 @@ async def _other_view(row: dict) -> PublicBookingView:
     )
 
 
+HOTEL_CHECKOUT_SECONDS = 2 * 60
+
+
+def hotel_can_pay(row: dict, now: datetime) -> bool:
+    from app.services import hotel_bookings
+
+    expires = row["hold_expires_at"]
+    return (row["booking_status"] == "pending_payment" and row["payment_status"] != "paid" and row["issuance_status"] == "not_issued"
+            and hotel_bookings.public_card_on() and card_allowed(None) and expires is not None
+            and (expires - now).total_seconds() > HOTEL_CHECKOUT_SECONDS)
+
+
+async def _hotel_view(row: dict) -> PublicBookingView:
+    """The guest's view of a website hotel booking: the stay and guests; never the supplier, its order or its price."""
+    from app.db import hotel_bookings as hotel_store
+
+    now = _now()
+    stored = await run_in_threadpool(hotel_store.read, row["reference"])
+    status = lookup_status(row, now)
+    if row["booking_status"] == "paid_not_ticketed":
+        view_status = "paid_not_ticketed"
+    elif status == "issued":
+        view_status = "issued"
+    elif status == "paid":
+        view_status = "processing"
+    else:
+        view_status = {"requested": "requested", "expired": "expired", "cancelled": "released"}.get(status, "held")
+    stay = stored.stay if stored else None
+    hotel = None
+    if stay is not None:
+        hotel = PublicHotelStay(hotel_name=stay.hotel_name, star_rating=stay.star_rating, city=stay.city, address=stay.address,
+                                check_in=stay.check_in, check_out=stay.check_out, nights=stay.nights, room_type=stay.room_name, board=stay.board,
+                                cancellation=stay.cancellation, free_cancellation_until=stay.free_cancellation_until,
+                                rooms=[PublicHotelRoom(**room) for room in stay.rooms], voucher_available=view_status == "issued")
+    return PublicBookingView(
+        reference=row["reference"], product="hotel", hotel=hotel, status=view_status, payment_status=row["payment_status"],  # type: ignore[arg-type]
+        live=row["booking_status"] != "requested", can_pay=view_status == "held" and hotel_can_pay(row, now),
+        total=PublicMoney(amount_minor=row["total_minor"], currency=row["currency"]),
+        paid=PublicMoney(amount_minor=row["paid_minor"], currency=row["currency"]),
+        hold_expires_at=row["hold_expires_at"] if view_status == "held" else None,
+        travelers=[f"{g['first_name']} {g['last_name']}" for room in (stay.rooms if stay else []) for g in room.get("guests", [])],
+    )
+
+
 async def booking_view(reference: str) -> PublicBookingView:
     view, product = await _booking_view(reference)
     return await run_in_threadpool(with_payment_details, view, product)
@@ -725,6 +798,8 @@ def with_payment_details(view: PublicBookingView, product: str) -> PublicBooking
 
 async def _booking_view(reference: str) -> tuple[PublicBookingView, str]:
     row = await run_in_threadpool(public_bookings.summary, reference)
+    if row is not None and row["product"] == "hotel":
+        return await _hotel_view(row), "hotel"
     if row is not None and row["product"] != "group":
         return await _other_view(row), row["product"]
     now = _now()
@@ -907,6 +982,10 @@ async def payfast_result(params: dict[str, str], source: str) -> public_bookings
 
         if outcome.product == "flight":
             flight_payments.start_after_verified_card_payment(outcome.reference)
+    if outcome.status == "paid" and outcome.payment_status == "paid" and outcome.product == "hotel":
+        from app.services import hotel_bookings
+
+        hotel_bookings.start_after_verified_card_payment(outcome.reference)  # the stay is booked only now
     return outcome
 
 
@@ -979,4 +1058,8 @@ async def alfalah_result(params: dict[str, str], source: str) -> public_bookings
 
         if outcome.product == "flight":
             flight_payments.start_after_verified_card_payment(outcome.reference)
+    if outcome.status == "paid" and outcome.payment_status == "paid" and alfalah.production() and outcome.product == "hotel":
+        from app.services import hotel_bookings
+
+        hotel_bookings.start_after_verified_card_payment(outcome.reference)
     return outcome

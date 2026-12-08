@@ -176,6 +176,13 @@ class Settings(BaseSettings):
     ratehawk_language: str = Field("en", pattern=r"^[a-z]{2}$")
     # Calls that change supplier state (booking finish, cancel, order groups, profiles): off by default.
     ratehawk_write_enabled: bool = False
+    # Hotel booking (gateway#97). The server's public IP, sent with each booking (RateHawk asks for the user's IP);
+    # unset: 127.0.0.1. The email RateHawk gets when a booking has no customer email.
+    ratehawk_user_ip: str | None = Field(None, max_length=45)
+    ratehawk_contact_email: str | None = Field(None, max_length=254)
+    # Website hotel booking with card payment: off = website hotel bookings are requests staff follow up.
+    # Turn on only with RateHawk's production key (sandbox bookings are not real stays).
+    public_hotel_booking_enabled: bool = False
     # Hotel selling price = supplier price + this percent. Unset (or empty) counts as 0.
     hotel_markup_percent: Decimal | None = Field(None, ge=0, le=100)
     # Exact portal origins allowed by CORS, e.g. ["http://localhost:8080"].

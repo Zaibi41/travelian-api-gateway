@@ -127,13 +127,17 @@ def test_only_payfast_result_reaches_automatic_issuance():
     callers = []
     for path in pathlib.Path("app").rglob("*.py"):
         text = path.read_text()
-        if "after_verified_card_payment" in text and path.name != "flight_payments.py":
+        if "after_verified_card_payment" in text and path.name not in ("flight_payments.py", "hotel_bookings.py"):  # where they are defined
             callers.append(str(path))
     assert callers == ["app/services/public_booking.py"]
     source = inspect.getsource(public_booking.payfast_result)
     assert "payfast.verify(params)" in source and source.index("payfast.verify(params)") < source.index("start_after_verified_card_payment")
     assert "after_verified_card_payment" not in inspect.getsource(public_booking.request_flight)
     assert "after_verified_card_payment" not in inspect.getsource(public_booking._hold_flight)
+    # Hotels (gateway#97): the stay is booked only from a verified PayFast / Bank Alfalah result too.
+    alfalah = inspect.getsource(public_booking.alfalah_result)
+    assert "alfalah.order_status(order_id)" in alfalah and alfalah.index("alfalah.order_status(order_id)") < alfalah.index("hotel_bookings.start_after")
+    assert source.index("payfast.verify(params)") < source.index("hotel_bookings.start_after")
 
 
 # ---------- after a verified card payment ----------

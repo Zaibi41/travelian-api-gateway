@@ -2453,6 +2453,17 @@
             "description": "Group bookings after full payment: Paid \u2013 awaiting final PNR, Final PNR received, Ticketed.",
             "title": "Group Ticketing Status"
           },
+          "hotel_stay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HotelStayView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hotel bookings: the stay, its guests and its state at the hotel supplier."
+          },
           "itinerary": {
             "anyOf": [
               {
@@ -10040,6 +10051,205 @@
         "title": "HoldView",
         "type": "object"
       },
+      "HotelBookRequest": {
+        "properties": {
+          "confirmed_total": {
+            "$ref": "#/components/schemas/HotelMoney",
+            "description": "The total the user saw on the price check: refused if it changed."
+          },
+          "contact": {
+            "$ref": "#/components/schemas/HotelContact"
+          },
+          "quote_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Quote Id",
+            "type": "string"
+          },
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/HotelRoomGuests"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Rooms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "quote_id",
+          "confirmed_total",
+          "contact",
+          "rooms"
+        ],
+        "title": "HotelBookRequest",
+        "type": "object"
+      },
+      "HotelBookingView": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "status": {
+            "description": "confirmed: booked at the hotel; processing: being confirmed (check again shortly); failed: not booked, nothing charged; requested: a request staff follow up; pending_payment: pay to book.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "status",
+          "message"
+        ],
+        "title": "HotelBookingView",
+        "type": "object"
+      },
+      "HotelContact": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "title": "Email",
+            "type": "string"
+          },
+          "first_name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z .'-]{0,49}$",
+            "title": "First Name",
+            "type": "string"
+          },
+          "last_name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z .'-]{0,49}$",
+            "title": "Last Name",
+            "type": "string"
+          },
+          "phone": {
+            "maxLength": 15,
+            "minLength": 6,
+            "pattern": "^\\d{6,15}$",
+            "title": "Phone",
+            "type": "string"
+          },
+          "phone_code": {
+            "maxLength": 4,
+            "minLength": 1,
+            "pattern": "^\\d{1,4}$",
+            "title": "Phone Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name",
+          "phone_code",
+          "phone",
+          "email"
+        ],
+        "title": "HotelContact",
+        "type": "object"
+      },
+      "HotelExchangeRate": {
+        "properties": {
+          "supplier_prices_in": {
+            "description": "The currency the hotel supplier prices in (RATEHAWK_CURRENCY).",
+            "title": "Supplier Prices In",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "usd_to_pkr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rs for one US dollar, e.g. \"280.50\". None: not set, so hotel rates stay in USD and can't be booked.",
+            "title": "Usd To Pkr"
+          }
+        },
+        "required": [
+          "supplier_prices_in"
+        ],
+        "title": "HotelExchangeRate",
+        "type": "object"
+      },
+      "HotelExchangeRateInput": {
+        "properties": {
+          "usd_to_pkr": {
+            "description": "Rs for one US dollar, up to 4 decimals.",
+            "pattern": "^\\d{1,4}(\\.\\d{1,4})?$",
+            "title": "Usd To Pkr",
+            "type": "string"
+          }
+        },
+        "required": [
+          "usd_to_pkr"
+        ],
+        "title": "HotelExchangeRateInput",
+        "type": "object"
+      },
+      "HotelGuest": {
+        "properties": {
+          "first_name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z .'-]{0,49}$",
+            "title": "First Name",
+            "type": "string"
+          },
+          "last_name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z .'-]{0,49}$",
+            "title": "Last Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
+        "title": "HotelGuest",
+        "type": "object"
+      },
+      "HotelGuestName": {
+        "properties": {
+          "first_name": {
+            "title": "First Name",
+            "type": "string"
+          },
+          "last_name": {
+            "title": "Last Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
+        "title": "HotelGuestName",
+        "type": "object"
+      },
       "HotelMoney": {
         "properties": {
           "amount_minor": {
@@ -10057,6 +10267,28 @@
           "currency"
         ],
         "title": "HotelMoney",
+        "type": "object"
+      },
+      "HotelPriceCheckRequest": {
+        "properties": {
+          "rate_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Rate Id",
+            "type": "string"
+          },
+          "search_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Search Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search_id",
+          "rate_id"
+        ],
+        "title": "HotelPriceCheckRequest",
         "type": "object"
       },
       "HotelProviderStatus": {
@@ -10082,11 +10314,156 @@
         "title": "HotelProviderStatus",
         "type": "object"
       },
+      "HotelQuoteView": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "booking_enabled": {
+            "description": "This viewer can book it now (staff: hotel booking is switched on on this server).",
+            "title": "Booking Enabled",
+            "type": "boolean"
+          },
+          "cancellation": {
+            "title": "Cancellation",
+            "type": "string"
+          },
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "free_cancellation_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Cancellation Until"
+          },
+          "hotel_name": {
+            "title": "Hotel Name",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          },
+          "price_changed": {
+            "description": "The price differs from the search's.",
+            "title": "Price Changed",
+            "type": "boolean"
+          },
+          "quote_id": {
+            "description": "Book with this ID until expires_at.",
+            "title": "Quote Id",
+            "type": "string"
+          },
+          "room_type": {
+            "title": "Room Type",
+            "type": "string"
+          },
+          "rooms": {
+            "description": "Guests per room, as searched. Book with one name per guest.",
+            "items": {
+              "$ref": "#/components/schemas/QuoteRoom"
+            },
+            "title": "Rooms",
+            "type": "array"
+          },
+          "star_rating": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Star Rating"
+          },
+          "supplier_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HotelMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with the cost and margin permission."
+          },
+          "total": {
+            "$ref": "#/components/schemas/HotelMoney",
+            "description": "Selling price for the whole stay, all rooms, in Rs."
+          }
+        },
+        "required": [
+          "quote_id",
+          "expires_at",
+          "hotel_name",
+          "room_type",
+          "board",
+          "check_in",
+          "check_out",
+          "nights",
+          "rooms",
+          "total",
+          "cancellation",
+          "price_changed",
+          "booking_enabled"
+        ],
+        "title": "HotelQuoteView",
+        "type": "object"
+      },
       "HotelRateView": {
         "properties": {
           "board": {
             "title": "Board",
             "type": "string"
+          },
+          "bookable": {
+            "default": true,
+            "description": "False while the rate is in a currency other than Rs (set the USD rate in Settings).",
+            "title": "Bookable",
+            "type": "boolean"
           },
           "cancellation": {
             "enum": [
@@ -10152,6 +10529,25 @@
           "cancellation"
         ],
         "title": "HotelRateView",
+        "type": "object"
+      },
+      "HotelRoomGuests": {
+        "properties": {
+          "guests": {
+            "description": "Adults first, then children, in the searched order.",
+            "items": {
+              "$ref": "#/components/schemas/HotelGuest"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Guests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "guests"
+        ],
+        "title": "HotelRoomGuests",
         "type": "object"
       },
       "HotelSearchRequest": {
@@ -10290,6 +10686,198 @@
           "hotels"
         ],
         "title": "HotelSearchView",
+        "type": "object"
+      },
+      "HotelStayRoom": {
+        "properties": {
+          "adults": {
+            "title": "Adults",
+            "type": "integer"
+          },
+          "children_ages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Children Ages",
+            "type": "array"
+          },
+          "guests": {
+            "items": {
+              "$ref": "#/components/schemas/HotelGuestName"
+            },
+            "title": "Guests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "adults",
+          "guests"
+        ],
+        "title": "HotelStayRoom",
+        "type": "object"
+      },
+      "HotelStayView": {
+        "description": "A hotel booking's stay (gateway#97).",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "can_check_status": {
+            "default": false,
+            "description": "Ask the hotel supplier again (while processing).",
+            "title": "Can Check Status",
+            "type": "boolean"
+          },
+          "cancellation": {
+            "enum": [
+              "free_until",
+              "non_refundable",
+              "charges_apply"
+            ],
+            "title": "Cancellation",
+            "type": "string"
+          },
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The USD to PKR rate used. Cost and margin permission only.",
+            "title": "Exchange Rate"
+          },
+          "free_cancellation_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Cancellation Until"
+          },
+          "hotel_name": {
+            "title": "Hotel Name",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          },
+          "room_type": {
+            "title": "Room Type",
+            "type": "string"
+          },
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/HotelStayRoom"
+            },
+            "title": "Rooms",
+            "type": "array"
+          },
+          "star_rating": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Star Rating"
+          },
+          "state": {
+            "description": "confirmed: booked at the hotel (voucher ready); processing: the hotel is confirming it; failed: not booked; requested: a website request, nothing booked; pending_payment: waiting for the customer's card payment.",
+            "enum": [
+              "confirmed",
+              "processing",
+              "failed",
+              "requested",
+              "pending_payment"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "supplier_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "e.g. \"USD 96.00\". Cost and margin permission only.",
+            "title": "Supplier Amount"
+          },
+          "voucher_available": {
+            "title": "Voucher Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hotel_name",
+          "check_in",
+          "check_out",
+          "nights",
+          "room_type",
+          "board",
+          "cancellation",
+          "rooms",
+          "state",
+          "voucher_available"
+        ],
+        "title": "HotelStayView",
         "type": "object"
       },
       "HotelView": {
@@ -12800,6 +13388,17 @@
             ],
             "title": "Hold Expires At"
           },
+          "hotel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicHotelStay"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hotel bookings: the stay."
+          },
           "legs": {
             "default": [],
             "items": {
@@ -12824,6 +13423,18 @@
             ],
             "title": "Payment Status",
             "type": "string"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "flight, group or hotel.",
+            "title": "Product"
           },
           "reference": {
             "title": "Reference",
@@ -13114,6 +13725,179 @@
         "title": "PublicGroupSearch",
         "type": "object"
       },
+      "PublicHotelGuest": {
+        "properties": {
+          "first_name": {
+            "title": "First Name",
+            "type": "string"
+          },
+          "last_name": {
+            "title": "Last Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name"
+        ],
+        "title": "PublicHotelGuest",
+        "type": "object"
+      },
+      "PublicHotelLookup": {
+        "properties": {
+          "hotel_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Hotel Id",
+            "type": "string"
+          },
+          "search_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Search Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search_id",
+          "hotel_id"
+        ],
+        "title": "PublicHotelLookup",
+        "type": "object"
+      },
+      "PublicHotelRoom": {
+        "properties": {
+          "adults": {
+            "title": "Adults",
+            "type": "integer"
+          },
+          "children_ages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Children Ages",
+            "type": "array"
+          },
+          "guests": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PublicHotelGuest"
+            },
+            "title": "Guests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "adults"
+        ],
+        "title": "PublicHotelRoom",
+        "type": "object"
+      },
+      "PublicHotelStay": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "cancellation": {
+            "title": "Cancellation",
+            "type": "string"
+          },
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "free_cancellation_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Cancellation Until"
+          },
+          "hotel_name": {
+            "title": "Hotel Name",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          },
+          "room_type": {
+            "title": "Room Type",
+            "type": "string"
+          },
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/PublicHotelRoom"
+            },
+            "title": "Rooms",
+            "type": "array"
+          },
+          "star_rating": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Star Rating"
+          },
+          "voucher_available": {
+            "default": false,
+            "description": "The voucher can be downloaded (GET /v1/public/bookings/{reference}/hotel-voucher).",
+            "title": "Voucher Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hotel_name",
+          "check_in",
+          "check_out",
+          "nights",
+          "room_type",
+          "board",
+          "cancellation",
+          "rooms"
+        ],
+        "title": "PublicHotelStay",
+        "type": "object"
+      },
       "PublicLeg": {
         "properties": {
           "arrival_time": {
@@ -13225,6 +14009,27 @@
           "content"
         ],
         "title": "PublicPage",
+        "type": "object"
+      },
+      "QuoteRoom": {
+        "properties": {
+          "adults": {
+            "title": "Adults",
+            "type": "integer"
+          },
+          "children_ages": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Children Ages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "adults"
+        ],
+        "title": "QuoteRoom",
         "type": "object"
       },
       "ReceivableRow": {
@@ -22377,6 +23182,121 @@
           }
         ],
         "summary": "Resend Email",
+        "tags": [
+          "admin bookings"
+        ]
+      }
+    },
+    "/v1/admin/bookings/{booking_id}/hotel-check": {
+      "post": {
+        "description": "Ask the hotel supplier again about a booking it is still confirming. Returns the booking's hotel stay.",
+        "operationId": "hotel_check_v1_admin_bookings__booking_id__hotel_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotelStayView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "404": {
+            "description": "Not a hotel booking."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Check",
+        "tags": [
+          "admin bookings"
+        ]
+      }
+    },
+    "/v1/admin/bookings/{booking_id}/hotel-voucher": {
+      "get": {
+        "description": "The voucher of a confirmed hotel booking, fetched from the hotel supplier when asked (not stored).",
+        "operationId": "hotel_voucher_v1_admin_bookings__booking_id__hotel_voucher_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "The hotel voucher from the hotel supplier."
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "404": {
+            "description": "Not a confirmed hotel booking."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "The supplier didn't send it."
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Voucher",
         "tags": [
           "admin bookings"
         ]
@@ -35029,6 +35949,89 @@
         ]
       }
     },
+    "/v1/admin/system/hotel-exchange-rate": {
+      "get": {
+        "description": "The USD to PKR rate hotel prices are converted with (Rs, rounded up to a whole rupee, plus the hotel markup).",
+        "operationId": "get_hotel_exchange_rate_v1_admin_system_hotel_exchange_rate_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotelExchangeRate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Hotel Exchange Rate",
+        "tags": [
+          "admin system"
+        ]
+      },
+      "put": {
+        "description": "Set the rate. New searches use it at once; prices already checked keep the rate they were checked with. Audited.",
+        "operationId": "save_hotel_exchange_rate_v1_admin_system_hotel_exchange_rate_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HotelExchangeRateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotelExchangeRate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Hotel Exchange Rate",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
     "/v1/admin/system/jobs": {
       "get": {
         "operationId": "list_jobs_v1_admin_system_jobs_get",
@@ -37337,6 +38340,58 @@
         ]
       }
     },
+    "/v1/hotels/bookings": {
+      "post": {
+        "description": "Book the quoted room at the hotel supplier now, on Travelian's balance (staff). The customer pays Travelian; record\nit on the booking's Payments tab. status 'processing': the hotel is still confirming; the booking updates itself.",
+        "operationId": "book_hotel_v1_hotels_bookings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HotelBookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotelBookingView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not search."
+          },
+          "404": {
+            "description": "Quote expired."
+          },
+          "409": {
+            "description": "Price changed, or hotel booking is off."
+          },
+          "422": {
+            "description": "Guest names don't match the rooms."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Book Hotel",
+        "tags": [
+          "hotels"
+        ]
+      }
+    },
     "/v1/hotels/destinations": {
       "post": {
         "description": "Cities, regions and hotels matching the text, for the Destination field.",
@@ -37391,6 +38446,68 @@
           }
         ],
         "summary": "Suggest Destinations",
+        "tags": [
+          "hotels"
+        ]
+      }
+    },
+    "/v1/hotels/price-check": {
+      "post": {
+        "description": "The final price of one room from a search (gateway#97), before booking. The quote is valid for 30 minutes.",
+        "operationId": "price_check_v1_hotels_price_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HotelPriceCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotelQuoteView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not search."
+          },
+          "404": {
+            "description": "Search or rate expired."
+          },
+          "409": {
+            "description": "Room gone, or no Rs price."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "Supplier failed."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Price Check",
         "tags": [
           "hotels"
         ]
@@ -38210,6 +39327,64 @@
         ]
       }
     },
+    "/v1/public/bookings/{reference}/hotel-voucher": {
+      "get": {
+        "description": "The hotel voucher of the guest's confirmed booking.",
+        "operationId": "hotel_voucher_v1_public_bookings__reference__hotel_voucher_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "title": "Reference",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Booking-Token",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "title": "X-Booking-Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not a confirmed hotel booking."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Voucher",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
     "/v1/public/bookings/{reference}/payment-slips": {
       "post": {
         "description": "Save the uploaded slip as \"awaiting check\" and alert staff. The payment counts only after staff confirm it.",
@@ -38971,6 +40146,250 @@
           }
         ],
         "summary": "Search Groups",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/hotels/bookings": {
+      "post": {
+        "description": "Book as a guest. With online payment on, the booking waits for the card payment and the stay is booked only after\nit is verified; otherwise a request is saved and Travelian's team confirms the room and payment.",
+        "operationId": "book_hotel_v1_public_hotels_bookings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HotelBookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicBookingCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Price check expired."
+          },
+          "409": {
+            "description": "Price changed."
+          },
+          "422": {
+            "description": "Check the details."
+          },
+          "429": {
+            "description": "Too many bookings."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Book Hotel",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/hotels/destinations": {
+      "post": {
+        "description": "Cities, regions and hotels matching the text, for the website's Destination field.",
+        "operationId": "hotel_destinations_v1_public_hotels_destinations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DestinationSuggestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many searches."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Destinations",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/hotels/hotel": {
+      "post": {
+        "description": "One hotel from a website search, with its rooms (the hotel page).",
+        "operationId": "hotel_rooms_v1_public_hotels_hotel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicHotelLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The search expired."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Rooms",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/hotels/price-check": {
+      "post": {
+        "description": "The room's final price before the guest's details (the hotel's own price check). Valid for 30 minutes.",
+        "operationId": "hotel_price_check_v1_public_hotels_price_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HotelPriceCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Search expired."
+          },
+          "409": {
+            "description": "Room gone."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Price Check",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/hotels/search": {
+      "post": {
+        "description": "Hotels with their rooms in Rs, cheapest first. Never the supplier's name, cost or IDs. Room IDs stay valid for\n15 minutes (search again after).",
+        "operationId": "search_hotels_v1_public_hotels_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HotelSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many searches."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Search Hotels",
         "tags": [
           "public website"
         ]

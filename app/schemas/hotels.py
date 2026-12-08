@@ -74,6 +74,7 @@ class HotelRateView(BaseModel):
     cancellation: Literal["free_until", "non_refundable", "charges_apply"]
     free_cancellation_until: datetime | None = Field(None, description="Supplier time (UTC), when cancellation is free until then.")
     supplier_cost: HotelMoney | None = Field(None, description="Whole stay. Only with the cost and margin permission.")
+    bookable: bool = Field(True, description="False while the rate is in a currency other than Rs (set the USD rate in Settings).")
 
 
 class HotelView(BaseModel):
