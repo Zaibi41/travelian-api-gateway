@@ -525,7 +525,7 @@ async def hotel_price_check(body: HotelPriceCheckRequest, request: Request):
     except hotel_bookings.HotelBookingError as error:
         return _hotel_error(error)
     return view.model_dump(mode="json", exclude_none=True, exclude={"supplier_cost", "booking_enabled"}) | {
-        "pay_online": hotel_bookings.public_card_on() and service.card_allowed(None) and await service.payfast_on()}
+        "pay_online": hotel_bookings.public_card_on(view.quote_id) and service.card_allowed(None) and await service.payfast_on()}
 
 
 @router.post("/hotels/bookings", response_model=service.PublicBookingCreated, status_code=201,

@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
+from app.vendors.hotels.hotelbeds import client as hotelbeds
 from app.vendors.group_ticketing.al_ayyan.inventory import is_configured as al_ayyan_configured
 from app.vendors.group_ticketing.al_haider.inventory import is_configured as al_haider_configured
 from app.vendors.group_ticketing.dhillu_sahi.inventory import is_configured as dhillu_sahi_configured
@@ -64,6 +65,7 @@ SUPPLIERS: tuple[Supplier, ...] = (
     Supplier("al_haider", "Al Haider", "groups", al_haider_configured, lambda: settings.al_haider_base_url, "AL_HAIDER_ACCESS_TOKEN"),
     Supplier("al_ayyan", "Al Ayyan", "groups", al_ayyan_configured, lambda: settings.al_ayyan_base_url, "group-ticketing/al-ayyan/password"),
     Supplier("ratehawk", "RateHawk", "hotels", _ratehawk_configured, lambda: settings.ratehawk_endpoint, "RATEHAWK_KEY_ID, RATEHAWK_API_KEY"),
+    Supplier("hotelbeds", "Hotelbeds", "hotels", hotelbeds.configured, lambda: settings.hotelbeds_endpoint, "HOTELBEDS_API_KEY, HOTELBEDS_SECRET"),
     Supplier("payfast", "PayFast", "payments", payfast.configured, lambda: settings.payfast_base_url, "payments/payfast/secured-key"),
     Supplier("alfalah", "Bank Alfalah", "payments", alfalah.configured, lambda: settings.alfalah_base_url, "payments/alfalah/merchant-password"),
 )
@@ -117,6 +119,11 @@ async def enabled(code: str) -> bool:
 def on_now(code: str) -> bool:
     """As last read, without asking the database (for plain functions; the paying step itself asks)."""
     return _settings.get(code, {}).get("enabled", True)
+
+
+def stored_now(code: str) -> dict:
+    """A supplier's stored settings as last read, without asking the database."""
+    return dict(_settings.get(code, {}))
 
 
 def group_labels(code: str | None) -> dict[str, str | None]:

@@ -87,6 +87,7 @@ class StoredStay:
     supplier_order_id: str | None
     supplier_status: str | None
     customer: CustomerRecord | None
+    provider: str = "ratehawk"  # ratehawk | hotelbeds (bookings.provider_id)
 
 
 _STAY_COLUMNS = ("hotel_name", "address", "city", "country_code", "star_rating", "check_in", "check_out", "nights", "room_name", "board",
@@ -95,15 +96,15 @@ _STAY_COLUMNS = ("hotel_name", "address", "city", "country_code", "star_rating",
 
 def create(*, status: str, currency: str, total_minor: int, cost_minor: int | None, actor_user_id: str | None, channel: str,
            customer: CustomerRecord, stay: Stay, book_hash: str | None, hold_expires_at: datetime | None, audit_details: dict[str, Any],
-           reference_prefix: str = "TRV-H-", is_test: bool = False) -> str:
+           reference_prefix: str = "TRV-H-", is_test: bool = False, provider: str = "ratehawk") -> str:
     """Insert a hotel booking, its contact and stay in one transaction. Returns the reference."""
     with agencies.application_engine().begin() as connection:
         booking_id, reference = str(uuid4()), new_reference(reference_prefix)
         connection.execute(
             text("INSERT INTO bookings (id, reference, product, provider_id, created_by_user_id, booking_status, payment_status, issuance_status,"
                  " hold_expires_at, currency, total_minor, supplier_cost_minor, channel, is_test)"
-                 " VALUES (:id, :ref, 'hotel', 'ratehawk', :actor, :status, 'unpaid', 'not_issued', :expires, :currency, :total, :cost, :channel, :test)"),
-            {"id": booking_id, "ref": reference, "actor": actor_user_id, "status": status, "expires": hold_expires_at, "currency": currency,
+                 " VALUES (:id, :ref, 'hotel', :provider, :actor, :status, 'unpaid', 'not_issued', :expires, :currency, :total, :cost, :channel, :test)"),
+            {"id": booking_id, "ref": reference, "provider": provider, "actor": actor_user_id, "status": status, "expires": hold_expires_at, "currency": currency,
              "total": total_minor, "cost": cost_minor, "channel": channel, "test": is_test},
         )
         connection.execute(
@@ -127,7 +128,7 @@ def create(*, status: str, currency: str, total_minor: int, cost_minor: int | No
 def read(reference: str) -> StoredStay | None:
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text(
-            "SELECT b.id, b.reference, b.product, b.booking_status, b.payment_status, b.issuance_status, b.total_minor, b.currency, b.channel,"
+            "SELECT b.id, b.reference, b.product, b.provider_id, b.booking_status, b.payment_status, b.issuance_status, b.total_minor, b.currency, b.channel,"
             " s.*, c.first_name AS c_first, c.last_name AS c_last, c.phone_code AS c_code, c.phone AS c_phone, c.email AS c_email"
             " FROM bookings b JOIN booking_hotel_stays s ON s.booking_id = b.id LEFT JOIN booking_customers c ON c.booking_id = b.id"
             " WHERE b.reference = :ref"), {"ref": reference}).mappings().one_or_none()
@@ -148,7 +149,7 @@ def _stored(row) -> StoredStay:
                       payment_status=row["payment_status"], issuance_status=row["issuance_status"], total_minor=row["total_minor"],
                       currency=row["currency"], channel=row["channel"], stay=stay, book_hash=row["book_hash"],
                       partner_order_id=row["partner_order_id"], supplier_order_id=row["supplier_order_id"],
-                      supplier_status=row["supplier_status"], customer=customer)
+                      supplier_status=row["supplier_status"], customer=customer, provider=row["provider_id"] or "ratehawk")
 
 
 def claim_booking(reference: str, partner_order_id: str, actor: str | None, allowed: tuple[str, ...]) -> bool:

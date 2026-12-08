@@ -180,6 +180,20 @@ class Settings(BaseSettings):
     # unset: 127.0.0.1. The email RateHawk gets when a booking has no customer email.
     ratehawk_user_ip: str | None = Field(None, max_length=45)
     ratehawk_contact_email: str | None = Field(None, max_length=254)
+    # Hotelbeds (APItude Hotel Booking API 1.0 + Content API 1.0, hotels). Api-key + X-Signature (SHA-256 of key, secret and
+    # the Unix time), server only. The host (test or live) comes from here: the booking API is {endpoint}/hotel-api/1.0, content
+    # {endpoint}/hotel-content-api/1.0. Without all three, Hotelbeds is left out of hotel search.
+    hotelbeds_endpoint: str | None = None
+    hotelbeds_api_key: SecretStr | None = None
+    hotelbeds_secret: SecretStr | None = None
+    hotelbeds_timeout_seconds: float = Field(30.0, gt=0, le=120)
+    # Hotelbeds asks for at least 60 seconds on booking confirmation.
+    hotelbeds_booking_timeout_seconds: float = Field(60.0, ge=60, le=180)
+    hotelbeds_language: str = Field("ENG", pattern=r"^[A-Z]{3}$")
+    # sourceMarket: prices returned may only be shown in this market.
+    hotelbeds_source_market: str = Field("PK", pattern=r"^[A-Z]{2}$")
+    # Booking and cancelling at Hotelbeds (real stays on the live host): off by default.
+    hotelbeds_write_enabled: bool = False
     # Website hotel booking with card payment: off = website hotel bookings are requests staff follow up.
     # Turn on only with RateHawk's production key (sandbox bookings are not real stays).
     public_hotel_booking_enabled: bool = False

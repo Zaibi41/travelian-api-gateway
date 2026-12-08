@@ -4263,6 +4263,18 @@
         "title": "CalendarQuery",
         "type": "object"
       },
+      "CancelRequest": {
+        "properties": {
+          "simulate": {
+            "default": true,
+            "description": "True: only Hotelbeds' cancellation terms and charge, nothing changes.",
+            "title": "Simulate",
+            "type": "boolean"
+          }
+        },
+        "title": "CancelRequest",
+        "type": "object"
+      },
       "CardFeeQuery": {
         "properties": {
           "amount_minor": {
@@ -5419,9 +5431,16 @@
             "title": "Country Code"
           },
           "id": {
-            "description": "Pass back as destination_id with this kind.",
-            "title": "Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass back as destination_id with this kind. None: a city known by name only (search with the name).",
+            "title": "Id"
           },
           "kind": {
             "enum": [
@@ -5450,7 +5469,6 @@
         },
         "required": [
           "kind",
-          "id",
           "name"
         ],
         "title": "DestinationView",
@@ -10395,6 +10413,18 @@
             "description": "Book with this ID until expires_at.",
             "title": "Quote Id",
             "type": "string"
+          },
+          "rate_comments": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The hotel's remarks on this rate (check-in rules, fees payable at the hotel). Show them before booking.",
+            "title": "Rate Comments"
           },
           "room_type": {
             "title": "Room Type",
@@ -18500,6 +18530,18 @@
           "content"
         ],
         "title": "StatementPreviewRequest",
+        "type": "object"
+      },
+      "SupplierAnswer": {
+        "properties": {
+          "data": {
+            "title": "Data"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "SupplierAnswer",
         "type": "object"
       },
       "SupplierAttention": {
@@ -31184,6 +31226,121 @@
         "summary": "List Suppliers",
         "tags": [
           "admin integrations"
+        ]
+      }
+    },
+    "/v1/admin/suppliers/hotelbeds/bookings/{reference}/cancel": {
+      "post": {
+        "description": "Hotelbeds' answer unchanged. A real cancellation that Hotelbeds confirms marks the booking cancelled.",
+        "operationId": "cancel_v1_admin_suppliers_hotelbeds_bookings__reference__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Reference",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "404": {
+            "description": "Not a confirmed Hotelbeds booking."
+          },
+          "409": {
+            "description": "Cancelling is switched off."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "Hotelbeds refused; nothing changed."
+          },
+          "504": {
+            "description": "Outcome unknown."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel",
+        "tags": [
+          "hotelbeds supplier"
+        ]
+      }
+    },
+    "/v1/admin/suppliers/hotelbeds/status": {
+      "get": {
+        "operationId": "status_v1_admin_suppliers_hotelbeds_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "502": {
+            "description": "Hotelbeds refused."
+          },
+          "503": {
+            "description": "Not configured."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Status",
+        "tags": [
+          "hotelbeds supplier"
         ]
       }
     },

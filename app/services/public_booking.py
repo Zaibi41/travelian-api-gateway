@@ -750,6 +750,7 @@ def hotel_can_pay(row: dict, now: datetime) -> bool:
     expires = row["hold_expires_at"]
     return (row["booking_status"] == "pending_payment" and row["payment_status"] != "paid" and row["issuance_status"] == "not_issued"
             and hotel_bookings.public_card_on() and card_allowed(None) and expires is not None
+            and (row.get("provider_id") != "hotelbeds" or hotel_bookings.writes_enabled("hotelbeds"))
             and (expires - now).total_seconds() > HOTEL_CHECKOUT_SECONDS)
 
 
