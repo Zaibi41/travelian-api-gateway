@@ -50,17 +50,13 @@ def test_sooperfare_return_two_adults_one_child_from_the_real_answer():
     # search_return_PA.json was read live for 2 adults + 1 child. Outbound "Value": adults Rs 42,780 for 2, child Rs 18,798.
     request = FlightSearchRequest(origin="KHI", destination="LHE", departure_date="2026-12-10", return_date="2026-12-15", adults=2, children=1)
     view = run(request, sf=fake_sf(search="search_return_PA"))
-    outbound, back = view.journeys
-    value = next(f for f in outbound.flights[0].fares if f.name == "Value")
-    # Adult: 21,390 x 1.02 = 21,817.80 -> Rs 21,818, + platform fee share Rs 20 / 2 adults = Rs 21,828 (the per-adult price).
-    # Child: 18,798 x 1.02 = 19,173.96 -> Rs 19,174. Total: 2 x 21,828 + 19,174 = Rs 62,830.
-    assert value.selling_price.amount_minor == 2_182_800
-    assert breakdown(value) == {"ADT": (2, 2_182_800), "CHD": (1, 1_917_400)}
-    assert value.total_price.amount_minor == 6_283_000 and value.total_price.currency == "PKR"
-    back_value = next(f for f in back.flights[0].fares if f.name == "Value")
-    # Return "Value": adults Rs 46,540 for 2 (23,270 -> 23,735.40 -> 23,736 + 10), child Rs 20,208 (-> 20,612.16 -> 20,613).
-    assert breakdown(back_value) == {"ADT": (2, 2_374_600), "CHD": (1, 2_061_300)}
-    assert back_value.total_price.amount_minor == 2 * 2_374_600 + 2_061_300
+    # A SooperFare round trip is priced for the outbound and return of one option together (an itinerary).
+    value = next(f for f in view.itineraries[0].fares if f.name == "Value")
+    # Adult: (21,390 + 23,270) x 1.02 = 45,553.20 -> Rs 45,554, + platform fee share Rs 20 / 2 adults = Rs 45,564.
+    # Child: (18,798 + 20,208) x 1.02 = 39,786.12 -> Rs 39,787. Total: 2 x 45,564 + 39,787 = Rs 130,915.
+    assert value.selling_price.amount_minor == 4_556_400
+    assert {p.type: (p.count, p.selling_each.amount_minor) for p in value.passenger_prices} == {"ADT": (2, 4_556_400), "CHD": (1, 3_978_700)}
+    assert value.total_price.amount_minor == 13_091_500 and value.total_price.currency == "PKR"
 
 
 def test_sooperfare_one_adult_total_is_the_adult_price():
@@ -114,7 +110,7 @@ def test_public_search_sends_the_total_and_no_supplier_fields():
          patch.object(live_flights.sooperfare, "SooperfareClient", lambda: fake_sf(search="search_return_PA")):
         view = asyncio.run(public_booking.search_flights(request))
     body = view.model_dump(mode="json", exclude_none=True, exclude={"providers"})
-    fare = body["journeys"][0]["flights"][0]["fares"][0]
+    fare = body["itineraries"][0]["fares"][0]
     assert fare["total_price"]["amount_minor"] > fare["selling_price"]["amount_minor"]
     assert {p["type"] for p in fare["passenger_prices"]} == {"ADT", "CHD"}
     assert "supplier" not in fare and "supplier_cost" not in fare
