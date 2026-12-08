@@ -28,8 +28,8 @@ def create(product: str, actor_user_id: str, guest_token_hash: str) -> str:
         booking_id, reference = str(uuid4()), new_reference("TRV-T-")
         connection.execute(text(
             "INSERT INTO bookings (id, reference, product, provider_id, created_by_user_id, booking_status, payment_status, issuance_status,"
-            " hold_expires_at, currency, total_minor, channel, guest_token_hash, is_test)"
-            " VALUES (:id, :ref, :product, :provider, :actor, 'held', 'unpaid', 'not_issued', :expires, 'PKR', :total, 'website', :hash, true)"),
+            " hold_expires_at, currency, total_minor, supplier_cost_minor, channel, guest_token_hash, is_test)"
+            " VALUES (:id, :ref, :product, :provider, :actor, 'held', 'unpaid', 'not_issued', :expires, 'PKR', :total, 0, 'website', :hash, true)"),
             {"id": booking_id, "ref": reference, "product": product, "provider": PROVIDER, "actor": actor_user_id,
              "expires": datetime.now(timezone.utc) + PAY_WITHIN, "total": AMOUNT_MINOR, "hash": guest_token_hash})
         _event(connection, booking_id, actor_user_id, "payment_test_created", {"product": product, "amount_minor": AMOUNT_MINOR})
