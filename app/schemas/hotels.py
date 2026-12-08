@@ -84,6 +84,7 @@ class HotelView(BaseModel):
     city: str | None = None
     country_code: str | None = None
     address: str | None = None
+    images: list[str] = Field(default_factory=list, description="Photo URLs (640x400), main photo first; at most 10. Empty when the supplier has none.")
     source: str | None = Field(None, description="D25: provider name or 'Hotel Inventory'. Only with the supplier names permission.")
     rates: list[HotelRateView] = Field(description="Cheapest first.")
 
