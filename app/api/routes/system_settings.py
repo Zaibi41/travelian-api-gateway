@@ -214,3 +214,30 @@ async def save_hotel_exchange_rate(body: HotelExchangeRateInput, viewer: SuperAd
 
     await _run(hotel_bookings.save_usd_to_pkr, viewer, Decimal(body.usd_to_pkr))
     return await _run(_hotel_rate)
+
+
+# ---------- PayFast payment test (Rs 10) ----------
+
+class PaymentTestInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    product: Literal["group", "hotel"] = Field(description="Which website booking the test stands for. The amount is always Rs 10.")
+
+
+class PaymentTestCreated(BaseModel):
+    reference: str
+    amount_minor: int = Field(description="Always 1000 (Rs 10), before the card fee.")
+    pay_url: str = Field(description="The website page that pays it through the live checkout. Valid 24 hours; keep it private.")
+
+
+@router.post("/payment-test", response_model=PaymentTestCreated, status_code=201)
+async def create_payment_test(body: PaymentTestInput, viewer: SuperAdmin) -> PaymentTestCreated:
+    """A Rs 10 test booking, marked test, to pay through the real website checkout (PayFast). Nothing is held, booked or
+    issued at a supplier, before or after payment; the payment is recorded on the booking like any other. Audited."""
+    from urllib.parse import quote
+
+    from app.db import payment_tests, public_bookings
+
+    token, token_hash = public_bookings.new_token()
+    reference = await _run(payment_tests.create, body.product, viewer.user_id, token_hash)
+    return PaymentTestCreated(reference=reference, amount_minor=payment_tests.AMOUNT_MINOR,
+                              pay_url=f"{settings.public_site_url}/payment/test?ref={quote(reference)}&token={quote(token)}")

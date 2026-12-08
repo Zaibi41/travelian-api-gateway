@@ -112,6 +112,8 @@ class Outcome:
     status: str  # paid | failed | already_paid | already_failed | amount_mismatch | unknown_basket
     payment_status: str | None = None
     product: str | None = None
+    #: The booking's supplier: 'payment_test' (app.db.payment_tests) is never sent to one after payment.
+    supplier: str | None = None
 
 
 def record_result(basket_id: str, *, paid: bool, err_code: str, transaction_id: str | None, amount_minor: int | None,
@@ -121,7 +123,7 @@ def record_result(basket_id: str, *, paid: bool, err_code: str, transaction_id: 
     test_money: a sandbox payment (Bank Alfalah sandbox): recorded, but flagged for staff review."""
     with agencies.application_engine().begin() as connection:
         row = connection.execute(
-            text("SELECT a.*, b.reference, b.product, b.total_minor, b.currency AS booking_currency, b.booking_status,"
+            text("SELECT a.*, b.reference, b.product, b.provider_id AS booking_provider, b.total_minor, b.currency AS booking_currency, b.booking_status,"
                  " b.hold_expires_at <= :now AS hold_over"
                  " FROM payfast_attempts a JOIN bookings b ON b.id = a.booking_id WHERE a.basket_id = :basket FOR UPDATE OF a, b"),
             {"basket": basket_id, "now": now},
@@ -175,7 +177,7 @@ def record_result(basket_id: str, *, paid: bool, err_code: str, transaction_id: 
             "amount_minor": fare_paid, "card_fee_minor": card_fee, "currency": row["currency"], "method": provider, "received_into": PROVIDER_LABELS[provider],
             "payer_reference": transaction_id or basket_id, "payment_status": status, "source": source, "needs_review": review,
         })
-    return Outcome(row["reference"], "paid", status, row["product"])
+    return Outcome(row["reference"], "paid", status, row["product"], row["booking_provider"])
 
 
 def attempt_by_basket(basket_id: str) -> Attempt | None:
