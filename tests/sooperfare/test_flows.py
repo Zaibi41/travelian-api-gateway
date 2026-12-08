@@ -130,10 +130,13 @@ def test_return_trip_needs_both_fares_from_the_same_offer():
     request = FlightSearchRequest(origin="KHI", destination="LHE", departure_date="2026-12-10", return_date="2026-12-15", adults=2, children=1)
     sf = fake_sf(search="search_return_PA", quote="quote_return_PA")
     view, _ = search(ADMIN, sf, request)
-    outbound, back = view.journeys
-    assert outbound.flights and back.flights and back.origin == "LHE"
-    priced = asyncio.run(live_flights.reprice(view.search_id, [outbound.flights[0].fares[0].id, back.flights[0].fares[0].id], ADMIN,
-                                              sooperfare_factory=lambda: sf))
+    # SooperFare round trips come as itineraries (the outbound and return of one option, priced together).
+    assert all(not journey.flights for journey in view.journeys) and view.itineraries
+    fare = view.itineraries[0].fares[0]
+    priced = asyncio.run(live_flights.reprice(view.search_id, fare.fare_ids, ADMIN, sooperfare_factory=lambda: sf))
+    assert priced.price_changed is False and priced.selling_total.amount_minor == fare.total_price.amount_minor
+    quote = live_flights.get_quote(priced.quote_id, ADMIN.user_id)
+    assert [ref.direction for ref in quote.refs] == ["outbound", "return"] and all("leg" not in ref.segment for ref in quote.refs)
     kinds = {p.type: p.count for p in priced.passengers}
     assert kinds == {"ADT": 2, "CHD": 1} and len(sf.quote.await_args.args[1]) == 2
 

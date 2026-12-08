@@ -581,8 +581,12 @@ def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], 
     """Multi-city: each SooperFare option is flights sold together, one per searched flight, priced as the sum of its
     flights' fares (read live 8 December 2026: SooperFare's own site adds the legs of one option, e.g. Qatar 2 x 141,866
     = 283,732). The same flights in several options are one itinerary with every option's prices (cheapest first);
-    booking finds the option again by its flights, fares and prices (sf_price_selection)."""
+    booking finds the option again by its flights, fares and prices (sf_price_selection).
+    Round trip: the same, with the outbound and the return of one option (direction outbound / return, no leg), so the
+    price shown is SooperFare's price for that pair (LHE-CDG-LHE Qatar 8 December 2026: Rs 283,732, not the 289,727 of
+    the cheapest outbound and return fares added from different options)."""
     request = session.request
+    round_trip = request.return_date is not None and not request.legs
     by_flights: dict[tuple, tuple[ItineraryView, set]] = {}
     for result in results:
         for option in result.options:
@@ -597,11 +601,13 @@ def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], 
                 for number, (flight, fare) in enumerate(zip(option.flights, fares), start=1):
                     fare_id = secrets.token_urlsafe(12)
                     each = fare.adult_each_minor
+                    direction = ("outbound" if number == 1 else "return") if round_trip else "outbound"
+                    leg = 0 if round_trip else number
                     session.fares[fare_id] = FareRef(
-                        "outbound", f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
+                        direction, f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
                         normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
-                        _sf_segment("outbound", flight, fare, leg=number), provider=SOOPERFARE,
-                        sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel, leg=number,
+                        _sf_segment(direction, flight, fare, leg=leg), provider=SOOPERFARE,
+                        sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel, leg=leg,
                     )
                     refs.append(session.fares[fare_id])
                     fare_ids.append(fare_id)
@@ -875,7 +881,7 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
             logger.warning("SooperFare search failed", extra={"error_code": getattr(sf, "error_code", type(sf).__name__)})
             providers.append(ProviderStatus(name=sooperfare.NAME, status="failed"))
         else:
-            if multi_city:
+            if multi_city or request.return_date:  # priced per option: the flights SooperFare sells together
                 itineraries.extend(_sf_itineraries(session, sf, viewer))
             else:
                 _add_sooperfare(session, sf, viewer, flights_by_direction)
@@ -918,7 +924,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     _store(session)
     partial = any(p.status == "failed" for p in providers) and any(p.status == "responded" for p in providers)
     view = FlightSearchView(search_id=session.id, expires_at=expires_at, status="complete", journeys=journeys,
-                            itineraries=itineraries if multi_city else None, notice=MISSING_NOTICE if partial else None)
+                            itineraries=itineraries if multi_city or request.return_date else None,
+                            notice=MISSING_NOTICE if partial else None)
     if viewer.visibility.supplier_names:
         view.providers = providers
     return view
