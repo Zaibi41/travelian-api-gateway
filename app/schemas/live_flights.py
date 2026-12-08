@@ -95,7 +95,9 @@ class ItineraryLegFare(BaseModel):
 class ItineraryFareView(BaseModel):
     """One price for the whole multi-city trip: a fare on every flight, booked together."""
     id: str = Field(description="Opaque.")
-    fare_ids: list[str] = Field(description="One fare ID per flight, in order: send them all to reprice and to book.")
+    fare_ids: list[str] = Field(description="One fare ID per flight, in order: send them all to reprice and to book. A flight's fare "
+                                            "has the same ID in every combination of its itinerary, so a page can offer a fare per "
+                                            "flight and find the combination (and its price) the user chose.")
     name: str = Field(description="The fare name, e.g. 'Value'; 'Value + Flexi' when the flights' fares differ.")
     legs: list[ItineraryLegFare] = Field(description="Each flight's fare, in order (baggage and refund rules per flight).")
     refundable: bool | None = Field(None, description="True only when every flight's fare can be refunded; omitted when a fare doesn't say.")
@@ -111,7 +113,7 @@ class ItineraryView(BaseModel):
     """Multi-city: flights the supplier sells together (one per searched flight, in order) and their prices."""
     id: str = Field(description="Opaque.")
     flights: list[FlightView] = Field(description="One per searched flight, in order. Their own `fares` are empty: prices are in `fares` here.")
-    fares: list[ItineraryFareView] = Field(description="Cheapest first.")
+    fares: list[ItineraryFareView] = Field(description="Every allowed combination of one fare per flight, cheapest first.")
 
 
 class ProviderStatus(BaseModel):

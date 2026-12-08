@@ -11435,7 +11435,7 @@
             "type": "string"
           },
           "fare_ids": {
-            "description": "One fare ID per flight, in order: send them all to reprice and to book.",
+            "description": "One fare ID per flight, in order: send them all to reprice and to book. A flight's fare has the same ID in every combination of its itinerary, so a page can offer a fare per flight and find the combination (and its price) the user chose.",
             "items": {
               "type": "string"
             },
@@ -11603,7 +11603,7 @@
         "description": "Multi-city: flights the supplier sells together (one per searched flight, in order) and their prices.",
         "properties": {
           "fares": {
-            "description": "Cheapest first.",
+            "description": "Every allowed combination of one fare per flight, cheapest first.",
             "items": {
               "$ref": "#/components/schemas/ItineraryFareView"
             },

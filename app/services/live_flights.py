@@ -517,25 +517,29 @@ def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], 
                 flights_by_direction[direction].append((flight.departure_local or "", view))
 
 
+#: Most fare combinations kept per option (3 fares on each of 4 flights = 81); the cheapest are kept past it.
+MAX_COMBINATIONS = 81
+
+
 def _combinations(flights: list[sf_normalize.Flight]) -> list[list[sf_normalize.Fare]]:
-    """The fares sold together on an option's flights: for each fare of the first flight, the same fare name on every
-    later flight (its cheapest), else that flight's cheapest fare, within SooperFare's combinability list when it sends
-    one. Each combination once."""
-    combos, seen = [], set()
-    for first in sorted(flights[0].fares, key=lambda fare: fare.adult_each_minor or 0):
-        chain = [first]
-        for flight in flights[1:]:
-            allowed = [fare for fare in flight.fares if not chain[-1].combinable or fare.ref_id in chain[-1].combinable]
-            same = [fare for fare in allowed if fare.name == first.name]
-            pick = min(same or allowed, key=lambda fare: fare.adult_each_minor or 0, default=None)
-            if pick is None:
-                break
-            chain.append(pick)
-        key = tuple((fare.signature, fare.adult_each_minor) for fare in chain)
-        if len(chain) == len(flights) and key not in seen:
-            seen.add(key)
-            combos.append(chain)
-    return combos
+    """Every way to choose one fare per flight of an option, as SooperFare's own site lets you (a fare per direction,
+    e.g. LHE-KHI Value with KHI-LHE Flexi), within its combinability list when it sends one (a fare's list names the next
+    flight's fares it may be sold with). The same fare at the same price once; cheapest first, at most MAX_COMBINATIONS."""
+    def unique(fares):
+        seen, kept = set(), []
+        for fare in sorted(fares, key=lambda fare: fare.adult_each_minor or 0):
+            if (fare.signature, fare.adult_each_minor) not in seen:
+                seen.add((fare.signature, fare.adult_each_minor))
+                kept.append(fare)
+        return kept
+
+    chains: list[list[sf_normalize.Fare]] = [[fare] for fare in unique(flights[0].fares)]
+    for flight in flights[1:]:
+        options = unique(flight.fares)
+        chains = [[*chain, fare] for chain in chains for fare in options
+                  if not chain[-1].combinable or fare.ref_id in chain[-1].combinable]
+    chains.sort(key=lambda chain: sum(fare.adult_each_minor or 0 for fare in chain))
+    return chains[:MAX_COMBINATIONS]
 
 
 def _itinerary_fare(refs: list[FareRef], fares: list[sf_normalize.Fare], fare_ids: list[str], viewer: BackOfficeUser,
@@ -592,6 +596,7 @@ def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], 
         for option in result.options:
             key = (result.provider, tuple(flight.signature for flight in option.flights))
             itinerary, seen = by_flights.get(key) or (None, set())
+            leg_ids: dict[tuple[int, str], str] = {}  # one fare ID per flight and fare of this option, in every combination
             for fares in _combinations(option.flights):
                 same = tuple((fare.signature, fare.adult_each_minor) for fare in fares)
                 if same in seen:
@@ -599,7 +604,12 @@ def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], 
                 seen.add(same)
                 refs, fare_ids = [], []
                 for number, (flight, fare) in enumerate(zip(option.flights, fares), start=1):
-                    fare_id = secrets.token_urlsafe(12)
+                    known = leg_ids.get((number, fare.ref_id))
+                    if known is not None:
+                        refs.append(session.fares[known])
+                        fare_ids.append(known)
+                        continue
+                    fare_id = leg_ids[(number, fare.ref_id)] = secrets.token_urlsafe(12)
                     each = fare.adult_each_minor
                     direction = ("outbound" if number == 1 else "return") if round_trip else "outbound"
                     leg = 0 if round_trip else number
