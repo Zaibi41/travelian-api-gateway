@@ -4,6 +4,7 @@ SooperFare's multi_city answer has the shape of its return answer (one option = 
 8 December 2026), so the real return fixture (KHI-LHE 10 Dec, LHE-KHI 15 Dec, 2 adults + 1 child) stands in for it."""
 
 import asyncio
+import copy
 from datetime import date
 
 import pytest
@@ -53,7 +54,15 @@ def test_multi_city_answers_itineraries_priced_for_the_whole_trip():
     assert sf.search.await_args.kwargs["trip"] == [("KHI", "LHE", date(2026, 12, 10)), ("LHE", "KHI", date(2026, 12, 15))]
     first = view.itineraries[0]
     assert [f.flight_number for f in first.flights] == ["PA400", "PA401"] and all(f.fares == [] for f in first.flights)
-    assert [fare.name for fare in first.fares] == ["Value", "Flexi", "Xtra"]  # same fare on both flights, cheapest first
+    # Every fare of flight 1 with every fare of flight 2 (3 x 3), as SooperFare lets you choose per flight; cheapest first.
+    assert len(first.fares) == 9 and first.fares[0].name == "Value" and "Value + Flexi" in [fare.name for fare in first.fares]
+    totals = [fare.total_price.amount_minor for fare in first.fares]
+    assert totals == sorted(totals)
+    # A flight's fare keeps one ID in every combination, so a page can tell which fare is chosen on each flight.
+    by_first = {}
+    for fare in first.fares:
+        by_first.setdefault(fare.fare_ids[0], set()).add(fare.legs[0].name)
+    assert len(by_first) == 3 and all(len(names) == 1 for names in by_first.values())
     value = first.fares[0]
     assert len(value.fare_ids) == 2 and [leg.name for leg in value.legs] == ["Value", "Value"]
     # Adults: (21,390 + 23,270) each with the 2% markup, + the Rs 20 platform fee shared by the 2 adults; child: (18,798 + 20,208).
@@ -117,14 +126,20 @@ def flight(signature, *fares):
                             stops=0, stop_cities=[], segments=[], fares=list(fares))
 
 
-def test_fares_are_combined_by_name_within_sooperfares_combinability_list():
+def test_any_fare_per_flight_within_sooperfares_combinability_list():
     first = flight("F1", fare("a1", "Eco Fly", 100, combinable=["b2"]), fare("a2", "Extra Fly", 150))
     second = flight("F2", fare("b1", "Eco Fly", 50), fare("b2", "Eco Fly", 80), fare("b3", "Extra Fly", 90))
     combos = [[f.ref_id for f in combo] for combo in live_flights._combinations([first, second])]
-    # Eco Fly may only go with b2 (its list), not the cheaper b1; Extra Fly (no list) takes Extra Fly.
-    assert combos == [["a1", "b2"], ["a2", "b3"]]
+    # a1 may only go with b2 (its list); a2 (no list) with any fare of flight 2. Cheapest trip first.
+    assert combos == [["a1", "b2"], ["a2", "b1"], ["a2", "b2"], ["a2", "b3"]]
     lonely = flight("F3", fare("c1", "Business", 500))
     assert [[f.ref_id for f in combo] for combo in live_flights._combinations([second, lonely])] == [["b1", "c1"], ["b2", "c1"], ["b3", "c1"]]
+
+
+def test_combinations_are_capped_cheapest_first():
+    many = [flight(f"F{n}", *(fare(f"{n}{k}", f"Fare {k}", 100 + k) for k in range(4))) for n in range(4)]  # 4^4 = 256
+    combos = live_flights._combinations(many)
+    assert len(combos) == live_flights.MAX_COMBINATIONS and [f.ref_id for f in combos[0]] == ["00", "10", "20", "30"]
 
 
 def test_each_flight_of_a_multi_city_booking_is_its_own_journey_for_double_bookings():
@@ -141,3 +156,19 @@ def test_the_website_cache_and_fare_calendar_keep_multi_city_apart():
     public_booking._fares_by_date.clear()
     public_booking._remember_lowest(REQUEST, view)
     assert public_booking._fares_by_date == {}  # a whole-trip price is not the first flight's one-way fare
+
+
+def test_a_different_fare_on_each_flight_is_quoted_at_the_price_shown():
+    view, sf = run()
+    mixed = next(fare for fare in view.itineraries[0].fares if fare.name == "Value + Flexi")
+    # SooperFare's quote for that choice: the return leg is Flexi (Rs 49,360 for 2 adults, Rs 21,265 for the child).
+    answer = copy.deepcopy(sf.quote.return_value)
+    back = answer["data"]["providers"][0]["legs"][1]["fare"]
+    back.update(signature="Flexi|EF|1", name="Flexi")
+    for row in back["passenger_fares"]:
+        row["total_price"] = 49360 if row["traveler_type"] == "adult" else 21265
+    sf.quote.return_value = answer
+    priced = asyncio.run(live_flights.reprice(view.search_id, mixed.fare_ids, ADMIN, sooperfare_factory=lambda: sf))
+    assert priced.price_changed is False and priced.selling_total.amount_minor == mixed.total_price.amount_minor
+    quote = live_flights.get_quote(priced.quote_id, ADMIN.user_id)
+    assert [ref.segment["fare_name"] for ref in quote.refs] == ["Value", "Flexi"]
