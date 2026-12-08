@@ -10920,6 +10920,14 @@
             "title": "Id",
             "type": "string"
           },
+          "images": {
+            "description": "Photo URLs (640x400), main photo first; at most 10. Empty when the supplier has none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Images",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"

@@ -254,7 +254,7 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
             rate_views.append(_rate_view(rate_id, rate, viewer, usd_to_pkr))
         hotel_view = HotelView(
             id=hotel_id, name=info.name, star_rating=info.star_rating, city=info.city,
-            country_code=info.country_code, address=info.address, rates=rate_views,
+            country_code=info.country_code, address=info.address, images=list(info.images), rates=rate_views,
             source=PROVIDER_LABEL if viewer.visibility.supplier_names else None,
         )
         session.views[hotel_id] = hotel_view
