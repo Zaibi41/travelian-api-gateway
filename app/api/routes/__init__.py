@@ -28,6 +28,7 @@ from app.api.routes.integration_group_ticketing import (
     router as integration_group_ticketing_router,
 )
 from app.api.routes.live_ticketing import router as live_ticketing_router
+from app.api.routes.hotelbeds_supplier import router as hotelbeds_supplier_router
 from app.api.routes.ratehawk_supplier import router as ratehawk_supplier_router
 from app.api.routes.sooperfare_supplier import router as sooperfare_supplier_router
 from app.api.routes.logos import router as logos_router
@@ -51,6 +52,7 @@ router.include_router(group_holds_router)
 router.include_router(group_ticketing_router)
 router.include_router(hotels_router)
 router.include_router(ratehawk_supplier_router)
+router.include_router(hotelbeds_supplier_router)
 router.include_router(sooperfare_supplier_router)
 
 router.include_router(agency_applications_router)

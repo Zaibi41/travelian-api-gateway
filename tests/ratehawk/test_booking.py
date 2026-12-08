@@ -38,12 +38,12 @@ class FakeStore:
         self.events: list[tuple[str, str]] = []
 
     def create(self, *, status, currency, total_minor, cost_minor, actor_user_id, channel, customer, stay, book_hash, hold_expires_at,
-               audit_details, reference_prefix="TRV-H-", is_test=False):
+               audit_details, reference_prefix="TRV-H-", is_test=False, provider="ratehawk"):
         reference = f"{reference_prefix}{len(self.rows) + 1:06d}"
         self.rows[reference] = {"booking_status": status, "payment_status": "unpaid", "issuance_status": "not_issued", "total_minor": total_minor,
                                 "currency": currency, "channel": channel, "customer": customer, "stay": stay, "book_hash": book_hash,
                                 "partner_order_id": None, "supplier_order_id": None, "supplier_status": None, "cost": cost_minor,
-                                "expires": hold_expires_at, "is_test": is_test}
+                                "expires": hold_expires_at, "is_test": is_test, "provider": provider}
         return reference
 
     def read(self, reference):
@@ -54,7 +54,7 @@ class FakeStore:
                                      payment_status=row["payment_status"], issuance_status=row["issuance_status"], total_minor=row["total_minor"],
                                      currency=row["currency"], channel=row["channel"], stay=row["stay"], book_hash=row["book_hash"],
                                      partner_order_id=row["partner_order_id"], supplier_order_id=row["supplier_order_id"],
-                                     supplier_status=row["supplier_status"], customer=row["customer"])
+                                     supplier_status=row["supplier_status"], customer=row["customer"], provider=row["provider"])
 
     def claim_booking(self, reference, partner_order_id, actor, allowed):
         row = self.rows.get(reference)

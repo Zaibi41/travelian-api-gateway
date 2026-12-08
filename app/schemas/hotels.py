@@ -16,7 +16,7 @@ class DestinationSuggestRequest(BaseModel):
 
 class DestinationView(BaseModel):
     kind: Literal["region", "hotel"]
-    id: int = Field(description="Pass back as destination_id with this kind.")
+    id: int | None = Field(None, description="Pass back as destination_id with this kind. None: a city known by name only (search with the name).")
     name: str
     region_type: str | None = Field(None, description="For regions, e.g. City, Airport.")
     country_code: str | None = None
@@ -54,8 +54,10 @@ class HotelSearchRequest(BaseModel):
             raise ValueError(f"A stay can be at most {MAX_NIGHTS} nights.")
         if self.check_in < date.today():
             raise ValueError("Check-in can't be in the past.")
-        if (self.destination_id is None) != (self.destination_kind is None):
-            raise ValueError("Send destination_kind and destination_id together.")
+        if self.destination_id is not None and self.destination_kind is None:
+            raise ValueError("Send destination_kind with destination_id.")
+        if self.destination_kind == "hotel" and self.destination_id is None:
+            raise ValueError("Send destination_id with a hotel.")
         return self
 
 

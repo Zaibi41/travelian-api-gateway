@@ -1,4 +1,12 @@
-"""Hotel booking through RateHawk (gateway#97): price check, booking, status and voucher.
+"""Hotel booking through RateHawk (gateway#97) and Hotelbeds: price check, booking, status and voucher.
+
+Hotelbeds (rate from the search; supplier = "hotelbeds"):
+1. Price check: a RECHECK rate gets Hotelbeds' check rate call (new price, rate key and rate comments); a BOOKABLE
+   rate is quoted as searched and only its rate comments are read. Rate comments are shown before booking.
+2. Book: POST bookings with the rate key, the holder and every guest (clientReference = our reference), waiting at least
+   60 seconds. CONFIRMED -> confirmed. A timeout or 5xx: the outcome is checked in Hotelbeds' booking list by our
+   reference, never assumed.
+3. Voucher: Travelian's own PDF from Hotelbeds' booking detail (app.services.hotel_voucher_pdf).
 
 Flow (RateHawk B2B v3, checked on the sandbox 8 Dec 2026):
 1. Price check: the search's rate is found again on the hotel page (search/hp, by match_hash), and prebooked
@@ -40,7 +48,12 @@ from app.db import hotel_bookings as store
 from app.db.supplier_bookings import CustomerRecord
 from app.schemas.hotels import HotelMoney
 from app.services import hotel_search, notifications, suppliers
+from app.services import hotel_voucher_pdf, hotelbeds_hotels
+from app.vendors.hotels.hotelbeds import normalize as hb_normalize
+from app.vendors.hotels.hotelbeds.client import HotelbedsClient, HotelbedsError, HotelbedsNotConfigured
+from app.vendors.hotels.hotelbeds.client import configured_client as hotelbeds_client
 from app.vendors.hotels.ratehawk import normalize
+from app.vendors.hotels.ratehawk.client import Download
 from app.vendors.hotels.ratehawk.client import RateHawkClient, RateHawkError, RateHawkNotConfigured, configured_client
 
 logger = logging.getLogger(__name__)
@@ -81,6 +94,8 @@ class Quote:
     rooms: list[dict]  # [{"adults": n, "children_ages": [...]}]
     price: hotel_search.Price
     usd_to_pkr: Decimal | None
+    supplier: str = "ratehawk"
+    rate_comments: str | None = None
 
 
 _quotes: OrderedDict[str, Quote] = OrderedDict()
@@ -131,10 +146,12 @@ class HotelQuoteView(BaseModel):
     price_changed: bool = Field(description="The price differs from the search's.")
     booking_enabled: bool = Field(description="This viewer can book it now (staff: hotel booking is switched on on this server).")
     supplier_cost: HotelMoney | None = Field(None, description="Only with the cost and margin permission.")
+    rate_comments: str | None = Field(None, description="The hotel's remarks on this rate (check-in rules, fees payable at the hotel). "
+                                                         "Show them before booking.")
 
 
-def writes_enabled() -> bool:
-    return bool(settings.ratehawk_write_enabled)
+def writes_enabled(supplier: str = "ratehawk") -> bool:
+    return bool(settings.hotelbeds_write_enabled if supplier == "hotelbeds" else settings.ratehawk_write_enabled)
 
 
 async def price_check(request: HotelPriceCheckRequest, viewer: BackOfficeUser, client_factory=None) -> HotelQuoteView:
@@ -144,6 +161,8 @@ async def price_check(request: HotelPriceCheckRequest, viewer: BackOfficeUser, c
     ref = session.rates.get(request.rate_id)
     if ref is None or ref.rate is None or ref.hotel is None:
         raise HotelBookingError(404, "This room is no longer in the results. Search again.", "rate_not_found")
+    if ref.supplier == "hotelbeds":
+        return await _hotelbeds_price_check(session, ref, viewer, client_factory)
     if not await suppliers.enabled("ratehawk"):
         raise HotelBookingError(503, "Hotel booking isn't available right now.", "not_configured")
     search = session.request
@@ -187,6 +206,49 @@ async def price_check(request: HotelPriceCheckRequest, viewer: BackOfficeUser, c
     return view
 
 
+async def _hotelbeds_price_check(session, ref, viewer: BackOfficeUser, client_factory=None) -> HotelQuoteView:
+    if not await suppliers.enabled("hotelbeds"):
+        raise HotelBookingError(503, "Hotel booking isn't available right now.", "not_configured")
+    search = session.request
+    rate, extra = ref.rate, ref.extra
+    try:
+        client = (client_factory or hotelbeds_client)()
+        if extra.rate_type == "RECHECK":
+            answer = await client.check_rates([extra.rate_key], settings.hotelbeds_language)
+            raw = hb_normalize.checked_rate(answer, extra.rate_key)
+            occupancy = hotelbeds_hotels.one_occupancy(search) or {}
+            made = hb_normalize.rate(raw, rate.room_name, ((answer.get("hotel") or answer.get("hotels") or {}).get("currency") or rate.currency), rate.nights,
+                                     occupancy.get("rooms", 0), occupancy.get("adults", 0), occupancy.get("children", 0)) if raw else None
+            if made is None:
+                raise HotelBookingError(409, "This room is no longer available at this price. Search again.", "rate_gone")
+            rate, extra = made
+            comments = hb_normalize.rate_comments({"rateComments": [{"description": raw.get("rateComments")}]}) if raw.get("rateComments") else None
+            comments = comments or await hotelbeds_hotels.rate_comments(client, extra.rate_comments_id, search.check_in)
+        else:
+            comments = await hotelbeds_hotels.rate_comments(client, extra.rate_comments_id, search.check_in)
+    except HotelbedsNotConfigured:
+        raise HotelBookingError(503, "Hotel booking isn't available right now.", "not_configured") from None
+    except HotelbedsError as error:
+        suppliers.record("hotelbeds", False, error.error_code)
+        logger.warning("Hotelbeds price check failed", extra={"error_code": error.error_code})
+        if error.status is not None and 400 <= error.status < 500 and error.status not in (401, 403, 429):
+            raise HotelBookingError(409, "This room is no longer available at this price. Search again.", "rate_gone") from None
+        raise HotelBookingError(502, "The hotel's price couldn't be checked. Try again.", "supplier_error") from None
+    suppliers.record("hotelbeds", True)
+    usd_to_pkr = await hotel_search.exchange_rate()
+    priced = hotel_search.price(rate.amount, rate.currency, usd_to_pkr, extra.min_selling)
+    if priced.currency != "PKR":
+        raise HotelBookingError(409, "Hotel prices aren't available in Rs yet. Set the USD to PKR rate in Settings."
+                                if viewer.user_id != "website" else "This hotel can't be booked online right now.", "no_rupee_price")
+    searched = hotel_search.price(ref.rate.amount, ref.rate.currency, ref.usd_to_pkr, ref.extra.min_selling)
+    quote = Quote(id=secrets.token_urlsafe(16), user_id=viewer.user_id, expires_at=time.time() + QUOTE_TTL_SECONDS, hotel=ref.hotel,
+                  rate=rate, book_hash=extra.rate_key, check_in=search.check_in, check_out=search.check_out,
+                  rooms=[{"adults": room.adults, "children_ages": list(room.children_ages)} for room in search.rooms],
+                  price=priced, usd_to_pkr=usd_to_pkr, supplier="hotelbeds", rate_comments=comments)
+    _store_quote(quote)
+    return _quote_view(quote, viewer, price_changed=searched.selling_minor != priced.selling_minor or searched.currency != priced.currency)
+
+
 def _quote_view(quote: Quote, viewer: BackOfficeUser, price_changed: bool = False) -> HotelQuoteView:
     view = HotelQuoteView(
         quote_id=quote.id, expires_at=datetime.fromtimestamp(quote.expires_at, timezone.utc), hotel_name=quote.hotel.name,
@@ -194,7 +256,7 @@ def _quote_view(quote: Quote, viewer: BackOfficeUser, price_changed: bool = Fals
         board=quote.rate.board, check_in=quote.check_in, check_out=quote.check_out, nights=(quote.check_out - quote.check_in).days,
         rooms=[QuoteRoom(**room) for room in quote.rooms], total=HotelMoney(amount_minor=quote.price.selling_minor, currency="PKR"),
         cancellation=quote.rate.cancellation, free_cancellation_until=quote.rate.free_cancellation_until, price_changed=price_changed,
-        booking_enabled=writes_enabled() if viewer.user_id != "website" else True,
+        booking_enabled=writes_enabled(quote.supplier) if viewer.user_id != "website" else True, rate_comments=quote.rate_comments,
     )
     if viewer.visibility.cost_and_margin:
         view.supplier_cost = HotelMoney(amount_minor=quote.price.cost_minor, currency="PKR")
@@ -272,20 +334,26 @@ def _customer(contact: HotelContact) -> CustomerRecord:
     return CustomerRecord(contact.first_name, contact.last_name, contact.phone_code, contact.phone, str(contact.email))
 
 
-def _sandbox() -> bool:
+def _sandbox(supplier: str = "ratehawk") -> bool:
+    """A booking on a supplier's test system is marked as a test. Hotelbeds: the environment set in Integrations, else the
+    one Integrations shows from its address. RateHawk: its sandbox address."""
+    if supplier == "hotelbeds":
+        stored = suppliers.stored_now(supplier).get("environment")
+        return stored == "test" if stored else suppliers.default_environment(suppliers.BY_CODE[supplier]) == "test"
     return "sandbox" in (settings.ratehawk_endpoint or "")
 
 
 async def staff_book(request: HotelBookRequest, viewer: BackOfficeUser, client_factory=None) -> HotelBookingView:
     """Search > Hotels > Book: booked at RateHawk now, on Travelian's balance."""
     quote = _checked(request, viewer)
-    if not writes_enabled():
+    if not writes_enabled(quote.supplier):
         raise HotelBookingError(409, "Hotel booking is switched off on this server.", "booking_off")
-    client = (client_factory or configured_client)()
+    client = (client_factory or (hotelbeds_client if quote.supplier == "hotelbeds" else configured_client))()
     reference = await run_in_threadpool(lambda: store.create(
         status="held", currency="PKR", total_minor=quote.price.selling_minor, cost_minor=quote.price.cost_minor,
         actor_user_id=viewer.user_id, channel="staff", customer=_customer(request.contact), stay=_stay(quote, request),
-        book_hash=quote.book_hash, hold_expires_at=None, audit_details={"hotel": quote.hotel.name}, is_test=_sandbox()))
+        book_hash=quote.book_hash, hold_expires_at=None, audit_details={"hotel": quote.hotel.name}, is_test=_sandbox(quote.supplier),
+        provider=quote.supplier))
     _quotes.pop(quote.id, None)
     status = await book_at_supplier(reference, viewer.user_id, STAFF_STATUSES, client=client)
     return HotelBookingView(reference=reference, status=status, message=STATUS_MESSAGES[status])
@@ -309,13 +377,14 @@ def _ip() -> str:
     return settings.ratehawk_user_ip or "127.0.0.1"
 
 
-async def book_at_supplier(reference: str, actor: str | None, allowed: tuple[str, ...], *, client: RateHawkClient | None = None,
-                           paid: bool = False) -> str:
-    """Book a saved hotel booking at RateHawk once. Returns confirmed | processing | failed."""
+async def book_at_supplier(reference: str, actor: str | None, allowed: tuple[str, ...], *, client=None, paid: bool = False) -> str:
+    """Book a saved hotel booking at its supplier once. Returns confirmed | processing | failed."""
     if not await run_in_threadpool(store.claim_booking, reference, reference, actor, allowed):
         stored = await run_in_threadpool(store.read, reference)
         return _view_status(stored) if stored else "failed"
     stored = await run_in_threadpool(store.read, reference)
+    if stored.provider == "hotelbeds":
+        return await _hotelbeds_book(stored, actor, client, paid)
     try:
         client = client or configured_client()
         form = await client.booking_form(partner_order_id=reference, book_hash=stored.book_hash or "", language=settings.ratehawk_language,
@@ -445,7 +514,10 @@ async def check_status(reference: str, actor: str, client_factory=None) -> Hotel
     stored = await run_in_threadpool(store.read, reference)
     if stored is None:
         raise HotelBookingError(404, "Hotel booking not found.", "not_found")
-    if stored.issuance_status in ("processing", "unknown") and stored.partner_order_id:
+    if stored.issuance_status in ("processing", "unknown") and stored.partner_order_id and stored.provider == "hotelbeds":
+        await _hotelbeds_check(stored, actor, (client_factory or hotelbeds_client)())
+        stored = await run_in_threadpool(store.read, reference)
+    elif stored.issuance_status in ("processing", "unknown") and stored.partner_order_id:
         client = (client_factory or configured_client)()
         outcome = await _wait(reference, client, 0)
         if outcome != "processing":
@@ -473,6 +545,8 @@ async def voucher(reference: str, client_factory=None):
     stored = await run_in_threadpool(store.read, reference)
     if stored is None or stored.issuance_status != "issued":
         raise HotelBookingError(404, "The voucher is ready once the hotel confirms the booking.", "no_voucher")
+    if stored.provider == "hotelbeds":
+        return await _hotelbeds_voucher(stored, client_factory)
     try:
         client = (client_factory or configured_client)()
         return await client.voucher(reference, settings.ratehawk_language)
@@ -496,7 +570,8 @@ async def website_book(request: HotelBookRequest, viewer: BackOfficeUser, card_a
         status=status, currency="PKR", total_minor=quote.price.selling_minor, cost_minor=quote.price.cost_minor, actor_user_id=None,
         channel="website", customer=_customer(request.contact), stay=_stay(quote, request), book_hash=quote.book_hash,
         hold_expires_at=datetime.now(timezone.utc) + timedelta(minutes=WEBSITE_PAY_MINUTES) if pay else None,
-        audit_details={"hotel": quote.hotel.name}, reference_prefix="TRV-H-" if pay else "TRV-R-", is_test=_sandbox()))
+        audit_details={"hotel": quote.hotel.name}, reference_prefix="TRV-H-" if pay else "TRV-R-", is_test=_sandbox(quote.supplier),
+        provider=quote.supplier))
     _quotes.pop(quote.id, None)
     if not pay:
         await notifications.booking_event(
@@ -505,3 +580,110 @@ async def website_book(request: HotelBookRequest, viewer: BackOfficeUser, card_a
             currency="PKR", pnr=None, hold_expires_at=None,
             note="Website hotel request: nothing is booked or charged. Confirm the room and payment with the customer, then book it in Search > Hotels.")
     return reference, status
+
+
+# ---------- Hotelbeds ----------
+
+def _hotelbeds_paxes(rooms: list[dict]) -> list[dict]:
+    paxes = []
+    for number, room in enumerate(rooms, start=1):
+        guests, adults = room["guests"], room["adults"]
+        paxes += [{"roomId": number, "type": "AD", "name": g["first_name"], "surname": g["last_name"]} for g in guests[:adults]]
+        paxes += [{"roomId": number, "type": "CH", "age": age, "name": g["first_name"], "surname": g["last_name"]}
+                  for g, age in zip(guests[adults:], room["children_ages"])]
+    return paxes
+
+
+async def _hotelbeds_book(stored: store.StoredStay, actor: str | None, client: HotelbedsClient | None, paid: bool) -> str:
+    reference = stored.reference
+    lead = stored.stay.rooms[0]["guests"][0]
+    payload = {
+        "holder": {"name": lead["first_name"], "surname": lead["last_name"]},
+        "rooms": [{"rateKey": stored.book_hash or "", "paxes": _hotelbeds_paxes(stored.stay.rooms)}],
+        "clientReference": reference,
+        "language": settings.hotelbeds_language,
+    }
+    try:
+        client = client or hotelbeds_client()
+        answer = await client.book(payload)
+    except HotelbedsError as error:
+        logger.warning("Hotelbeds booking not placed", extra={"reference": reference, "error_code": error.error_code})
+        if error.error_code in ("timeout", "upstream_error", "invalid_response") or error.status is None or error.status >= 500:
+            # The call may have reached Hotelbeds: the outcome is checked (Check status), never assumed.
+            await run_in_threadpool(lambda: store.set_result(reference, booking_status=None, issuance_status="unknown", supplier_status="unknown",
+                                                             actor=actor, action="hotel_booking_unknown", details={"error_code": error.error_code}))
+            return "processing"
+        return await _failed(reference, actor, error.error_code, paid)
+    suppliers.record("hotelbeds", True)
+    return await _hotelbeds_result(stored, actor, answer.get("booking") or {}, paid)
+
+
+async def _hotelbeds_result(stored: store.StoredStay, actor: str | None, booking: dict, paid: bool) -> str:
+    reference = stored.reference
+    status = str(booking.get("status") or "").upper()
+    supplier_reference = str(booking["reference"])[:64] if booking.get("reference") else None
+    details = {"supplier_status": status or None}
+    total = hb_normalize._decimal(booking.get("totalNet"))
+    if total is not None and total > stored.stay.supplier_amount:
+        details["supplier_total_higher"] = str(total)  # booked at a higher net than quoted: staff see it on the booking's events
+    if status == "CONFIRMED":
+        await run_in_threadpool(lambda: store.set_result(reference, booking_status="confirmed", issuance_status="issued", supplier_status="ok",
+                                                         actor=actor, action="hotel_booking_confirmed", details=details,
+                                                         supplier_order_id=supplier_reference))
+        return "confirmed"
+    if status in ("CANCELLED", "REJECTED"):
+        return await _failed(reference, actor, status.lower(), paid)
+    await run_in_threadpool(lambda: store.set_result(reference, booking_status=None, issuance_status="unknown", supplier_status="unknown",
+                                                     actor=actor, action="hotel_booking_unknown", details=details,
+                                                     supplier_order_id=supplier_reference))
+    return "processing"
+
+
+async def _hotelbeds_check(stored: store.StoredStay, actor: str | None, client: HotelbedsClient) -> None:
+    """Hotelbeds' booking by its reference, or (when the booking call's answer was lost) by our reference in its list of
+    bookings made in the last two days. Not found: left as it is, for staff to check again or follow up."""
+    try:
+        if stored.supplier_order_id:
+            booking = (await client.booking_detail(stored.supplier_order_id, settings.hotelbeds_language)).get("booking") or {}
+        else:
+            today = date.today()
+            answer = await client.booking_list(start=(today - timedelta(days=2)).isoformat(), end=(today + timedelta(days=1)).isoformat(),
+                                               client_reference=stored.reference)
+            found = ((answer.get("bookings") or {}).get("bookings") or []) if isinstance(answer.get("bookings"), dict) else (answer.get("bookings") or [])
+            booking = next((item for item in found if str(item.get("clientReference") or "").strip() == stored.reference), None) or {}
+    except HotelbedsError as error:
+        logger.warning("Hotelbeds booking not checked", extra={"reference": stored.reference, "error_code": error.error_code})
+        raise HotelBookingError(502, "The hotel supplier didn't answer. Try again in a minute.", "supplier_error") from None
+    if booking:
+        await _hotelbeds_result(stored, actor, booking, paid=stored.booking_status in PAID_STATUSES)
+
+
+async def _hotelbeds_voucher(stored: store.StoredStay, client_factory=None) -> Download:
+    if not stored.supplier_order_id:
+        raise HotelBookingError(404, "The voucher is ready once the hotel confirms the booking.", "no_voucher")
+    try:
+        client = (client_factory or hotelbeds_client)()
+        booking = (await client.booking_detail(stored.supplier_order_id, settings.hotelbeds_language)).get("booking") or {}
+        hotel = booking.get("hotel") or {}
+        details, _ = await hotelbeds_hotels.hotel_content([hotel["code"]], client) if isinstance(hotel.get("code"), int) else ({}, False)
+    except HotelbedsError as error:
+        logger.warning("Hotelbeds voucher not built", extra={"reference": stored.reference, "error_code": error.error_code})
+        raise HotelBookingError(502, "The voucher couldn't be made. Try again in a minute.", "voucher_failed") from None
+    info = details.get(hotel.get("code")) if details else None
+    rates = [rate for room in hotel.get("rooms") or [] for rate in room.get("rates") or []]
+    comments = hb_normalize.rate_comments({"c": [{"description": rate.get("rateComments")} for rate in rates if rate.get("rateComments")]})
+    holder = booking.get("holder") or {}
+    supplier = hotel.get("supplier") or {}
+    stay = stored.stay
+    cancellation = {"free_until": f"Free cancellation until {stay.free_cancellation_until:%d %b %Y %H:%M} (UTC)." if stay.free_cancellation_until else None,
+                    "non_refundable": "Non-refundable.", "charges_apply": "Cancellation charges apply."}.get(stay.cancellation)
+    document = hotel_voucher_pdf.Voucher(
+        reference=stored.reference, supplier_reference=stored.supplier_order_id, hotel_name=hotel.get("name") or stay.hotel_name,
+        address=(info.content.address if info else None) or stay.address, city=hotel.get("destinationName") or stay.city,
+        category=hotel.get("categoryName"), phone=info.phone if info else None, check_in=stay.check_in, check_out=stay.check_out,
+        room_type=stay.room_name, board=stay.board,
+        holder=" ".join(part for part in (holder.get("name"), holder.get("surname")) if part) or (_lead(stored) or ""),
+        rooms=stay.rooms, rate_comments=comments, cancellation=cancellation,
+        supplier_name=supplier.get("name"), supplier_vat=supplier.get("vatNumber"))
+    pdf = await run_in_threadpool(hotel_voucher_pdf.render, document, datetime.now(timezone.utc))
+    return Download(pdf, "application/pdf", f"{stored.reference}-hotel-voucher.pdf")

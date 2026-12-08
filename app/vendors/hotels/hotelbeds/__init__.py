@@ -1,0 +1,1 @@
+"""Hotelbeds (APItude) hotel supplier."""
