@@ -336,7 +336,8 @@ def _travelers(doc: Itinerary, width: float) -> Table:
 def _leg(doc: Itinerary, segment: dict, width: float) -> KeepTogether:
     code, airline, flight = airline_of(segment)
     origin, destination = (segment.get("origin") or "").upper(), (segment.get("destination") or "").upper()
-    direction = "Return" if segment.get("direction") == "return" else "Outbound"
+    leg = segment.get("leg")
+    direction = f"Flight {leg}" if isinstance(leg, int) and leg > 0 else "Return" if segment.get("direction") == "return" else "Outbound"
     title = f"{direction}  ·  {city(origin) or origin}  to  {city(destination) or destination}"
     bar = Table([[_p(title, size=10.5, bold=True, color=colors.white)]], colWidths=[width])
     bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), TEAL), ("LEFTPADDING", (0, 0), (-1, -1), 10),

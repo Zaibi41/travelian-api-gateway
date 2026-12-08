@@ -432,6 +432,7 @@ class BookingSegment(BaseModel):
     """One flight of the Itinerary tab, as the supplier described it when the booking was held."""
 
     direction: Literal["outbound", "return"]
+    leg: int | None = Field(None, description="Multi-city: which flight of the trip (1, 2, ...). Omitted for one-way and round trip.")
     origin: str
     destination: str
     airline_code: str | None = None

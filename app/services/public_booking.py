@@ -168,7 +168,8 @@ async def search_flights(request) -> object:
     from app.services import live_flights
 
     key = (request.origin, request.destination, request.departure_date, request.return_date, request.adults,
-           request.children, request.infants, request.cabin)
+           request.children, request.infants, request.cabin,
+           tuple((leg.origin, leg.destination, leg.departure_date) for leg in request.legs) if request.legs else None)
     now = time.monotonic()
     cached = _flight_cache.get(key)
     if cached and cached[0] > now:
@@ -221,8 +222,9 @@ def _slots() -> asyncio.Semaphore:
 
 def _remember_lowest(request, view) -> None:
     """Keep the lowest selling price per adult of a completed one-way, adults-only search for its date."""
-    if request.return_date or request.children or request.infants or getattr(view, "status", None) != "complete":
-        return
+    if (request.return_date or request.legs or request.children or request.infants
+            or getattr(view, "status", None) != "complete"):
+        return  # multi-city prices are for the whole trip, not the first flight's date
     prices = [fare.selling_price for journey in view.journeys if journey.direction == "outbound"
               for flight in journey.flights for fare in flight.fares if fare.selling_price]
     key = (request.origin, request.destination, request.cabin, request.adults, request.departure_date)
@@ -538,7 +540,8 @@ class PublicFlightRequest(BaseModel):
     held until staff verify the money and issue by hand, D49)."""
 
     search_id: str = Field(min_length=8, max_length=64, description="From POST /v1/public/flights/search.")
-    fare_ids: list[str] = Field(min_length=1, max_length=2, description="The chosen fare, and its return fare for a round trip.")
+    fare_ids: list[str] = Field(min_length=1, max_length=4, description="The chosen fare, and its return fare for a round trip; "
+                                                                        "multi-city: the itinerary fare's fare_ids, in order.")
     contact: HoldContact = Field(description="Name, phone (code and number) and email: all required.")
     passengers: list[HoldPassenger] = Field(min_length=1, max_length=9)
     payment_method: Literal["card", "bank_transfer", "jazzcash", "book_only"] = Field(

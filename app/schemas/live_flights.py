@@ -83,6 +83,37 @@ class JourneyView(BaseModel):
     flights: list[FlightView]
 
 
+class ItineraryLegFare(BaseModel):
+    """The fare on one flight of an itinerary."""
+    name: str
+    baggage: str | None = None
+    baggage_detail: str | None = None
+    refund: str | None = None
+    refundable: bool | None = None
+
+
+class ItineraryFareView(BaseModel):
+    """One price for the whole multi-city trip: a fare on every flight, booked together."""
+    id: str = Field(description="Opaque.")
+    fare_ids: list[str] = Field(description="One fare ID per flight, in order: send them all to reprice and to book.")
+    name: str = Field(description="The fare name, e.g. 'Value'; 'Value + Flexi' when the flights' fares differ.")
+    legs: list[ItineraryLegFare] = Field(description="Each flight's fare, in order (baggage and refund rules per flight).")
+    refundable: bool | None = Field(None, description="True only when every flight's fare can be refunded; omitted when a fare doesn't say.")
+    selling_price: FlightMoney | None = Field(None, description="Per adult, all flights.")
+    total_price: FlightMoney | None = Field(None, description="Selling total for every traveler searched, all flights.")
+    passenger_prices: list["PassengerPrice"] | None = None
+    supplier: str | None = Field(None, description="Only with the supplier names permission.")
+    supplier_cost: FlightMoney | None = Field(None, description="Per adult, all flights. Only with the cost and margin permission.")
+    booking_mode: Literal["hold", "request"] = "hold"
+
+
+class ItineraryView(BaseModel):
+    """Multi-city: flights the supplier sells together (one per searched flight, in order) and their prices."""
+    id: str = Field(description="Opaque.")
+    flights: list[FlightView] = Field(description="One per searched flight, in order. Their own `fares` are empty: prices are in `fares` here.")
+    fares: list[ItineraryFareView] = Field(description="Cheapest first.")
+
+
 class ProviderStatus(BaseModel):
     name: str
     status: Literal["responded", "failed", "not_configured"]
@@ -93,13 +124,15 @@ class FlightSearchView(BaseModel):
     expires_at: datetime
     status: Literal["complete", "unavailable"]
     notice: str | None = Field(None, description='D24: "Some results may be missing" only when a provider fails and other results are returned; never with status "unavailable". No provider names.')
-    journeys: list[JourneyView]
+    journeys: list[JourneyView] = Field(description="One-way and round trip. Empty for a multi-city search.")
+    itineraries: list[ItineraryView] | None = Field(None, description="Multi-city only: every bookable combination, cheapest first.")
     providers: list[ProviderStatus] | None = Field(None, description="Only with the supplier names permission.")
 
 
 class RepriceRequest(BaseModel):
     search_id: str = Field(min_length=8, max_length=64)
-    fare_ids: list[str] = Field(min_length=1, max_length=2, description="Outbound fare, then the return fare for a round trip.")
+    fare_ids: list[str] = Field(min_length=1, max_length=4, description="Outbound fare, then the return fare for a round trip; "
+                                                                        "multi-city: the itinerary fare's fare_ids, in order.")
 
 
 class PassengerPrice(BaseModel):
@@ -237,3 +270,6 @@ class HoldView(BaseModel):
 
 
 FareView.model_rebuild()  # passenger_prices refers to PassengerPrice, defined further down
+ItineraryFareView.model_rebuild()
+ItineraryView.model_rebuild()
+FlightSearchView.model_rebuild()

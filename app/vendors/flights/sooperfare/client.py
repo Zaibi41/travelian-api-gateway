@@ -68,14 +68,18 @@ TRAVELER_TYPES = (("adult", "adults"), ("child", "children"), ("infant", "infant
 
 
 def search_body(*, origin: str, destination: str, departure: date, return_date: date | None, adults: int, children: int,
-                infants: int, cabin: str, provider: str | None = None) -> dict[str, Any]:
+                infants: int, cabin: str, provider: str | None = None, trip: list[tuple[str, str, date]] | None = None) -> dict[str, Any]:
+    """trip: multi-city, every flight (origin, destination, date) in order; SooperFare's trip_type "multi_city" (read live
+    8 December 2026: each option then holds one flight per leg, in order)."""
     legs = [{"from": origin, "to": destination, "date": departure.isoformat(), "return": None}]
-    if return_date:
+    if trip:
+        legs = [{"from": a, "to": b, "date": day.isoformat(), "return": None} for a, b, day in trip]
+    elif return_date:
         legs.append({"from": destination, "to": origin, "date": return_date.isoformat(), "return": None})
     counts = {"adults": adults, "children": children, "infants": infants}
     body: dict[str, Any] = {
         "flexible_dates": False,
-        "trip_type": "return" if return_date else "one_way",
+        "trip_type": "multi_city" if trip else "return" if return_date else "one_way",
         "cabin_class": cabin,
         "legs": legs,
         "travelers": [{"type": kind, "qty": counts[key]} for kind, key in TRAVELER_TYPES],

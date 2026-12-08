@@ -90,7 +90,7 @@ def _search_for(row: dict, people) -> "object":
 
 
 def _same(saved: dict, offered: dict | None) -> bool:
-    return isinstance(offered, dict) and all(saved.get(key) == offered.get(key) for key in ("direction", "flight_number", "departure_local", "fare_name"))
+    return isinstance(offered, dict) and all(saved.get(key) == offered.get(key) for key in ("direction", "leg", "flight_number", "departure_local", "fare_name"))
 
 
 def _booking_row(reference: str) -> dict:

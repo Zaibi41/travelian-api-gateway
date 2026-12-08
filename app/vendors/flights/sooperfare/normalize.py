@@ -35,6 +35,9 @@ class Fare:
     #: SooperFare's own is_refundable; None when it doesn't say.
     refundable: bool | None = None
     change: str | None = None
+    #: combinability_fares (multi-city / return, read live 8 December 2026, Turkish): the fare ref_ids of the next flight
+    #: this fare may be sold with. Empty: SooperFare sets no limit.
+    combinable: tuple[str, ...] = ()
 
     @property
     def adult_each_minor(self) -> int | None:
@@ -118,7 +121,9 @@ def parse_fare(raw: dict) -> Fare | None:
                 currency=currency, per_type=per_type, baggage=from_sooperfare(raw.get("baggage_policies")),
                 refund=_policy(policies, "refund", currency) or ("Refundable (airline fees apply)" if raw.get("is_refundable") else "Non-refundable"),
                 refundable=raw["is_refundable"] if isinstance(raw.get("is_refundable"), bool) else None,
-                change=_policy(policies, "exchange", currency))
+                change=_policy(policies, "exchange", currency),
+                combinable=tuple(str(item["fare_ref_id"]) for item in raw.get("combinability_fares") or []
+                                 if isinstance(item, dict) and item.get("fare_ref_id")))
 
 
 def _carrier_name(carrier: dict) -> str | None:
@@ -184,7 +189,9 @@ def with_fares(answer: dict, priced: list[dict]) -> dict:
     return {**answer, "data": {**answer["data"], "providers": providers}}
 
 
-def parse_search(answer: dict, origin: str, two_way: bool) -> list[Result]:
+def parse_search(answer: dict, origin: str, two_way: bool, flights_per_option: int | None = None) -> list[Result]:
+    """Options with one flight per leg: 1 (one-way), 2 (two_way) or flights_per_option (multi-city), the first leaving
+    from origin."""
     data = answer.get("data") if isinstance(answer, dict) else None
     if not isinstance(data, dict) or not data.get("ref_id"):
         return []
@@ -196,7 +203,7 @@ def parse_search(answer: dict, origin: str, two_way: bool) -> list[Result]:
             if leg.get("fares_on_request") or not leg.get("ref_id"):
                 continue
             flights = [flight for flight in (parse_flight(f) for f in leg.get("flights") or []) if flight]
-            if len(flights) != (2 if two_way else 1) or flights[0].origin != origin:
+            if len(flights) != (flights_per_option or (2 if two_way else 1)) or flights[0].origin != origin:
                 continue
             result.options.append(Option(ref_id=str(leg["ref_id"]), flights=flights))
         if result.options:
