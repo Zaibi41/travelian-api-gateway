@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.field_visibility import NONE, BackOfficeUser
-from app.db import booking_people, group_holds as store, public_bookings
+from app.db import booking_people, group_holds as store, payment_tests, public_bookings
 from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupHoldRequest
 from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
@@ -697,6 +697,21 @@ def flight_paid_status(row: dict) -> str:
     return "processing" if row["pnr"] and issuance.ticketing_on(row.get("provider_id")) else "confirmed"
 
 
+def _payment_test_view(row: dict) -> PublicBookingView:
+    """A Rs 10 payment test (app.db.payment_tests): payable until paid or 24 hours old; nothing behind it at a supplier."""
+    now = _now()
+    paid = row["payment_status"] == "paid"
+    expired = not paid and row["hold_expires_at"] is not None and row["hold_expires_at"] <= now
+    status = "confirmed" if paid else "expired" if expired else "held"
+    return PublicBookingView(
+        reference=row["reference"], status=status, payment_status=row["payment_status"], live=True,  # type: ignore[arg-type]
+        can_pay=status == "held" and row["payment_status"] == "unpaid", product=row["product"],
+        total=PublicMoney(amount_minor=row["total_minor"], currency=row["currency"]),
+        paid=PublicMoney(amount_minor=row["paid_minor"], currency=row["currency"]),
+        hold_expires_at=row["hold_expires_at"] if status == "held" else None, route="PayFast test payment",
+    )
+
+
 async def _other_view(row: dict) -> PublicBookingView:
     """The guest's view of a non-group booking (website flights): no PNR or tickets until issued."""
     now = _now()
@@ -798,6 +813,8 @@ def with_payment_details(view: PublicBookingView, product: str) -> PublicBooking
 
 async def _booking_view(reference: str) -> tuple[PublicBookingView, str]:
     row = await run_in_threadpool(public_bookings.summary, reference)
+    if row is not None and row["provider_id"] == payment_tests.PROVIDER:
+        return _payment_test_view(row), row["product"]
     if row is not None and row["product"] == "hotel":
         return await _hotel_view(row), "hotel"
     if row is not None and row["product"] != "group":
@@ -931,7 +948,8 @@ async def start_payment(reference: str, token: str) -> CheckoutView:
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now." if view.live else
                           "This is a booking request. Travelian will confirm the fare before payment.", "not_payable")
-    await group_holds.refresh_for_payment(reference)  # a supplier cancellation blocks the payment
+    if not await run_in_threadpool(payment_tests.is_test, reference):
+        await group_holds.refresh_for_payment(reference)  # a supplier cancellation blocks the payment
     view = await booking_view(reference)
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now.", "not_payable")
@@ -975,6 +993,8 @@ async def payfast_result(params: dict[str, str], source: str) -> public_bookings
         transaction_id=result.transaction_id, amount_minor=result.amount_minor, message=result.message, source=source, now=_now(),
     )
     logger.info("PayFast result applied", extra={"source": source, "outcome": outcome.status, "reference": outcome.reference})
+    if outcome.supplier == payment_tests.PROVIDER:
+        return outcome  # a Rs 10 payment test: recorded as paid, nothing booked or issued
     if outcome.status == "paid" and outcome.payment_status == "paid":
         # D48: the only way into automatic flight issuance. Reached only here: a result verified with the secured key, for
         # the amount asked, recorded once (a repeat is 'already_paid'), that made the booking fully paid.
@@ -1004,7 +1024,8 @@ async def start_alfalah_payment(reference: str, token: str) -> CheckoutView:
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now." if view.live else
                           "This is a booking request. Travelian will confirm the fare before payment.", "not_payable")
-    await group_holds.refresh_for_payment(reference)  # a supplier cancellation blocks the payment
+    if not await run_in_threadpool(payment_tests.is_test, reference):
+        await group_holds.refresh_for_payment(reference)  # a supplier cancellation blocks the payment
     view = await booking_view(reference)
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now.", "not_payable")
@@ -1052,6 +1073,8 @@ async def alfalah_result(params: dict[str, str], source: str) -> public_bookings
                                               amount_minor=result.amount_minor, message=result.message, source=source, now=_now(),
                                               provider="alfalah", test_money=alfalah.sandbox()))
     logger.info("Bank Alfalah result applied", extra={"source": source, "outcome": outcome.status, "reference": outcome.reference})
+    if outcome.supplier == payment_tests.PROVIDER:
+        return outcome  # a Rs 10 payment test: recorded as paid, nothing booked or issued
     if outcome.status == "paid" and outcome.payment_status == "paid" and alfalah.production():
         # D48: automatic flight issuing only after a verified payment of real money (never on the APG sandbox).
         from app.services import flight_payments

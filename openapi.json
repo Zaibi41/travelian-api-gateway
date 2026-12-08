@@ -13004,6 +13004,50 @@
         "title": "PaymentShortfall",
         "type": "object"
       },
+      "PaymentTestCreated": {
+        "properties": {
+          "amount_minor": {
+            "description": "Always 1000 (Rs 10), before the card fee.",
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "pay_url": {
+            "description": "The website page that pays it through the live checkout. Valid 24 hours; keep it private.",
+            "title": "Pay Url",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "amount_minor",
+          "pay_url"
+        ],
+        "title": "PaymentTestCreated",
+        "type": "object"
+      },
+      "PaymentTestInput": {
+        "additionalProperties": false,
+        "properties": {
+          "product": {
+            "description": "Which website booking the test stands for. The amount is always Rs 10.",
+            "enum": [
+              "group",
+              "hotel"
+            ],
+            "title": "Product",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product"
+        ],
+        "title": "PaymentTestInput",
+        "type": "object"
+      },
       "PictureUploadRequest": {
         "properties": {
           "content_type": {
@@ -36251,6 +36295,62 @@
           }
         ],
         "summary": "Send Test Email",
+        "tags": [
+          "admin system"
+        ]
+      }
+    },
+    "/v1/admin/system/payment-test": {
+      "post": {
+        "description": "A Rs 10 test booking, marked test, to pay through the real website checkout (PayFast). Nothing is held, booked or\nissued at a supplier, before or after payment; the payment is recorded on the booking like any other. Audited.",
+        "operationId": "create_payment_test_v1_admin_system_payment_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentTestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentTestCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Payment Test",
         "tags": [
           "admin system"
         ]
