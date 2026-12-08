@@ -21,7 +21,8 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
 from app.schemas.flights import FlightSearchRequest
-from app.schemas.live_flights import FareView, FlightMoney, PassengerPrice, FlightSearchView, FlightView, JourneyView, ProviderStatus, SegmentView
+from app.schemas.live_flights import (FareView, FlightMoney, PassengerPrice, FlightSearchView, FlightView, ItineraryFareView, ItineraryLegFare,
+                                      ItineraryView, JourneyView, ProviderStatus, SegmentView)
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairClient, SouthairError, SouthairNotConfigured, configured_client
 from app.services import baggage, restricted_airlines, suppliers
@@ -60,6 +61,8 @@ class FareRef:
     ht: "HtRef | None" = None
     #: Who it is sold to (b2c or b2b), for the pricing rules: set by the search, the same at reprice and hold.
     channel: str = "b2c"
+    #: Multi-city: which searched flight this fare is for (1, 2, ...); 0 for one-way and round trip.
+    leg: int = 0
 
 
 @dataclass(frozen=True)
@@ -333,7 +336,7 @@ SOOPERFARE_SEARCH_SECONDS = 25
 def _search_args(request: FlightSearchRequest) -> dict:
     return dict(origin=request.origin, destination=request.destination, departure=request.departure_date,
                 return_date=request.return_date, adults=request.adults, children=request.children, infants=request.infants,
-                cabin=request.cabin)
+                cabin=request.cabin, trip=[(leg.origin, leg.destination, leg.departure_date) for leg in request.legs] if request.legs else None)
 
 
 async def _southair_part(request: FlightSearchRequest, client_factory):
@@ -361,7 +364,8 @@ _airlines: dict[tuple, tuple[float, list[str]]] = {}
 
 
 async def _airlines_for(client, request: FlightSearchRequest, args: dict) -> list[str]:
-    key = (request.origin, request.destination, request.return_date is not None, request.cabin)
+    route = tuple((leg.origin, leg.destination) for leg in request.legs) if request.legs else (request.origin, request.destination)
+    key = (route, request.return_date is not None, request.cabin)
     cached = _airlines.get(key)
     if cached and cached[0] > time.monotonic():
         return cached[1]
@@ -417,7 +421,8 @@ async def sooperfare_results(request: FlightSearchRequest, factory=None, provide
             failures += 1
             logger.warning("SooperFare airline search failed", extra={"airline": pid, "error_code": getattr(answer, "error_code", type(answer).__name__)})
             continue
-        results.extend(sf_normalize.parse_search(answer, request.origin, two_way=request.return_date is not None))
+        results.extend(sf_normalize.parse_search(answer, request.origin, two_way=request.return_date is not None,
+                                                 flights_per_option=len(request.legs) if request.legs else None))
     if ids and failures == len(ids):
         raise sooperfare.SooperfareError("all_failed", "The flight supplier couldn't search right now.")
     return results
@@ -427,8 +432,8 @@ async def _as_is(value):
     return value
 
 
-def _sf_segment(direction: str, flight: sf_normalize.Flight, fare: sf_normalize.Fare) -> dict:
-    return {
+def _sf_segment(direction: str, flight: sf_normalize.Flight, fare: sf_normalize.Fare, leg: int = 0) -> dict:
+    return {**({"leg": leg} if leg else {}),
         "direction": direction, "origin": flight.origin, "destination": flight.destination,
         "airline_code": flight.airline_code, "airline_name": flight.airline_name, "flight_number": flight.flight_number,
         "departure_local": flight.departure_local, "arrival_local": flight.arrival_local,
@@ -510,6 +515,109 @@ def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], 
                 )
                 seen[key] = (view, signatures)
                 flights_by_direction[direction].append((flight.departure_local or "", view))
+
+
+def _combinations(flights: list[sf_normalize.Flight]) -> list[list[sf_normalize.Fare]]:
+    """The fares sold together on an option's flights: for each fare of the first flight, the same fare name on every
+    later flight (its cheapest), else that flight's cheapest fare, within SooperFare's combinability list when it sends
+    one. Each combination once."""
+    combos, seen = [], set()
+    for first in sorted(flights[0].fares, key=lambda fare: fare.adult_each_minor or 0):
+        chain = [first]
+        for flight in flights[1:]:
+            allowed = [fare for fare in flight.fares if not chain[-1].combinable or fare.ref_id in chain[-1].combinable]
+            same = [fare for fare in allowed if fare.name == first.name]
+            pick = min(same or allowed, key=lambda fare: fare.adult_each_minor or 0, default=None)
+            if pick is None:
+                break
+            chain.append(pick)
+        key = tuple((fare.signature, fare.adult_each_minor) for fare in chain)
+        if len(chain) == len(flights) and key not in seen:
+            seen.add(key)
+            combos.append(chain)
+    return combos
+
+
+def _itinerary_fare(refs: list[FareRef], fares: list[sf_normalize.Fare], fare_ids: list[str], viewer: BackOfficeUser,
+                    request: FlightSearchRequest) -> ItineraryFareView:
+    """One price for the whole trip, worked out as reprice does (search_selling_total): the flights' supplier prices
+    added up, with the pricing rules of every fare, and SooperFare's platform fee share once."""
+    names = list(dict.fromkeys(fare.name for fare in fares))
+    refundable = None if any(fare.refundable is None for fare in fares) else all(fare.refundable for fare in fares)
+    view = ItineraryFareView(
+        id=secrets.token_urlsafe(12), fare_ids=fare_ids, name=" + ".join(names), refundable=refundable,
+        legs=[ItineraryLegFare(name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(), refund=fare.refund,
+                               refundable=fare.refundable) for fare in fares],
+        booking_mode="request" if any(restricted_airlines.segment_restricted(ref.segment) for ref in refs) else "hold",
+    )
+    currency = fares[0].currency
+    if any(fare.adult_each_minor is None for fare in fares) or len({fare.currency for fare in fares}) != 1:
+        return view
+    adjust = pricing_rules.for_fares(refs, currency)
+    cost_each = sum(fare.adult_each_minor or 0 for fare in fares)
+    selling = sell(cost_each, adjust)
+    share = sf_search_share(request.adults)
+    if selling is not None:
+        view.selling_price = FlightMoney(amount_minor=selling + share, currency=currency)
+        counts = passenger_counts(request)
+        per_leg = [sooperfare_cost_each(fare, counts) for fare in fares]
+        kinds = {kind for kind, _ in counts}
+        if all(kinds <= set(costs) for costs in per_leg):
+            summed = {kind: sum(costs[kind] for costs in per_leg) for kind in kinds}
+            _set_total(view, selling_by_type(counts, summed, share, adjust), currency)  # type: ignore[arg-type]
+    if viewer.visibility.cost_and_margin:
+        view.supplier_cost = FlightMoney(amount_minor=cost_each, currency=currency)
+    if viewer.visibility.supplier_names:
+        view.supplier = sooperfare.NAME
+    return view
+
+
+def _price_key(fare: ItineraryFareView) -> tuple[bool, int]:
+    price = fare.total_price or fare.selling_price
+    return (price is None, price.amount_minor if price else 0)
+
+
+def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], viewer: BackOfficeUser) -> list[ItineraryView]:
+    """Multi-city: each SooperFare option is flights sold together, one per searched flight, priced as the sum of its
+    flights' fares (read live 8 December 2026: SooperFare's own site adds the legs of one option, e.g. Qatar 2 x 141,866
+    = 283,732). The same flights in several options are one itinerary with every option's prices (cheapest first);
+    booking finds the option again by its flights, fares and prices (sf_price_selection)."""
+    request = session.request
+    by_flights: dict[tuple, tuple[ItineraryView, set]] = {}
+    for result in results:
+        for option in result.options:
+            key = (result.provider, tuple(flight.signature for flight in option.flights))
+            itinerary, seen = by_flights.get(key) or (None, set())
+            for fares in _combinations(option.flights):
+                same = tuple((fare.signature, fare.adult_each_minor) for fare in fares)
+                if same in seen:
+                    continue
+                seen.add(same)
+                refs, fare_ids = [], []
+                for number, (flight, fare) in enumerate(zip(option.flights, fares), start=1):
+                    fare_id = secrets.token_urlsafe(12)
+                    each = fare.adult_each_minor
+                    session.fares[fare_id] = FareRef(
+                        "outbound", f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
+                        normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
+                        _sf_segment("outbound", flight, fare, leg=number), provider=SOOPERFARE,
+                        sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel, leg=number,
+                    )
+                    refs.append(session.fares[fare_id])
+                    fare_ids.append(fare_id)
+                fare_view = _itinerary_fare(refs, fares, fare_ids, viewer, request)
+                if itinerary is None:
+                    itinerary = ItineraryView(id=secrets.token_urlsafe(9), fares=[], flights=[FlightView(
+                        id=secrets.token_urlsafe(9), airline_code=flight.airline_code, airline_name=flight.airline_name,
+                        flight_number=flight.flight_number, departure_local=flight.departure_local, arrival_local=flight.arrival_local,
+                        duration_minutes=flight.duration_minutes, stops=flight.stops, stop_cities=flight.stop_cities,
+                        segments=segment_views(flight.segments), fares=[]) for flight in option.flights])
+                itinerary.fares.append(fare_view)
+            if itinerary is not None:
+                itinerary.fares.sort(key=_price_key)
+                by_flights[key] = (itinerary, seen)
+    itineraries = [itinerary for itinerary, _ in by_flights.values() if itinerary.fares]
+    return sorted(itineraries, key=lambda item: (_price_key(item.fares[0]), item.flights[0].departure_local or ""))
 
 
 KYTE = kyte.NAME
@@ -699,7 +807,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
     on = {code: stored.get(code, {}).get("enabled", True) for code in ("southair", "sooperfare", KYTE, HITIT)}
-    use_southair = on["southair"]
+    multi_city = request.multi_city
+    use_southair = on["southair"] and not multi_city  # Southair has no multi-city search
     use_sooperfare = on["sooperfare"] and (sooperfare.configured() or sooperfare_factory is not None)
     tasks: dict[str, Awaitable] = {}
     if use_southair:
@@ -707,11 +816,11 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     if use_sooperfare:
         tasks["sooperfare"] = asyncio.wait_for(sooperfare_results(request, sooperfare_factory), SOOPERFARE_SEARCH_SECONDS)
     # Website searches see Kyte only with KYTE_PUBLIC_ENABLED (sandbox fares are never shown to customers).
-    use_kyte = on[KYTE] and (kyte_factory is not None or (kyte.configured() and (viewer.role != "website" or settings.kyte_public_enabled)))
+    use_kyte = on[KYTE] and not multi_city and (kyte_factory is not None or (kyte.configured() and (viewer.role != "website" or settings.kyte_public_enabled)))
     if use_kyte:
         tasks[KYTE] = asyncio.wait_for(kyte_results(request, kyte_factory), KYTE_SEARCH_SECONDS)
     # PIA through Hitit: back-office searches only unless HITIT_PUBLIC_ENABLED; one-way economy for now.
-    use_hitit = (on[HITIT] and hitit_searchable(request)
+    use_hitit = (on[HITIT] and not multi_city and hitit_searchable(request)
                  and (hitit_factory is not None or (hitit.configured() and (viewer.role != "website" or settings.hitit_public_enabled))))
     if use_hitit:
         tasks[HITIT] = asyncio.wait_for(hitit_results(request, hitit_factory), HITIT_SEARCH_SECONDS)
@@ -723,6 +832,7 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
 
     providers: list[ProviderStatus] = []
     flights_by_direction: dict[str, list[tuple[str, FlightView]]] = {"outbound": [], "return": []}
+    itineraries: list[ItineraryView] = []
     ranks: dict[int, int] = {}  # flights at the same time: the supplier higher up in Integrations is listed first
 
     def ranked(code: str) -> None:
@@ -765,7 +875,10 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
             logger.warning("SooperFare search failed", extra={"error_code": getattr(sf, "error_code", type(sf).__name__)})
             providers.append(ProviderStatus(name=sooperfare.NAME, status="failed"))
         else:
-            _add_sooperfare(session, sf, viewer, flights_by_direction)
+            if multi_city:
+                itineraries.extend(_sf_itineraries(session, sf, viewer))
+            else:
+                _add_sooperfare(session, sf, viewer, flights_by_direction)
             providers.append(ProviderStatus(name=sooperfare.NAME, status="responded"))
             ranked("sooperfare")
     if use_kyte:
@@ -794,18 +907,18 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
             ref = session.fares.get(fare_view.id)
             if ref is not None and restricted_airlines.segment_restricted(ref.segment):
                 fare_view.booking_mode = "request"
-    if not any(flights_by_direction.values()) and not any(p.status == "responded" for p in providers):
+    if not any(flights_by_direction.values()) and not itineraries and not any(p.status == "responded" for p in providers):
         return _unavailable(session, expires_at, providers, viewer)
     journeys = []
     for direction, origin, destination in (("outbound", request.origin, request.destination), ("return", request.destination, request.origin)):
-        if direction == "return" and not request.return_date:
+        if multi_city or (direction == "return" and not request.return_date):
             continue
         flights = [view for _, view in sorted(flights_by_direction[direction], key=lambda item: (item[0], ranks.get(id(item[1]), 0)))]
         journeys.append(JourneyView(direction=direction, origin=origin, destination=destination, flights=flights))
     _store(session)
     partial = any(p.status == "failed" for p in providers) and any(p.status == "responded" for p in providers)
     view = FlightSearchView(search_id=session.id, expires_at=expires_at, status="complete", journeys=journeys,
-                            notice=MISSING_NOTICE if partial else None)
+                            itineraries=itineraries if multi_city else None, notice=MISSING_NOTICE if partial else None)
     if viewer.visibility.supplier_names:
         view.providers = providers
     return view
@@ -875,6 +988,12 @@ def _selected_refs(session: SearchSession, fare_ids: list[str]) -> list[FareRef]
     refs = [session.fares.get(fare_id) for fare_id in fare_ids]
     if any(ref is None for ref in refs):
         raise RepriceError(404, "That fare isn't part of this search. Search again.", code="invalid_selection")
+    if session.request.legs:
+        if [ref.leg for ref in refs] != list(range(1, len(session.request.legs) + 1)):  # type: ignore[union-attr]
+            raise RepriceError(422, "Choose one fare for every flight of the trip.", code="invalid_selection")
+        if len({ref.provider for ref in refs}) != 1 or len({ref.sf.provider_id for ref in refs if ref.sf}) > 1:  # type: ignore[union-attr]
+            raise RepriceError(422, "Choose the fares of one itinerary.", code="invalid_selection")
+        return refs  # type: ignore[return-value]
     directions = [ref.direction for ref in refs]
     expected = ["outbound", "return"] if session.request.return_date else ["outbound"]
     if directions != expected:
@@ -926,7 +1045,7 @@ async def sf_price_selection(request: FlightSearchRequest, wanted: list[FareRef]
             priced.append((kind, number, total // number))
         fresh = [replace(ref, adult_total=normalize.Amount(Decimal(fare.adult_each_minor) / 100, fare.currency)  # type: ignore[union-attr]
                          if fare.adult_each_minor is not None else None,  # type: ignore[union-attr]
-                         segment=_sf_segment(ref.direction, flight, fare))  # type: ignore[arg-type]
+                         segment=_sf_segment(ref.direction, flight, fare, leg=ref.leg))  # type: ignore[arg-type]
                  for ref, flight, fare in zip(wanted, option.flights, fares)]
         context = {"provider_id": provider_id, "search_ref_id": result.search_ref_id, "option_ref_id": option.ref_id,
                    "passengers": [{"ref_id": p.ref_id, "type": p.kind, "required_fields": list(p.required_fields)} for p in quote.passengers],

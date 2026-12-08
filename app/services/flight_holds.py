@@ -95,8 +95,9 @@ def _add_months(day: date, months: int) -> date:
 def passport_warnings(request: HoldRequest, search) -> list[str]:
     """Expiry before the last travel date: error (422). Under 6 months' validity on an
     international route: a warning only (the destination's own rules decide)."""
-    last_travel = search.return_date or search.departure_date
-    international = not is_domestic(search.origin, search.destination)
+    legs = search.trip_legs()  # multi-city: every flight
+    last_travel = legs[-1].departure_date
+    international = any(not is_domestic(leg.origin, leg.destination) for leg in legs)
     warnings = []
     for passenger in request.passengers:
         expiry = passenger.document_expiry
@@ -315,7 +316,7 @@ async def no_double_booking(request: HoldRequest, viewer: BackOfficeUser, search
     (who is refused by what: app.services.duplicate_bookings.decide). Returns the possible double bookings let through
     (flag them with duplicate_bookings.flag once saved). Staff passengers stay claimed (in `stack`) until the
     booking is saved, so an identical staff call meanwhile is refused too."""
-    journeys = duplicate_bookings.search_journeys(search.origin, search.destination, search.departure_date, search.return_date)
+    journeys = duplicate_bookings.trip_journeys(search)
     try:
         stack.enter_context(duplicate_bookings.booking(request.passengers, journeys, viewer=viewer))
         return await duplicate_bookings.check(request.passengers, journeys, viewer=viewer, exclude_reference=into)
@@ -370,7 +371,7 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
     if given != counts:
         raise HoldError(422, "The passengers must match the search (adults, children, infants).", code="passengers_mismatch")
     # Ages are taken on the last travel date (the return date of a round trip), as the airlines rule (issue #52).
-    passengers = _supplier_passengers(request, quote.request.return_date or quote.request.departure_date)
+    passengers = _supplier_passengers(request, quote.request.trip_legs()[-1].departure_date)
     warnings = passport_warnings(request, quote.request)
     flags = await no_double_booking(request, viewer, quote.request, stack, into)
     warnings = warnings + duplicate_bookings.warnings_for(flags, viewer)  # staff only; the website's answer never differs

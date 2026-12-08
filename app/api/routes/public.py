@@ -146,7 +146,7 @@ async def request_flight(body: service.PublicFlightRequest, request: Request):
 
 class FlightPaymentQuery(BaseModel):
     search_id: str = Field(min_length=8, max_length=64)
-    fare_ids: list[str] = Field(min_length=1, max_length=2)
+    fare_ids: list[str] = Field(min_length=1, max_length=4)
 
 
 @router.post("/flights/payment-options", response_model=service.FlightPaymentOptions,

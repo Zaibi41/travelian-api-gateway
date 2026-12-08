@@ -3938,6 +3938,18 @@
             ],
             "title": "Flight Number"
           },
+          "leg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Multi-city: which flight of the trip (1, 2, ...). Omitted for one-way and round trip.",
+            "title": "Leg"
+          },
           "meal": {
             "anyOf": [
               {
@@ -6555,7 +6567,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 2,
+            "maxItems": 4,
             "minItems": 1,
             "title": "Fare Ids",
             "type": "array"
@@ -6818,6 +6830,23 @@
             "title": "Infants",
             "type": "integer"
           },
+          "legs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SearchLeg"
+                },
+                "maxItems": 4,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Multi-city: every flight in order (2 to 4), each on or after the one before. origin, destination and departure_date may then be left out (they are the first flight's); return_date must be left out.",
+            "title": "Legs"
+          },
           "origin": {
             "examples": [
               "KHI"
@@ -6855,7 +6884,23 @@
             "title": "Expires At",
             "type": "string"
           },
+          "itineraries": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ItineraryView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Multi-city only: every bookable combination, cheapest first.",
+            "title": "Itineraries"
+          },
           "journeys": {
+            "description": "One-way and round trip. Empty for a multi-city search.",
             "items": {
               "$ref": "#/components/schemas/JourneyView"
             },
@@ -11377,6 +11422,216 @@
         "title": "IssueTicketRequest",
         "type": "object"
       },
+      "ItineraryFareView": {
+        "description": "One price for the whole multi-city trip: a fare on every flight, booked together.",
+        "properties": {
+          "booking_mode": {
+            "default": "hold",
+            "enum": [
+              "hold",
+              "request"
+            ],
+            "title": "Booking Mode",
+            "type": "string"
+          },
+          "fare_ids": {
+            "description": "One fare ID per flight, in order: send them all to reprice and to book.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fare Ids",
+            "type": "array"
+          },
+          "id": {
+            "description": "Opaque.",
+            "title": "Id",
+            "type": "string"
+          },
+          "legs": {
+            "description": "Each flight's fare, in order (baggage and refund rules per flight).",
+            "items": {
+              "$ref": "#/components/schemas/ItineraryLegFare"
+            },
+            "title": "Legs",
+            "type": "array"
+          },
+          "name": {
+            "description": "The fare name, e.g. 'Value'; 'Value + Flexi' when the flights' fares differ.",
+            "title": "Name",
+            "type": "string"
+          },
+          "passenger_prices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PassengerPrice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passenger Prices"
+          },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True only when every flight's fare can be refunded; omitted when a fare doesn't say.",
+            "title": "Refundable"
+          },
+          "selling_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per adult, all flights."
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with the supplier names permission.",
+            "title": "Supplier"
+          },
+          "supplier_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per adult, all flights. Only with the cost and margin permission."
+          },
+          "total_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Selling total for every traveler searched, all flights."
+          }
+        },
+        "required": [
+          "id",
+          "fare_ids",
+          "name",
+          "legs"
+        ],
+        "title": "ItineraryFareView",
+        "type": "object"
+      },
+      "ItineraryLegFare": {
+        "description": "The fare on one flight of an itinerary.",
+        "properties": {
+          "baggage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage"
+          },
+          "baggage_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage Detail"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "refund": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund"
+          },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refundable"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ItineraryLegFare",
+        "type": "object"
+      },
+      "ItineraryView": {
+        "description": "Multi-city: flights the supplier sells together (one per searched flight, in order) and their prices.",
+        "properties": {
+          "fares": {
+            "description": "Cheapest first.",
+            "items": {
+              "$ref": "#/components/schemas/ItineraryFareView"
+            },
+            "title": "Fares",
+            "type": "array"
+          },
+          "flights": {
+            "description": "One per searched flight, in order. Their own `fares` are empty: prices are in `fares` here.",
+            "items": {
+              "$ref": "#/components/schemas/FlightView"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "id": {
+            "description": "Opaque.",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "flights",
+          "fares"
+        ],
+        "title": "ItineraryView",
+        "type": "object"
+      },
       "JobList": {
         "properties": {
           "failed": {
@@ -13654,11 +13909,11 @@
             "description": "Name, phone (code and number) and email: all required."
           },
           "fare_ids": {
-            "description": "The chosen fare, and its return fare for a round trip.",
+            "description": "The chosen fare, and its return fare for a round trip; multi-city: the itinerary fare's fare_ids, in order.",
             "items": {
               "type": "string"
             },
-            "maxItems": 2,
+            "maxItems": 4,
             "minItems": 1,
             "title": "Fare Ids",
             "type": "array"
@@ -15057,11 +15312,11 @@
       "RepriceRequest": {
         "properties": {
           "fare_ids": {
-            "description": "Outbound fare, then the return fare for a round trip.",
+            "description": "Outbound fare, then the return fare for a round trip; multi-city: the itinerary fare's fare_ids, in order.",
             "items": {
               "type": "string"
             },
-            "maxItems": 2,
+            "maxItems": 4,
             "minItems": 1,
             "title": "Fare Ids",
             "type": "array"
@@ -17036,6 +17291,41 @@
           }
         },
         "title": "SavedPersonUpdate",
+        "type": "object"
+      },
+      "SearchLeg": {
+        "description": "One flight of a multi-city trip.",
+        "properties": {
+          "departure_date": {
+            "format": "date",
+            "title": "Departure Date",
+            "type": "string"
+          },
+          "destination": {
+            "examples": [
+              "KHI"
+            ],
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Destination",
+            "type": "string"
+          },
+          "origin": {
+            "examples": [
+              "LHE"
+            ],
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "departure_date"
+        ],
+        "title": "SearchLeg",
         "type": "object"
       },
       "SegmentView": {
