@@ -456,21 +456,36 @@ def _sf_fare_view(fare_id: str, fare: sf_normalize.Fare, viewer: BackOfficeUser,
     return view
 
 
+def _fare_sort_key(view: FareView) -> tuple[bool, int]:
+    price = view.total_price or view.selling_price
+    return (price is None, price.amount_minor if price else 0)
+
+
 def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], viewer: BackOfficeUser,
                     flights_by_direction: dict[str, list[tuple[str, FlightView]]]) -> None:
     """Each distinct SooperFare flight once per direction, with its fares. A return selection is matched to a bookable
-    option (outbound + return of the same airline) when it is priced."""
-    seen: set[tuple[str, str, str]] = set()
+    option (outbound + return of the same airline) when it is priced.
+    One-way: SooperFare can send the same flight in several options, each with its own fares (LHE-CDG Qatar on
+    8 December 2026: "Economy Classic" at Rs 189,261, 206,391 and 222,181 in three options). Every fare of every copy is
+    kept on the one flight, cheapest first; only the same fare at the same price is shown once. The copies share the fare
+    signature ("Economy Classic|T|1"), so booking finds the copy by its price (sf_price_selection). Return searches keep the first copy only, since a return
+    booking needs both fares from one option."""
+    seen: dict[tuple[str, str, str], tuple[FlightView, set[tuple[str, int | None]]]] = {}
+    one_way = session.request.return_date is None
     for result in results:
         for option in result.options:
             for index, flight in enumerate(option.flights):
                 direction = "outbound" if index == 0 else "return"
                 key = (result.provider, direction, flight.signature)
-                if key in seen:
+                if key in seen and not one_way:
                     continue
-                seen.add(key)
                 fare_views = []
+                signatures = seen[key][1] if key in seen else set()
                 for fare in flight.fares:
+                    same = (fare.signature, fare.adult_each_minor)  # copies share a signature but not always a price
+                    if same in signatures:
+                        continue
+                    signatures.add(same)
                     fare_id = secrets.token_urlsafe(12)
                     each = fare.adult_each_minor
                     session.fares[fare_id] = FareRef(
@@ -481,12 +496,20 @@ def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], 
                     )
                     fare_views.append(_sf_fare_view(fare_id, fare, viewer, session.request.adults, passenger_counts(session.request),
                                                     session.fares[fare_id]))
-                flights_by_direction[direction].append((flight.departure_local or "", FlightView(
+                if key in seen:
+                    view = seen[key][0]
+                    view.fares = sorted([*view.fares, *fare_views], key=_fare_sort_key)  # cheapest first; no price last
+                    continue
+                if one_way:
+                    fare_views.sort(key=_fare_sort_key)
+                view = FlightView(
                     id=secrets.token_urlsafe(9), airline_code=flight.airline_code, airline_name=flight.airline_name,
                     flight_number=flight.flight_number, departure_local=flight.departure_local, arrival_local=flight.arrival_local,
                     duration_minutes=flight.duration_minutes, stops=flight.stops, stop_cities=flight.stop_cities,
                     segments=segment_views(flight.segments), fares=fare_views,
-                )))
+                )
+                seen[key] = (view, signatures)
+                flights_by_direction[direction].append((flight.departure_local or "", view))
 
 
 KYTE = kyte.NAME
@@ -869,6 +892,7 @@ async def sf_price_selection(request: FlightSearchRequest, wanted: list[FareRef]
     provider_id = wanted[0].sf.provider_id  # type: ignore[union-attr]
     results = await sooperfare_results(request, lambda: client, provider_ids=[provider_id])
     signatures = [ref.sf.flight_signature for ref in wanted]  # type: ignore[union-attr]
+    candidates = []
     for result in results:
         for option in result.options:
             if [flight.signature for flight in option.flights] != signatures:
@@ -877,30 +901,37 @@ async def sf_price_selection(request: FlightSearchRequest, wanted: list[FareRef]
                      for flight, ref in zip(option.flights, wanted)]
             if any(fare is None for fare in fares):
                 continue
-            answer = await client.quote(result.search_ref_id, [(option.ref_id, flight.ref_id, fare.ref_id)  # type: ignore[union-attr]
-                                                               for flight, fare in zip(option.flights, fares)])
-            quote = sf_normalize.parse_quote(answer)
-            if quote is None:
-                raise RepriceError(502, "The supplier's price couldn't be read. Search again.")
-            if quote.fare_signatures != [fare.signature for fare in fares]:  # type: ignore[union-attr]
-                raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
-            counts = [("ADT", request.adults), ("CHD", request.children), ("INF", request.infants)]
-            priced = []
-            for kind, number in counts:
-                if not number:
-                    continue
-                count, total = quote.per_type.get(kind, (0, 0))
-                if count != number or total % number:
-                    raise RepriceError(422, "This fare can't be priced for these passengers. Search again.", code="adults_only")
-                priced.append((kind, number, total // number))
-            fresh = [replace(ref, adult_total=normalize.Amount(Decimal(fare.adult_each_minor) / 100, fare.currency)  # type: ignore[union-attr]
-                             if fare.adult_each_minor is not None else None,  # type: ignore[union-attr]
-                             segment=_sf_segment(ref.direction, flight, fare))  # type: ignore[arg-type]
-                     for ref, flight, fare in zip(wanted, option.flights, fares)]
-            context = {"provider_id": provider_id, "search_ref_id": result.search_ref_id, "option_ref_id": option.ref_id,
-                       "passengers": [{"ref_id": p.ref_id, "type": p.kind, "required_fields": list(p.required_fields)} for p in quote.passengers],
-                       "passport_required": quote.passport_required, "platform_fee_minor": quote.platform_fee_minor}
-            return fresh, quote.currency, priced, context
+            candidates.append((result, option, fares))
+    # SooperFare can send the same flights and fare signature in several options at different prices (_add_sooperfare):
+    # the copy at the chosen price, else (the price moved) the cheapest.
+    chosen = [to_minor(ref.adult_total.value) if ref.adult_total else None for ref in wanted]
+    candidates.sort(key=lambda item: ([fare.adult_each_minor for fare in item[2]] != chosen,
+                                      sum(fare.adult_each_minor or 0 for fare in item[2])))
+    for result, option, fares in candidates[:1]:
+        answer = await client.quote(result.search_ref_id, [(option.ref_id, flight.ref_id, fare.ref_id)  # type: ignore[union-attr]
+                                                           for flight, fare in zip(option.flights, fares)])
+        quote = sf_normalize.parse_quote(answer)
+        if quote is None:
+            raise RepriceError(502, "The supplier's price couldn't be read. Search again.")
+        if quote.fare_signatures != [fare.signature for fare in fares]:  # type: ignore[union-attr]
+            raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
+        counts = [("ADT", request.adults), ("CHD", request.children), ("INF", request.infants)]
+        priced = []
+        for kind, number in counts:
+            if not number:
+                continue
+            count, total = quote.per_type.get(kind, (0, 0))
+            if count != number or total % number:
+                raise RepriceError(422, "This fare can't be priced for these passengers. Search again.", code="adults_only")
+            priced.append((kind, number, total // number))
+        fresh = [replace(ref, adult_total=normalize.Amount(Decimal(fare.adult_each_minor) / 100, fare.currency)  # type: ignore[union-attr]
+                         if fare.adult_each_minor is not None else None,  # type: ignore[union-attr]
+                         segment=_sf_segment(ref.direction, flight, fare))  # type: ignore[arg-type]
+                 for ref, flight, fare in zip(wanted, option.flights, fares)]
+        context = {"provider_id": provider_id, "search_ref_id": result.search_ref_id, "option_ref_id": option.ref_id,
+                   "passengers": [{"ref_id": p.ref_id, "type": p.kind, "required_fields": list(p.required_fields)} for p in quote.passengers],
+                   "passport_required": quote.passport_required, "platform_fee_minor": quote.platform_fee_minor}
+        return fresh, quote.currency, priced, context
     raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
 
 
