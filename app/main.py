@@ -38,12 +38,16 @@ async def lifespan(app: FastAPI):
     balances = asyncio.create_task(run_supplier_balance_checks(stop))
     # Safe journey reminders (System > Settings; off until switched on there).
     reminders = asyncio.create_task(journey_reminders.run_forever(stop))
+    # Bank Alfalah orders whose result never reached us: asked again, so a payment is recorded and a failed one closed.
+    from app.services.public_booking import run_alfalah_recheck_forever
+
+    alfalah_recheck = asyncio.create_task(run_alfalah_recheck_forever(stop))
     try:
         yield
     finally:
         app.state.ready = False
         stop.set()
-        for task in (job, recovery, balances, reminders):
+        for task in (job, recovery, balances, reminders, alfalah_recheck):
             task.cancel()
             try:
                 await task

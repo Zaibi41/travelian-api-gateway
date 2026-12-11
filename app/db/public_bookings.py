@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import text
@@ -117,10 +117,13 @@ class Outcome:
 
 
 def record_result(basket_id: str, *, paid: bool, err_code: str, transaction_id: str | None, amount_minor: int | None,
-                  message: str | None, source: str, now: datetime, provider: str = "payfast", test_money: bool = False) -> Outcome:
+                  message: str | None, source: str, now: datetime, provider: str = "payfast", test_money: bool = False,
+                  paid_reopens_failed: bool = False) -> Outcome:
     """Apply one verified result (PayFast's hash-checked result, or Bank Alfalah's order status asked by the gateway).
     Idempotent: an attempt changes state once; later copies are ignored. provider must match the attempt's.
-    test_money: a sandbox payment (Bank Alfalah sandbox): recorded, but flagged for staff review."""
+    test_money: a sandbox payment (Bank Alfalah sandbox): recorded, but flagged for staff review.
+    paid_reopens_failed (Bank Alfalah): a verified "Paid" for an attempt closed as failed or dropped is still recorded
+    (the bank's own status says the money was taken), with an event for staff; never the other way round."""
     with agencies.application_engine().begin() as connection:
         row = connection.execute(
             text("SELECT a.*, b.reference, b.product, b.provider_id AS booking_provider, b.total_minor, b.currency AS booking_currency, b.booking_status,"
@@ -130,8 +133,12 @@ def record_result(basket_id: str, *, paid: bool, err_code: str, transaction_id: 
         ).mappings().one_or_none()
         if row is None or (row.get("provider") or "payfast") != provider:
             return Outcome("", "unknown_basket")
-        if row["status"] != "initiated":
+        reopened = paid and paid_reopens_failed and row["status"] == "failed"
+        if row["status"] != "initiated" and not reopened:
             return Outcome(row["reference"], "already_paid" if row["status"] == "paid" else "already_failed")
+        if reopened:
+            _event(connection, row["booking_id"], None, "online_payment_reopened",
+                   {"provider": provider, "basket_id": basket_id, "was": row["err_code"], "source": source})
         if not paid:
             connection.execute(text("UPDATE payfast_attempts SET status = 'failed', err_code = :e, transaction_id = :t, updated_at = now()"
                                     " WHERE id = :id"), {"e": err_code[:8], "t": transaction_id, "id": row["id"]})
@@ -178,6 +185,18 @@ def record_result(basket_id: str, *, paid: bool, err_code: str, transaction_id: 
             "payer_reference": transaction_id or basket_id, "payment_status": status, "source": source, "needs_review": review,
         })
     return Outcome(row["reference"], "paid", status, row["product"], row["booking_provider"])
+
+
+def open_attempts(provider: str, *, now: datetime, min_age_seconds: float, max_age_seconds: float, limit: int) -> list[str]:
+    """Provider order ids of checkout attempts still open (initiated), started between max_age and min_age ago, oldest
+    first (the re-check of Bank Alfalah orders whose result never reached us)."""
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(
+            text("SELECT basket_id FROM payfast_attempts WHERE provider = :p AND status = 'initiated'"
+                 " AND created_at <= :young AND created_at >= :old ORDER BY created_at LIMIT :n"),
+            {"p": provider, "young": now - timedelta(seconds=min_age_seconds), "old": now - timedelta(seconds=max_age_seconds), "n": limit},
+        ).scalars().all()
+    return list(rows)
 
 
 def attempt_by_basket(basket_id: str) -> Attempt | None:

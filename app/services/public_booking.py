@@ -1066,16 +1066,25 @@ async def alfalah_result(params: dict[str, str], source: str) -> public_bookings
     if result is None:
         logger.warning("Bank Alfalah status could not be verified", extra={"source": source})
         return None
+    if result.closed:
+        # Failed or Dropped (Merchant Portal Manual): this order won't be paid. The attempt is closed with APG's status;
+        # the customer can pay again (a new order). A later verified "Paid" for it is still recorded.
+        logger.info("Bank Alfalah order closed", extra={"source": source, "status": result.status[:40]})
+        return await run_in_threadpool(
+            lambda: public_bookings.record_result(order_id, paid=False, err_code=result.status.strip().lower()[:8],
+                                                  transaction_id=result.transaction_id, amount_minor=result.amount_minor,
+                                                  message=result.message, source=source, now=_now(), provider="alfalah",
+                                                  test_money=alfalah.sandbox()))
     if not result.paid:
-        # Not paid (yet): APG's statuses besides "Paid" aren't a documented final failure, so the attempt stays open and a
-        # later return or listener call can still record it. The customer sees that the payment wasn't completed.
+        # Initiated (in process) or a status not in the manual: the attempt stays open; a later return, listener call or
+        # the re-check (recheck_alfalah_orders) records it. The customer sees that the payment wasn't completed.
         logger.info("Bank Alfalah order not paid", extra={"source": source, "status": result.status[:40]})
         attempt = await run_in_threadpool(public_bookings.attempt_by_basket, order_id)
         return public_bookings.Outcome(attempt.reference if attempt else "", "not_paid")
     outcome = await run_in_threadpool(
         lambda: public_bookings.record_result(order_id, paid=True, err_code="00", transaction_id=result.transaction_id,
                                               amount_minor=result.amount_minor, message=result.message, source=source, now=_now(),
-                                              provider="alfalah", test_money=alfalah.sandbox()))
+                                              provider="alfalah", test_money=alfalah.sandbox(), paid_reopens_failed=True))
     logger.info("Bank Alfalah result applied", extra={"source": source, "outcome": outcome.status, "reference": outcome.reference})
     if outcome.supplier == payment_tests.PROVIDER:
         return outcome  # a Rs 10 payment test: recorded as paid, nothing booked or issued
@@ -1090,3 +1099,39 @@ async def alfalah_result(params: dict[str, str], source: str) -> public_bookings
 
         hotel_bookings.start_after_verified_card_payment(outcome.reference)
     return outcome
+
+
+async def recheck_alfalah_orders() -> str | None:
+    """Bank Alfalah orders still open: ask APG again, the same way as a return or listener call (alfalah_result), so a
+    payment whose result never reached us is still recorded and a failed or dropped one is closed. Returns a summary."""
+    if not alfalah.configured():
+        return "Bank Alfalah isn't set up"
+    orders = await run_in_threadpool(lambda: public_bookings.open_attempts(
+        "alfalah", now=_now(), min_age_seconds=settings.alfalah_recheck_min_age_seconds,
+        max_age_seconds=settings.alfalah_recheck_max_age_seconds, limit=settings.alfalah_recheck_batch))
+    if not orders:
+        return "No open orders"
+    counts: dict[str, int] = {}
+    for order_id in orders:
+        outcome = await alfalah_result({"o": order_id}, source="recheck")
+        key = outcome.status if outcome else "not_verified"
+        counts[key] = counts.get(key, 0) + 1
+    return ", ".join(f"{count} {status.replace('_', ' ')}" for status, count in sorted(counts.items()))
+
+
+async def run_alfalah_recheck_forever(stop: asyncio.Event) -> None:
+    """Re-check open Bank Alfalah orders every ALFALAH_RECHECK_INTERVAL_SECONDS until `stop` is set (Logs > Jobs)."""
+    from app.services import jobs
+
+    while not stop.is_set():
+        try:
+            await jobs.finished("alfalah_recheck", True, await recheck_alfalah_orders())
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - the job must outlive one bad pass
+            await jobs.finished("alfalah_recheck", False, jobs.message_of(error))
+            logger.warning("Bank Alfalah re-check pass failed", exc_info=True)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=settings.alfalah_recheck_interval_seconds)
+        except asyncio.TimeoutError:
+            continue

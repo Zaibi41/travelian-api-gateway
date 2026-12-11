@@ -179,3 +179,74 @@ def test_payment_methods_offer_alfalah_only_when_allowed(alfalah_on):
     assert client.get("/v1/public/payment-methods").json()["alfalah"] is True
     with patch.object(settings, "alfalah_allow_sandbox", False):
         assert client.get("/v1/public/payment-methods").json()["alfalah"] is False
+
+
+@pytest.mark.parametrize("status", ["Failed", "Dropped", "DROPPED"])
+def test_failed_or_dropped_closes_the_order(alfalah_on, status):
+    """Merchant Portal Manual: Failed and Dropped are final; the attempt is closed with APG's status."""
+    recorded = []
+
+    def record(basket, **kw):
+        recorded.append((basket, kw))
+        return public_booking.public_bookings.Outcome("TRV-F-1", "failed")
+
+    closed = alfalah.Result(order_id="TRV1ABCD", paid=False, status=status, transaction_id=None, amount_minor=None, message=None)
+    with patch.object(public_booking.public_bookings, "record_result", record), patch.object(alfalah, "order_status", AsyncMock(return_value=closed)):
+        answer = client.post("/v1/public/payments/alfalah/return", json={"O": "TRV1ABCD"})
+    assert answer.json() == {"reference": "TRV-F-1", "result": "failed"}
+    basket, kw = recorded[0]
+    assert basket == "TRV1ABCD" and kw["paid"] is False and kw["err_code"] == status.lower() and kw["provider"] == "alfalah"
+
+
+def test_initiated_stays_open_and_paid_may_reopen_a_closed_order(alfalah_on):
+    initiated = alfalah.Result(order_id="TRV1ABCD", paid=False, status="Initiated", transaction_id=None, amount_minor=None, message=None)
+    assert not initiated.closed
+    with patch.object(public_booking.public_bookings, "record_result") as record, \
+            patch.object(public_booking.public_bookings, "attempt_by_basket", lambda b: None), \
+            patch.object(alfalah, "order_status", AsyncMock(return_value=initiated)):
+        assert client.post("/v1/public/payments/alfalah/return", json={"O": "TRV1ABCD"}).json()["result"] == "not_paid"
+    record.assert_not_called()
+
+    paid = alfalah.Result(order_id="TRV1ABCD", paid=True, status="Paid", transaction_id="T1", amount_minor=1399700, message=None)
+    with patch.object(public_booking.public_bookings, "record_result",
+                      lambda basket, **kw: public_booking.public_bookings.Outcome("TRV-F-1", "paid" if kw["paid_reopens_failed"] else "x")), \
+            patch.object(alfalah, "order_status", AsyncMock(return_value=paid)):
+        assert client.post("/v1/public/payments/alfalah/return", json={"O": "TRV1ABCD"}).json()["result"] == "paid"
+
+
+def test_recheck_asks_apg_about_every_open_order(alfalah_on):
+    answers = {"TRVAAAA1": alfalah.Result("TRVAAAA1", True, "Paid", "T1", 1399700, None),
+               "TRVBBBB2": alfalah.Result("TRVBBBB2", False, "Dropped", None, None, None),
+               "TRVCCCC3": alfalah.Result("TRVCCCC3", False, "Initiated", None, None, None),
+               "TRVDDDD4": None}
+    seen = {}
+
+    def opened(provider, **kw):
+        seen.update(kw, provider=provider)
+        return list(answers)
+
+    def record(basket, **kw):
+        return public_booking.public_bookings.Outcome("TRV-F-1", "paid" if kw["paid"] else "failed")
+
+    with patch.object(public_booking.public_bookings, "open_attempts", opened), \
+            patch.object(public_booking.public_bookings, "record_result", record), \
+            patch.object(public_booking.public_bookings, "attempt_by_basket", lambda b: None), \
+            patch.object(alfalah, "order_status", AsyncMock(side_effect=lambda order: answers[order])):
+        summary = asyncio.run(public_booking.recheck_alfalah_orders())
+    assert summary == "1 failed, 1 not paid, 1 not verified, 1 paid"
+    assert seen["provider"] == "alfalah" and seen["min_age_seconds"] == 600 and seen["max_age_seconds"] == 172_800 and seen["limit"] == 50
+
+
+def test_recheck_does_nothing_without_alfalah():
+    with patch.object(public_booking.public_bookings, "open_attempts") as opened:
+        assert asyncio.run(public_booking.recheck_alfalah_orders()) == "Bank Alfalah isn't set up"
+    opened.assert_not_called()
+    with patch.object(public_booking.public_bookings, "open_attempts", lambda provider, **kw: []), \
+            patch.object(alfalah, "configured", lambda: True):
+        assert asyncio.run(public_booking.recheck_alfalah_orders()) == "No open orders"
+
+
+def test_recheck_is_a_listed_job():
+    from app.services import jobs
+
+    assert jobs.JOBS["alfalah_recheck"].name == "Bank Alfalah open payments"
