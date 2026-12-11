@@ -27,6 +27,8 @@ class FlightSupplier(BaseModel):
         description="live: its fares are searched for customers; not_public: searched for staff only (Kyte until "
                     "KYTE_PUBLIC_ENABLED); not_configured: no credentials on this server, so its rules apply to nothing yet.")
     sources: list[SupplierSource] = Field([], description="SooperFare only: the sources a rule can be limited to.")
+    base_fare: bool = Field(False, description="Whether its fares come with a base fare. A percentage rule on the base fare "
+                                               "uses the total fare for a supplier that sends none.")
 
 
 class FlightSupplierList(BaseModel):

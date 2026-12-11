@@ -7023,6 +7023,12 @@
       },
       "FlightSupplier": {
         "properties": {
+          "base_fare": {
+            "default": false,
+            "description": "Whether its fares come with a base fare. A percentage rule on the base fare uses the total fare for a supplier that sends none.",
+            "title": "Base Fare",
+            "type": "boolean"
+          },
           "code": {
             "enum": [
               "southair",

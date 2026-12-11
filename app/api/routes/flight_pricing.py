@@ -58,7 +58,7 @@ async def list_suppliers(_: SuperAdmin):
     kyte_status = ("live" if settings.kyte_public_enabled else "not_public") if kyte.configured() else "not_configured"
     return FlightSupplierList(suppliers=[
         FlightSupplier(code="southair", name="Southair", status="live" if _southair_configured() else "not_configured"),
-        FlightSupplier(code="sooperfare", name="SooperFare", status="live" if sooperfare.configured() else "not_configured",
+        FlightSupplier(code="sooperfare", name="SooperFare", status="live" if sooperfare.configured() else "not_configured", base_fare=True,
                        sources=[SupplierSource(code=code, name=name) for code, name in store.SOOPERFARE_SOURCES.items()]),
         FlightSupplier(code="kyte", name="Kyte", status=kyte_status),
         FlightSupplier(code="hitit", name="Hitit (PIA)", status=(("live" if settings.hitit_public_enabled else "not_public")

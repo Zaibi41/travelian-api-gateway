@@ -102,6 +102,7 @@ def test_suppliers_list_names_sooperfares_sources(db):
     sooperfare = suppliers[1]
     assert {s["code"] for s in sooperfare["sources"]} == {"PK", "PA", "PF", "ONEAPI", "Z8", "SABRE"}
     assert suppliers[0]["sources"] == [] and suppliers[2]["sources"] == []
+    assert [s["code"] for s in suppliers if s["base_fare"]] == ["sooperfare"]  # the only one whose fares carry a base fare
 
 
 def test_product_and_channel_are_part_of_the_rule_and_changes_are_audited(db):
