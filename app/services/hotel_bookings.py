@@ -368,6 +368,16 @@ STATUS_MESSAGES = {
 }
 
 
+async def _email(reference: str, kind: str) -> None:
+    """A customer email about a website hotel booking (customer_emails records it on the booking). Never raises."""
+    from app.services import customer_emails  # late: it imports this module's store
+
+    try:
+        await customer_emails.send(reference, kind)
+    except Exception as error:  # noqa: BLE001 - an email never changes or blocks a booking
+        logger.warning("Hotel customer email not sent", extra={"reference": reference, "email_kind": kind, "exception_type": type(error).__name__})
+
+
 # ---------- booking at RateHawk ----------
 
 _running: dict[str, asyncio.Task] = {}
@@ -473,6 +483,8 @@ async def _finish(reference: str, client: RateHawkClient, actor: str | None, out
             logger.warning("Hotel order not read after booking", extra={"reference": reference, "error_code": error.error_code})
         await run_in_threadpool(lambda: store.set_result(reference, booking_status="confirmed", issuance_status="issued", supplier_status="ok",
                                                          actor=actor, action="hotel_booking_confirmed", details={}, supplier_order_id=order_id))
+        if paid:  # a paid website booking (staff bookings are confirmed to the customer by staff)
+            await _email(reference, "hotel_confirmed")
         return "confirmed"
     return await _failed(reference, actor, outcome.split(":", 1)[-1], paid)
 
@@ -487,6 +499,7 @@ async def _failed(reference: str, actor: str | None, code: str, paid: bool) -> s
             "paid_not_issued", reference=reference, passenger=_lead(stored), route=stored.stay.hotel_name if stored else None,
             fare_minor=stored.total_minor if stored else None, currency=stored.currency if stored else None, pnr=None, hold_expires_at=None,
             note="Website hotel booking paid by card, but the hotel couldn't confirm it. Rebook the stay or refund the customer.")
+        await _email(reference, "hotel_not_confirmed")
     return "failed"
 
 
@@ -534,6 +547,7 @@ def start_after_verified_card_payment(reference: str) -> None:
         try:
             await run_in_threadpool(lambda: store.set_result(reference, booking_status="payment_received", issuance_status="not_issued",
                                                              supplier_status="paid", actor=None, action="hotel_booking_paid", details={}))
+            await _email(reference, "hotel_payment_received")
             await book_at_supplier(reference, None, PAID_STATUSES, paid=True)
         except Exception as error:  # noqa: BLE001 - staff are alerted by the booking's state
             logger.warning("Paid hotel booking not placed", extra={"reference": reference, "exception_type": type(error).__name__})
@@ -584,6 +598,7 @@ async def website_book(request: HotelBookRequest, viewer: BackOfficeUser, card_a
             route=f"{quote.hotel.name}, {quote.check_in:%d %b} - {quote.check_out:%d %b %Y}", fare_minor=quote.price.selling_minor,
             currency="PKR", pnr=None, hold_expires_at=None,
             note="Website hotel request: nothing is booked or charged. Confirm the room and payment with the customer, then book it in Search > Hotels.")
+        await _email(reference, "hotel_request_received")
     return reference, status
 
 
@@ -639,6 +654,8 @@ async def _hotelbeds_result(stored: store.StoredStay, actor: str | None, booking
         await run_in_threadpool(lambda: store.set_result(reference, booking_status="confirmed", issuance_status="issued", supplier_status="ok",
                                                          actor=actor, action="hotel_booking_confirmed", details=details,
                                                          supplier_order_id=supplier_reference))
+        if paid:  # a paid website booking (staff bookings are confirmed to the customer by staff)
+            await _email(reference, "hotel_confirmed")
         if "supplier_total_higher" in details:
             # Already booked at Hotelbeds: staff decide whether to keep it or cancel it (Super Admin cancel).
             await notifications.booking_event(

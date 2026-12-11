@@ -231,3 +231,69 @@ def test_resend_failure_says_why_in_plain_words(wired, monkeypatch):
     monkeypatch.setattr(ce, "ses_send", lambda to, email: (False, "refused by the email service (AccessDenied): ..."))
     sent, message = ce.resend("TRV-1", "payment_received", "u-staff")
     assert not sent and message.startswith("Email blocked")
+
+
+# ---------- hotel bookings ----------
+
+HOTEL_FACTS = {**FACTS, "reference": "TRV-H-1", "product": "hotel", "itinerary": None, "pnr": None, "travelers": [], "paid_minor": 3_000_000}
+
+
+def _stay():
+    from datetime import date
+    from decimal import Decimal
+
+    from app.db import hotel_bookings as hotel_store
+
+    stay = hotel_store.Stay(hotel_name="Pearl Continental Lahore With A Very Long Hotel Name", address="Shahrah-e-Quaid-e-Azam", city="Lahore",
+                            country_code="PK", star_rating=5, check_in=date(2027, 1, 10), check_out=date(2027, 1, 12), nights=2,
+                            room_name="Deluxe King", board="Breakfast included", cancellation="Non-refundable", free_cancellation_until=None,
+                            rooms=[{"adults": 2, "children_ages": [], "guests": [{"first_name": "Ali", "last_name": "Raza"},
+                                                                                 {"first_name": "Sara", "last_name": "Raza"}]}],
+                            supplier_amount=Decimal("100"), supplier_currency="USD", exchange_rate=None)
+    return SimpleNamespace(stay=stay)
+
+
+@pytest.fixture
+def hotel(wired, monkeypatch):
+    from app.db import hotel_bookings as hotel_store
+
+    monkeypatch.setattr(ce, "_facts", lambda reference: dict(HOTEL_FACTS))
+    monkeypatch.setattr(hotel_store, "read", lambda reference: _stay())
+    return wired
+
+
+@pytest.mark.parametrize("kind, subject, words", [
+    ("hotel_request_received", "Hotel request received: TRV-H-1", "Nothing is booked or charged yet"),
+    ("hotel_payment_received", "Payment received for booking TRV-H-1", "confirming your room with the hotel"),
+    ("hotel_confirmed", "Hotel booking confirmed: TRV-H-1", "voucher"),
+    ("hotel_not_confirmed", "Booking TRV-H-1: we couldn't confirm your room", "Your money is safe"),
+])
+def test_hotel_emails_show_the_stay_not_flights(hotel, monkeypatch, kind, subject, words):
+    recorded, sent = hotel
+    monkeypatch.setattr(ce, "ses_send", lambda to, email: (sent.append((to, email)), (True, "sent"))[1])
+    assert ce.deliver("TRV-H-1", kind) == (True, "sent")
+    (to, email), = sent
+    assert to == "ali@example.invalid" and email.subject.startswith(subject)
+    for text in (email.html, email.text):
+        assert words in text and "Pearl Continental Lahore" in text and "10 Jan 2027" in text and "12 Jan 2027" in text
+        assert "Sara Raza" in text and "Breakfast included" in text
+        for flight_word in ("PNR", "ticket", "Passenger", "seats", "Baggage", "USD"):
+            assert flight_word not in text, flight_word  # no flight words, no supplier currency
+    assert recorded[-1][1:3] == (kind, True)
+
+
+def test_a_test_hotel_booking_gets_only_the_request_email(hotel, monkeypatch):
+    recorded, sent = hotel
+    monkeypatch.setattr(ce, "_facts", lambda reference: {**HOTEL_FACTS, "sandbox": True})
+    monkeypatch.setattr(ce, "ses_send", lambda to, email: (sent.append((to, email)), (True, "sent"))[1])
+    assert ce.deliver("TRV-H-1", "hotel_confirmed") == (False, "test booking: never emailed to a customer")
+    assert ce.deliver("TRV-H-1", "hotel_request_received") == (True, "sent")
+    assert len(sent) == 1
+
+
+def test_hotel_link_lasts_until_two_days_after_check_out(hotel, monkeypatch):
+    seen = []
+    monkeypatch.setattr(ce, "create_link", lambda booking_id, itinerary, purpose: (seen.append(itinerary), "tok")[1])
+    monkeypatch.setattr(ce, "ses_send", lambda to, email: (True, "sent"))
+    ce.deliver("TRV-H-1", "hotel_confirmed")
+    assert seen == [[{"departure_local": "2027-01-12"}]]

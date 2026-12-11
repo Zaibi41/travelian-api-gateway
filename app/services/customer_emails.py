@@ -34,7 +34,10 @@ from app.services import email_templates as t
 logger = logging.getLogger(__name__)
 
 KINDS = {"booking_held", "book_only_held", "bank_transfer", "jazzcash", "payment_received", "ticket_issued", "issuance_pending",
-         "paid_not_ticketed", "hold_expired", "booking_cancelled"}
+         "paid_not_ticketed", "hold_expired", "booking_cancelled",
+         "hotel_request_received", "hotel_payment_received", "hotel_confirmed", "hotel_not_confirmed"}
+# Website hotel bookings (no seats, no tickets): their own wording, built from the stay.
+HOTEL_KINDS = {"hotel_request_received", "hotel_payment_received", "hotel_confirmed", "hotel_not_confirmed"}
 # The emails that tell a customer their seats are held: a hold that ends is only mentioned to customers who got one.
 HOLD_KINDS = ("booking_held", "book_only_held", "bank_transfer", "jazzcash")
 LINK_DAYS = 30
@@ -93,7 +96,7 @@ def _facts(reference: str) -> dict[str, Any] | None:
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text(
             "SELECT b.id, b.reference, b.pnr, b.hold_expires_at, b.currency, b.total_minor, b.itinerary, b.product,"
-            " COALESCE(b.supplier_response ->> 'sandbox', 'false') = 'true' AS sandbox,"
+            " (COALESCE(b.supplier_response ->> 'sandbox', 'false') = 'true' OR (b.product = 'hotel' AND COALESCE(b.is_test, false))) AS sandbox,"
             " (SELECT COALESCE(SUM(p.amount_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id) AS paid_minor,"
             " (SELECT COALESCE(SUM(p.card_fee_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id)::bigint AS card_fee_minor,"
             " c.first_name AS c_first, c.last_name AS c_last, c.email AS c_email"
@@ -123,6 +126,36 @@ def baggage_of(legs: list[dict]) -> str | None:
     if len({words for _, words in shown}) == 1:
         return shown[0][1]
     return "; ".join(f"{route}: {words}" for route, words in shown)
+
+
+def _day(value) -> str:
+    return f"{value:%d %b %Y}" if value else "—"
+
+
+def hotel_booking_from(facts: dict[str, Any], link: str | None) -> t.Booking:
+    """A hotel booking for the hotel_* emails: the stay and guests as the website shows them; no supplier, order or cost."""
+    from app.db import hotel_bookings as hotel_store
+
+    stored = hotel_store.read(facts["reference"])
+    stay = stored.stay if stored else None
+    guests = [" ".join(filter(None, (g.get("first_name"), g.get("last_name")))) for room in (stay.rooms if stay else []) for g in room.get("guests", [])]
+    customer = " ".join(filter(None, (facts.get("c_first"), facts.get("c_last")))) or None
+    hotel = None if stay is None else t.HotelStay(
+        hotel_name=stay.hotel_name, city=stay.city, check_in=_day(stay.check_in), check_out=_day(stay.check_out), nights=stay.nights,
+        room=stay.room_name or None, board=stay.board or None, rooms=max(len(stay.rooms), 1))
+    return t.Booking(reference=facts["reference"], passengers=guests, amount_minor=facts["total_minor"] or 0, currency=facts["currency"] or "PKR",
+                     paid_minor=facts.get("paid_minor") or None, card_fee_minor=int(facts.get("card_fee_minor") or 0),
+                     customer_name=customer, view_url=link, hotel=hotel)
+
+
+def _link_itinerary(facts: dict[str, Any]) -> list | None:
+    """What the link's expiry is counted from: the flights, or a hotel's check-out day."""
+    if facts.get("product") != "hotel":
+        return facts.get("itinerary")
+    from app.db import hotel_bookings as hotel_store
+
+    stored = hotel_store.read(facts["reference"])
+    return [{"departure_local": stored.stay.check_out.isoformat()}] if stored else None
 
 
 def booking_from(facts: dict[str, Any], link: str | None) -> t.Booking:
@@ -165,6 +198,14 @@ def render(kind: str, booking: t.Booking, *, method: str = "card") -> t.Email:
         return t.hold_expired(booking)
     if kind == "booking_cancelled":
         return t.booking_cancelled(booking)
+    if kind == "hotel_request_received":
+        return t.hotel_request_received(booking)
+    if kind == "hotel_payment_received":
+        return t.hotel_payment_received(booking, method)
+    if kind == "hotel_confirmed":
+        return t.hotel_confirmed(booking)
+    if kind == "hotel_not_confirmed":
+        return t.hotel_not_confirmed(booking)
     raise ValueError(kind)
 
 
@@ -227,7 +268,8 @@ def deliver(reference: str, kind: str, *, method: str = "card", resend_by: str |
         facts = _facts(reference)
         if facts is None:
             return False, "booking not found"
-        if facts.get("sandbox"):
+        if facts.get("sandbox") and kind != "hotel_request_received":
+            # A request books nothing at the supplier, so it's real even while hotels run on a supplier's test system.
             return False, "test booking: never emailed to a customer"
         if not resend_by and _already_sent(facts["id"], kind):
             return False, "already sent"
@@ -242,11 +284,11 @@ def deliver(reference: str, kind: str, *, method: str = "card", resend_by: str |
             _record(facts["id"], kind, False, "no customer email on the booking", None, actor=resend_by)
             return False, "no customer email on the booking"
         try:
-            link = view_url(create_link(facts["id"], facts.get("itinerary"), kind))
+            link = view_url(create_link(facts["id"], _link_itinerary(facts), kind))
         except Exception:  # noqa: BLE001 - no link (e.g. before the migration): the button falls back to My Bookings
             logger.warning("Booking link not created", extra={"reference": reference})
             link = None
-        email = render(kind, booking_from(facts, link), method=method)
+        email = render(kind, (hotel_booking_from if kind in HOTEL_KINDS else booking_from)(facts, link), method=method)
         if _address_blocked(facts["id"]):
             # Bounced for good, or marked as spam, and the address hasn't been changed since (#59): don't send again.
             why = "address bounced or complained"
