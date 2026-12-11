@@ -6607,9 +6607,20 @@
             "title": "Airline Code"
           },
           "amount_minor": {
-            "description": "Rs per passenger, in paisa (whole rupees): negative takes it off the selling price (even below the supplier's cost), positive adds it.",
+            "default": 0,
+            "description": "kind fixed: Rs per passenger, in paisa (whole rupees): negative takes it off the selling price (even below the supplier's cost), positive adds it. 0 for a percentage.",
             "title": "Amount Minor",
             "type": "integer"
+          },
+          "basis": {
+            "default": "total",
+            "description": "What a percentage is taken from: total (the supplier's total fare) or base (its base fare, flights only; the total when the supplier sends no base fare). Always total for a fixed amount.",
+            "enum": [
+              "base",
+              "total"
+            ],
+            "title": "Basis",
+            "type": "string"
           },
           "channel": {
             "default": "both",
@@ -6625,6 +6636,28 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "kind": {
+            "default": "fixed",
+            "description": "fixed: amount_minor Rs per passenger. percent: percent_bp of the basis.",
+            "enum": [
+              "fixed",
+              "percent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "percent_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind percent: hundredths of a percent per passenger (250 = 2.5%), at most 5000 either way; negative takes it off.",
+            "title": "Percent Bp"
           },
           "product": {
             "default": "flights",
@@ -6671,7 +6704,6 @@
         },
         "required": [
           "supplier",
-          "amount_minor",
           "id",
           "updated_at"
         ],
@@ -6699,9 +6731,20 @@
             "title": "Airline Code"
           },
           "amount_minor": {
-            "description": "Rs per passenger, in paisa (whole rupees): negative takes it off the selling price (even below the supplier's cost), positive adds it.",
+            "default": 0,
+            "description": "kind fixed: Rs per passenger, in paisa (whole rupees): negative takes it off the selling price (even below the supplier's cost), positive adds it. 0 for a percentage.",
             "title": "Amount Minor",
             "type": "integer"
+          },
+          "basis": {
+            "default": "total",
+            "description": "What a percentage is taken from: total (the supplier's total fare) or base (its base fare, flights only; the total when the supplier sends no base fare). Always total for a fixed amount.",
+            "enum": [
+              "base",
+              "total"
+            ],
+            "title": "Basis",
+            "type": "string"
           },
           "channel": {
             "default": "both",
@@ -6713,6 +6756,28 @@
             ],
             "title": "Channel",
             "type": "string"
+          },
+          "kind": {
+            "default": "fixed",
+            "description": "fixed: amount_minor Rs per passenger. percent: percent_bp of the basis.",
+            "enum": [
+              "fixed",
+              "percent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "percent_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind percent: hundredths of a percent per passenger (250 = 2.5%), at most 5000 either way; negative takes it off.",
+            "title": "Percent Bp"
           },
           "product": {
             "default": "flights",
@@ -6753,8 +6818,7 @@
           }
         },
         "required": [
-          "supplier",
-          "amount_minor"
+          "supplier"
         ],
         "title": "FlightPricingRuleInput",
         "type": "object"

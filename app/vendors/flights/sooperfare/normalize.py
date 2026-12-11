@@ -35,6 +35,8 @@ class Fare:
     #: SooperFare's own is_refundable; None when it doesn't say.
     refundable: bool | None = None
     change: str | None = None
+    #: The base fare (base_price) per passenger type, like per_type: {"ADT": (count, base_minor)}. Missing: not sent.
+    base_per_type: dict[str, tuple[int, int]] = field(default_factory=dict)
     #: combinability_fares (multi-city / return, read live 8 December 2026, Turkish): the fare ref_ids of the next flight
     #: this fare may be sold with. Empty: SooperFare sets no limit.
     combinable: tuple[str, ...] = ()
@@ -43,6 +45,12 @@ class Fare:
     def adult_each_minor(self) -> int | None:
         count, total = self.per_type.get("ADT", (0, 0))
         return total // count if count else None
+
+    @property
+    def adult_base_each_minor(self) -> int | None:
+        """The base fare of one adult, when SooperFare sent it and it splits evenly."""
+        count, base = self.base_per_type.get("ADT", (0, 0))
+        return base // count if count and base % count == 0 else None
 
 
 @dataclass(frozen=True)
@@ -109,16 +117,20 @@ def _policy(policies: list[dict], kind: str, currency: str) -> str | None:
 def parse_fare(raw: dict) -> Fare | None:
     currency = str(((raw.get("currency") or {}).get("code")) or "PKR").upper()
     per_type: dict[str, tuple[int, int]] = {}
+    base_per_type: dict[str, tuple[int, int]] = {}
     for row in raw.get("passenger_fares") or []:
         kind = TYPES.get(str(row.get("traveler_type")))
         count, total = row.get("total_passenger"), _minor(row.get("total_price"))
         if kind and isinstance(count, int) and count > 0 and total is not None and total > 0:
             per_type[kind] = (count, total)
+            base = _minor(row.get("base_price"))
+            if base is not None and 0 < base <= total:
+                base_per_type[kind] = (count, base)
     if not raw.get("ref_id") or not raw.get("signature") or "ADT" not in per_type:
         return None  # no reference or no adult price: not offered
     policies = raw.get("fare_policies") or []
     return Fare(ref_id=str(raw["ref_id"]), signature=str(raw["signature"]), name=str(raw.get("name") or raw.get("class") or "Fare").strip(),
-                currency=currency, per_type=per_type, baggage=from_sooperfare(raw.get("baggage_policies")),
+                currency=currency, per_type=per_type, base_per_type=base_per_type, baggage=from_sooperfare(raw.get("baggage_policies")),
                 refund=_policy(policies, "refund", currency) or ("Refundable (airline fees apply)" if raw.get("is_refundable") else "Non-refundable"),
                 refundable=raw["is_refundable"] if isinstance(raw.get("is_refundable"), bool) else None,
                 change=_policy(policies, "exchange", currency),
@@ -228,6 +240,9 @@ class Quote:
     fare_signatures: list[str]
     #: SooperFare's own fee per booking (data.settings.platform_fee), added to the supplier cost. Minor units.
     platform_fee_minor: int = 0
+    #: The base fare per passenger type, summed over every flight, like per_type; a type is left out when any flight
+    #: didn't send one.
+    base_per_type: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
 def parse_quote(answer: dict) -> Quote | None:
@@ -235,6 +250,8 @@ def parse_quote(answer: dict) -> Quote | None:
     if not isinstance(data, dict):
         return None
     totals: dict[str, list[int]] = {}
+    bases: dict[str, list[int]] = {}
+    no_base: set[str] = set()
     currencies, signatures, passport = set(), [], False
     for provider in data.get("providers") or []:
         passport = passport or bool(provider.get("is_passport_required"))
@@ -249,10 +266,15 @@ def parse_quote(answer: dict) -> Quote | None:
                 if row[0] != count:
                     return None  # different passenger counts per flight: not one priced booking
                 row[1] += total
+                if kind in fare.base_per_type:
+                    bases.setdefault(kind, [count, 0])[1] += fare.base_per_type[kind][1]
+                else:
+                    no_base.add(kind)
     passengers = [QuotedPassenger(str(p.get("ref_id")), TYPES.get(str(p.get("type")), "?"), tuple(p.get("required_fields") or []))
                   for p in data.get("passengers") or [] if p.get("ref_id")]
     if not totals or len(currencies) != 1 or any(p.kind == "?" for p in passengers):
         return None
     fee = _minor((data.get("settings") or {}).get("platform_fee")) or 0
     return Quote(per_type={k: (v[0], v[1]) for k, v in totals.items()}, currency=currencies.pop(), passengers=passengers,
-                 passport_required=passport, fare_signatures=signatures, platform_fee_minor=fee)
+                 passport_required=passport, fare_signatures=signatures, platform_fee_minor=fee,
+                 base_per_type={k: (v[0], v[1]) for k, v in bases.items() if k not in no_base})

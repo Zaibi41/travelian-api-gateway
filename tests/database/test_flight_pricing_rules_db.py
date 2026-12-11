@@ -121,3 +121,51 @@ def test_product_and_channel_are_part_of_the_rule_and_changes_are_audited(db):
     rows = db.execute(text("SELECT action, actor_user_id, before, after FROM finance_audit_log WHERE entity_type='pricing_rule' AND entity_id=:i ORDER BY id"), {"i": both["id"]}).all()
     assert [r[0] for r in rows] == ["pricing_rule_added", "pricing_rule_changed", "pricing_rule_deleted"]
     assert all(r[1] == ACTOR for r in rows) and rows[1][2]["amount_minor"] == 10_000 and rows[1][3]["amount_minor"] == 30_000 and rows[2][3] is None
+
+
+def test_a_percentage_rule_on_the_base_or_the_total_is_saved_and_applied(db):
+    client = api()
+    url = "/v1/admin/flight-pricing/rules"
+    base = client.post(url, json={"supplier": "sooperfare", "kind": "percent", "percent_bp": -500, "basis": "base"})
+    assert base.status_code == 201, base.text
+    saved = base.json()
+    assert (saved["kind"], saved["percent_bp"], saved["basis"], saved["amount_minor"]) == ("percent", -500, "base", 0)
+    # 5% off: of the base fare when one is known, else of the total.
+    assert pricing_rules.adjustment("sooperfare", "PK", "PK", "PKR", cost_minor=2_000_000, base_minor=1_000_000) == -50_000
+    assert pricing_rules.adjustment("sooperfare", "PK", "PK", "PKR", cost_minor=2_000_000) == -100_000
+
+    changed = client.put(f"{url}/{saved['id']}", json={"supplier": "sooperfare", "kind": "fixed", "amount_minor": 50_000, "basis": "base"})
+    assert changed.status_code == 200 and (changed.json()["kind"], changed.json()["percent_bp"], changed.json()["basis"]) == ("fixed", None, "total")
+    assert pricing_rules.adjustment("sooperfare", "PK", "PK", "PKR", cost_minor=2_000_000) == 50_000
+    audit = db.execute(text("SELECT before, after FROM finance_audit_log WHERE entity_id = :id AND action = 'pricing_rule_changed'"),
+                       {"id": saved["id"]}).mappings().one()
+    assert (audit["before"]["kind"], audit["before"]["percent_bp"], audit["after"]["kind"]) == ("percent", -500, "fixed")
+
+    group = client.post(url, json={"product": "groups", "supplier": "skypass", "kind": "percent", "percent_bp": 250})
+    assert group.status_code == 201 and group.json()["basis"] == "total"
+    assert client.post(url, json={"product": "groups", "supplier": "al_haider", "kind": "percent", "percent_bp": 250,
+                                  "basis": "base"}).status_code == 422
+
+
+@pytest.mark.parametrize("body", [
+    {"supplier": "southair", "kind": "percent", "percent_bp": 0},
+    {"supplier": "southair", "kind": "percent"},
+    {"supplier": "southair", "kind": "percent", "percent_bp": 5001},
+    {"supplier": "southair", "kind": "percent", "percent_bp": 500, "basis": "net"},
+])
+def test_invalid_percentage_rules_are_refused_and_nothing_is_saved(db, body):
+    assert api().post("/v1/admin/flight-pricing/rules", json=body).status_code == 422
+    assert db.scalar(text("SELECT count(*) FROM flight_pricing_rules")) == 0
+
+
+def test_the_database_refuses_a_percentage_mixed_with_an_amount(db):
+    from sqlalchemy.exc import IntegrityError
+
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            db.execute(text("INSERT INTO flight_pricing_rules (id, product, channel, supplier, amount_minor, active, kind, percent_bp, basis)"
+                            " VALUES ('x', 'flights', 'both', 'southair', 10000, true, 'percent', 500, 'total')"))
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            db.execute(text("INSERT INTO flight_pricing_rules (id, product, channel, supplier, amount_minor, active, kind, percent_bp, basis)"
+                            " VALUES ('y', 'groups', 'both', 'skypass', 0, true, 'percent', 500, 'base')"))

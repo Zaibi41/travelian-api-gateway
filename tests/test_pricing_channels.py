@@ -101,3 +101,12 @@ def test_flight_search_prices_by_who_searches(role, expected):
 
     plain, ruled = selling([]), selling([rule(-10_000, channel="b2b")])
     assert plain and [b - a for a, b in zip(plain, ruled)] == [expected] * len(plain)
+
+
+def test_a_group_rule_can_be_a_percentage_of_the_listing_price():
+    """Group suppliers send only a total: 5% of Rs 50,000 is Rs 2,500, on or off."""
+    def percent(bp):
+        return Rule("r", "skypass", None, None, 0, True, NOW, "groups", "both", "percent", bp, "total")
+    assert price([percent(500)]) == 5_250_000
+    assert price([percent(-500)]) == 4_750_000
+    assert price([percent(-500)], currency="USD") == 5_000_000  # rules are in rupees only

@@ -173,3 +173,117 @@ def test_no_markup_and_a_minus_100_rule_sells_rs_100_under_the_supplier_price(ru
     quote = live_flights.get_quote(body.json()["quote_id"], "u2")
     assert quote.supplier_total_minor == 5_600_000 and quote.selling_total_minor == 5_580_000  # Rs 100 x 2 under cost
 
+
+
+# ---------- a percentage of the base fare or of the total fare (migration 0052) ----------
+
+def pct(supplier, percent, basis="total", source=None, airline=None, product="flights", rule_id=None):
+    """A percentage rule: percent as a number (2.5 = 2.5%, -5 = 5% off)."""
+    return Rule(rule_id or f"{supplier}-{source}-{airline}-pct", supplier, source, airline, 0, True, NOW, product, "both",
+                "percent", int(Decimal(str(percent)) * 100), basis)
+
+
+def test_a_percentage_of_the_total_or_of_the_base_rounded_to_a_whole_rupee():
+    on_total = pricing_rules.Adjust(((pct("sooperfare", -5), Decimal(1)),))
+    on_base = pricing_rules.Adjust(((pct("sooperfare", 5, "base"), Decimal(1)),))
+    assert on_total.minor(2_487_600) == -124_400              # 5% of Rs 24,876 = 1,243.80 -> Rs 1,244 off
+    assert on_base.minor(2_487_600, 1_433_000) == 71_700      # 5% of the base Rs 14,330 = 716.50 -> Rs 717 (half up)
+    assert on_base.minor(2_487_600) == 124_400                # no base fare sent: the total is used
+
+
+def test_a_fixed_amount_is_the_same_whatever_the_price():
+    fixed = pricing_rules.Adjust(((rule("kyte", -500), Decimal(1)),))
+    assert fixed.minor(1_000_000) == fixed.minor(9_000_000, 100_000) == -50_000
+
+
+def test_sell_with_a_percentage_rule():
+    adjust = pricing_rules.Adjust(((pct("southair", 5), Decimal(1)),))
+    assert live_flights.sell(2_800_000, adjust) == 2_800_000 + 50_000 + 140_000            # Rs 28,000 + Rs 500 markup + 5%
+    minus = pricing_rules.Adjust(((pct("southair", -5), Decimal(1)),))
+    assert live_flights.sell(2_800_000, minus) == 2_800_000 + 50_000 - 140_000
+    assert live_flights.lowest_selling(2_800_000, minus) == 2_660_000                      # 5% under the cost is allowed
+
+
+def test_a_trip_of_two_fares_takes_each_fares_own_percentage(rules):
+    """Outbound Rs 30,000 with 10% off, return Rs 10,000 with no rule: 10% of the outbound's share only."""
+    Amount = live_flights.normalize.Amount
+    out = live_flights.FareRef("outbound", "KHIMUX", "a", "Y", "", Amount(Decimal("30000"), "PKR"), {"airline_code": "PK"})
+    back = live_flights.FareRef("return", "MUXKHI", "b", "Y", "", Amount(Decimal("10000"), "PKR"), {"airline_code": "PA"})
+    rules.append(pct("southair", -10, airline="PK"))
+    adjust = pricing_rules.for_fares([out, back], "PKR")
+    assert adjust.minor(4_000_000) == -300_000                                             # Rs 3,000 off: 10% of 30,000
+    rules.append(rule("southair", 200, airline="PA"))
+    assert pricing_rules.for_fares([out, back], "PKR").minor(4_000_000) == -280_000        # and Rs 200 on the return
+
+
+def test_percentage_rules_are_in_rupees_only(rules):
+    rules.append(pct("kyte", 5))
+    assert pricing_rules.adjustment("kyte", None, "EK", "EUR", cost_minor=1_000_000) == 0
+    assert pricing_rules.adjustment("kyte", None, "EK", "PKR", cost_minor=1_000_000) == 50_000
+
+
+def test_southair_percentage_on_the_base_fare_uses_the_total_and_matches_at_reprice(rules):
+    """Southair's search sends no base fare: a rule on the base fare is worked out on the total, the same at reprice."""
+    rules.append(pct("southair", -10, "base", airline="MM"))
+    with patch.object(settings, "flight_markup_fixed_minor", 0):
+        client = fake_client(search_data(total="28000.00"), search_data(total="28000.00"), fare_info={"FINAL_TOTAL": "56000.00"})
+        test, patcher, result = searched(STAFF, client)
+        fare = next(f for f in result["journeys"][0]["flights"] if f["flight_number"] == "MM112")["fares"][0]
+        body = test.post("/v1/live-ticketing/flights/reprice", json={"search_id": result["search_id"], "fare_ids": [fare["id"]]})
+        patcher.stop()
+    assert fare["selling_price"]["amount_minor"] == 2_520_000                              # Rs 28,000 - 10%
+    assert body.status_code == 200, body.text
+    assert body.json()["selling_total"]["amount_minor"] == 2 * 2_520_000 and body.json()["price_changed"] is False
+
+
+def _pa400(monkeypatch):
+    _, search = run_search(monkeypatch, "super_admin", provider="PA")
+    return next(f for f in search.json()["journeys"][0]["flights"] if f["flight_number"] == "PA400")["fares"][0]
+
+
+def _percent_off(monkeypatch, rules, basis):
+    """Rs taken off PA400's first fare by a -10% rule, at search and at reprice (they must agree)."""
+    rules.clear()
+    plain = _pa400(monkeypatch)
+    plain_reprice = run_reprice(monkeypatch, "super_admin").json()
+    rules.append(pct("sooperfare", -10, basis, source="PA"))
+    fare = _pa400(monkeypatch)
+    repriced = run_reprice(monkeypatch, "super_admin")
+    assert repriced.status_code == 200, repriced.text
+    off = plain["selling_price"]["amount_minor"] - fare["selling_price"]["amount_minor"]
+    off_at_reprice = plain_reprice["selling_total"]["amount_minor"] - repriced.json()["selling_total"]["amount_minor"]
+    assert off == off_at_reprice and repriced.json()["price_changed"] is False
+    return off
+
+
+def test_sooperfare_percentage_on_the_base_or_the_total_at_search_and_at_reprice(monkeypatch, rules):
+    """PA400's fare (quote_PA.json): base Rs 11,030, total Rs 22,050. 10% off the base is Rs 1,103; off the total, Rs 2,205."""
+    on_base = _percent_off(monkeypatch, rules, "base")
+    on_total = _percent_off(monkeypatch, rules, "total")
+    assert on_base == 110_300
+    assert on_total == 220_500  # 10% of the total Rs 22,050
+
+
+@pytest.mark.parametrize("kind,amount,percent,basis,product,message", [
+    ("percent", 0, None, "total", "flights", "Enter the percentage"),
+    ("percent", 0, 0, "total", "flights", "Enter the percentage"),
+    ("percent", 0, 5001, "total", "flights", "at most 50%"),
+    ("percent", 0, -5001, "base", "flights", "at most 50%"),
+    ("percent", 0, 500, "net", "flights", "base fare or the total fare"),
+    ("percent", 0, 500, "base", "groups", "only be a percentage of the total"),
+    ("other", 0, 500, "total", "flights", "fixed amount or a percentage"),
+])
+def test_invalid_percentage_rules_are_refused(kind, amount, percent, basis, product, message):
+    from app.db.flight_pricing_rules import clean_value
+
+    with pytest.raises(RuleRefused) as refused:
+        clean_value(kind, amount, percent, basis, product)
+    assert refused.value.status == 422 and message in refused.value.message
+
+
+def test_percentage_values_are_normalised():
+    from app.db.flight_pricing_rules import clean_value
+
+    assert clean_value("percent", 9_900, -500, "base", "flights") == ("percent", 0, -500, "base")    # the amount is dropped
+    assert clean_value("percent", 0, 250, "total", "groups") == ("percent", 0, 250, "total")         # groups: % of the total
+    assert clean_value("fixed", 50_000, 500, "base", "flights") == ("fixed", 50_000, None, "total")  # a fixed amount: total
