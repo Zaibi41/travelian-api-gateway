@@ -542,6 +542,19 @@ def _combinations(flights: list[sf_normalize.Flight]) -> list[list[sf_normalize.
     return chains[:MAX_COMBINATIONS]
 
 
+def _with_percent_markup(cost_minor: int) -> int:
+    """A supplier price with the percentage markup only, rounded up to a whole rupee (a flight's own part of a trip)."""
+    percent = max(settings.flight_markup_percent, Decimal(0))
+    return _whole_rupees_up(Decimal(cost_minor) * (1 + percent / 100))
+
+
+def _leg_parts(trip_minor: int, later_minor: list[int]) -> list[int] | None:
+    """A trip price split per flight: the later flights' own parts, the first flight the rest (what is charged once per
+    trip), so the parts add up exactly. None when that would leave the first flight under Rs 1."""
+    first = trip_minor - sum(later_minor)
+    return [first, *later_minor] if first >= RUPEE_MINOR else None
+
+
 def _itinerary_fare(refs: list[FareRef], fares: list[sf_normalize.Fare], fare_ids: list[str], viewer: BackOfficeUser,
                     request: FlightSearchRequest) -> ItineraryFareView:
     """One price for the whole trip, worked out as reprice does (search_selling_total): the flights' supplier prices
@@ -569,6 +582,18 @@ def _itinerary_fare(refs: list[FareRef], fares: list[sf_normalize.Fare], fare_id
         if all(kinds <= set(costs) for costs in per_leg):
             summed = {kind: sum(costs[kind] for costs in per_leg) for kind in kinds}
             _set_total(view, selling_by_type(counts, summed, share, adjust), currency)  # type: ignore[arg-type]
+        # Each flight's part of the price, so a page can show a fare per direction (LHE-KHI on its own).
+        adults = _leg_parts(view.selling_price.amount_minor, [_with_percent_markup(fare.adult_each_minor or 0) for fare in fares[1:]])
+        totals = None
+        if view.total_price is not None:
+            totals = _leg_parts(view.total_price.amount_minor, [sum(number * _with_percent_markup(costs[kind]) for kind, number in counts)
+                                                                for costs in per_leg[1:]])
+        if adults:
+            for leg, part in zip(view.legs, adults):
+                leg.selling_price = FlightMoney(amount_minor=part, currency=currency)
+            if totals:
+                for leg, part in zip(view.legs, totals):
+                    leg.total_price = FlightMoney(amount_minor=part, currency=currency)
     if viewer.visibility.cost_and_margin:
         view.supplier_cost = FlightMoney(amount_minor=cost_each, currency=currency)
     if viewer.visibility.supplier_names:

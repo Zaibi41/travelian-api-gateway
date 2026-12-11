@@ -172,3 +172,19 @@ def test_a_different_fare_on_each_flight_is_quoted_at_the_price_shown():
     assert priced.price_changed is False and priced.selling_total.amount_minor == mixed.total_price.amount_minor
     quote = live_flights.get_quote(priced.quote_id, ADMIN.user_id)
     assert [ref.segment["fare_name"] for ref in quote.refs] == ["Value", "Flexi"]
+
+
+def test_each_flight_has_its_part_of_the_price_and_the_parts_add_up():
+    """A page can show a fare per direction (KHI-LHE on its own): the return is its own supplier price with the 2%
+    markup; the first flight carries the rest (the platform fee share), so the parts add up to the trip price."""
+    view, _ = run()
+    value = view.itineraries[0].fares[0]
+    out, back = value.legs
+    assert back.selling_price.amount_minor == live_flights._with_percent_markup(2_327_000)
+    assert out.selling_price.amount_minor + back.selling_price.amount_minor == value.selling_price.amount_minor
+    # All travelers (2 adults + 1 child): the return's own adult and child prices; the first flight the rest.
+    assert back.total_price.amount_minor == 2 * live_flights._with_percent_markup(2_327_000) + live_flights._with_percent_markup(2_020_800)
+    assert out.total_price.amount_minor + back.total_price.amount_minor == value.total_price.amount_minor
+    for fare in view.itineraries[0].fares:
+        assert sum(leg.selling_price.amount_minor for leg in fare.legs) == fare.selling_price.amount_minor
+        assert sum(leg.total_price.amount_minor for leg in fare.legs) == fare.total_price.amount_minor
