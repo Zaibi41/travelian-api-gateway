@@ -357,3 +357,17 @@ def test_a_paid_booking_that_cant_be_sent_fails_and_alerts_staff(setup):
         outcome = asyncio.run(hotel_bookings.book_at_supplier(reference, None, hotel_bookings.PAID_STATUSES, paid=True))
     assert outcome == "failed" and setup.rows[reference]["booking_status"] == "paid_not_ticketed"
     assert hotel_bookings.notifications.booking_event.await_args.args[0] == "paid_not_issued"
+
+
+def test_a_paid_website_booking_hotelbeds_confirms_emails_the_customer(setup, request):
+    fake = FakeHotelbeds(book=booked())
+    website = BackOfficeUser("website", "website", NONE)
+    view = run_search(fake, website)
+    q = asyncio.run(hotel_bookings.price_check(hotel_bookings.HotelPriceCheckRequest(search_id=view.search_id, rate_id=view.hotels[0].rates[0].id),
+                                               website, client_factory=fake.client))
+    with patch.object(settings, "public_hotel_booking_enabled", True):
+        reference, _ = asyncio.run(hotel_bookings.website_book(book_request(q), website, True))
+    setup.rows[reference]["booking_status"] = "payment_received"
+    outcome = asyncio.run(hotel_bookings.book_at_supplier(reference, None, hotel_bookings.PAID_STATUSES, client=fake.client(), paid=True))
+    assert outcome == "confirmed"
+    assert request.node.customer_emails == [(reference, "hotel_confirmed", "card")]

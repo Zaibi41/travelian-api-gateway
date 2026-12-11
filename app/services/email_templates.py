@@ -81,6 +81,19 @@ class Account:
 
 
 @dataclass
+class HotelStay:
+    """A hotel booking's stay as the customer sees it on the website (no supplier, cost or internal fields)."""
+    hotel_name: str
+    check_in: str                       # "14 Dec 2026"
+    check_out: str
+    nights: int
+    city: str | None = None
+    room: str | None = None
+    board: str | None = None            # meals, as on the website booking page
+    rooms: int = 1
+
+
+@dataclass
 class Booking:
     """What a customer email may show. No supplier, cost or internal fields exist here on purpose."""
     reference: str
@@ -99,6 +112,7 @@ class Booking:
     tickets: list[tuple[str, str]] = field(default_factory=list)   # (passenger, ticket number)
     customer_name: str | None = None    # "Mr Mohammad Hafeez" for the greeting
     view_url: str | None = None         # signed link that opens this booking (read-only); Find my booking when absent
+    hotel: HotelStay | None = None      # set for hotel bookings (the hotel_* emails)
 
 
 @dataclass
@@ -606,6 +620,125 @@ def booking_cancelled(booking: Booking) -> Email:
                  + _text_summary(booking, "Cancelled") + ["", "Didn't ask for this, or have a question? Reply to this email or WhatsApp us."])
     return Email(f"Booking {booking.reference} is cancelled", _layout(
         reference=booking.reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
+
+
+# ---------- hotel customer templates ----------
+
+def _hotel_rows(booking: Booking, status: str, tone: str | None) -> list[tuple[str, str]]:
+    stay = booking.hotel
+    rows: list[tuple[str, str]] = [("Booking reference", booking.reference)]
+    if stay is not None:
+        rows.append(("Hotel", stay.hotel_name + (f", {stay.city}" if stay.city else "")))
+        rows.append(("Check-in", stay.check_in))
+        rows.append(("Check-out", stay.check_out))
+        rows.append(("Nights", str(stay.nights)))
+        if stay.room:
+            rows.append(("Room", stay.room + (f" × {stay.rooms}" if stay.rooms > 1 else "")))
+        if stay.board:
+            rows.append(("Meals", stay.board))
+    rows.append(("Guests" if len(booking.passengers) > 1 else "Guest", "\n".join(booking.passengers) or "—"))
+    rows.append(("Status", status))
+    if booking.paid_minor is not None:
+        rows.append(("Paid", money(booking.paid_minor, booking.currency)))
+    if booking.card_fee_minor:
+        rows.append(("Card fee paid", money(booking.card_fee_minor, booking.currency)))
+    return rows
+
+
+def _hotel_summary(booking: Booking, status: str, tone: str, *, total_label: str = "Total") -> str:
+    rows = [(label, _badge(value, tone) if label == "Status" else "<br>".join(_e(part) for part in value.split("\n")))
+            for label, value in _hotel_rows(booking, status, tone)]
+    rows[0] = ("Booking reference", f"<strong>{_e(booking.reference)}</strong>")
+    return _section_title("Booking summary") + _rows(rows, total=(total_label, _e(money(booking.amount_minor, booking.currency))),
+                                                     mono={"Booking reference"})
+
+
+def _hotel_text_summary(booking: Booking, status: str, *, total_label: str = "Total") -> list[str]:
+    return (["BOOKING SUMMARY"] + [f"{label}: {value.replace(chr(10), ', ')}" for label, value in _hotel_rows(booking, status, None)]
+            + [f"{total_label}: {money(booking.amount_minor, booking.currency)}"])
+
+
+def _hotel_name(booking: Booking) -> str:
+    return booking.hotel.hotel_name if booking.hotel else "your hotel"
+
+
+def hotel_request_received(booking: Booking) -> Email:
+    """A website hotel request (card payment off): nothing is booked or charged; the team confirms the room and payment."""
+    status = "Request received"
+    preheader = f"We've received your request {booking.reference} for {_hotel_name(booking)}. Nothing is booked or charged yet."
+    body = (_heading("We've received your hotel request")
+            + _p(_e(_greeting(booking)))
+            + _p(f"Thank you for choosing Travelian. We've received your request for <strong>{_e(_hotel_name(booking))}</strong>. "
+                 "<strong>Nothing is booked or charged yet.</strong> Our team will check the room and contact you to confirm it and arrange payment.")
+            + _hotel_summary(booking, "Request received", "info", total_label="Price quoted")
+            + _p("", margin="0 0 10px")
+            + _button("View my request", _manage(booking)) + _fallback(booking))
+    text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Thank you for choosing Travelian. We've received your request for {_hotel_name(booking)}.",
+                          "Nothing is booked or charged yet. Our team will check the room and contact you to confirm it and arrange payment.", ""]
+                 + _hotel_text_summary(booking, "Request received", total_label="Price quoted")
+                 + ["", f"View my request: {_manage(booking)}", _fallback_text(booking)])
+    return Email(f"Hotel request received: {booking.reference}", _layout(
+        reference=booking.reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
+
+
+def hotel_payment_received(booking: Booking, method: str = "card") -> Email:
+    """A website hotel booking is paid: the room is being confirmed with the hotel now."""
+    status = "Payment received"
+    paid = money(booking.paid_minor if booking.paid_minor is not None else booking.amount_minor, booking.currency)
+    preheader = f"We've received {paid} for booking {booking.reference}. We're confirming your room now."
+    body = (_heading("Thank you, we've received your payment")
+            + _p(_e(_greeting(booking)))
+            + _p(f"We've received <strong>{_e(paid)}</strong> by {_e(method)} for booking <strong>{_e(booking.reference)}</strong>. "
+                 "We're confirming your room with the hotel now; you'll get the confirmation in a separate email.")
+            + _hotel_summary(booking, "Paid, room being confirmed", "done")
+            + _p("", margin="0 0 10px")
+            + _button("View my booking", _manage(booking)) + _fallback(booking))
+    text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"We've received {paid} by {method} for booking {booking.reference}.",
+                          "We're confirming your room with the hotel now; you'll get the confirmation in a separate email.", ""]
+                 + _hotel_text_summary(booking, "Paid, room being confirmed") + ["", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+    return Email(f"Payment received for booking {booking.reference}", _layout(
+        reference=booking.reference, status=status, tone="done", preheader=preheader, body=body), text, preheader)
+
+
+def hotel_confirmed(booking: Booking) -> Email:
+    """The hotel confirmed the stay: the voucher is on the booking."""
+    status = "Hotel booking confirmed"
+    preheader = f"Your stay at {_hotel_name(booking)} is confirmed. Booking {booking.reference}."
+    body = (_heading("Your hotel booking is confirmed")
+            + _p(_e(_greeting(booking)))
+            + _p(f"Your room at <strong>{_e(_hotel_name(booking))}</strong> is booked. Your hotel voucher is on your booking: "
+                 "show it with your ID (passport or CNIC) at check-in.")
+            + _hotel_summary(booking, "Confirmed", "done", total_label="Total paid")
+            + _p("", margin="0 0 10px")
+            + _button("View booking and voucher", _manage(booking)) + _fallback(booking))
+    text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Your room at {_hotel_name(booking)} is booked.",
+                          "Your hotel voucher is on your booking: show it with your ID (passport or CNIC) at check-in.", ""]
+                 + _hotel_text_summary(booking, "Confirmed", total_label="Total paid")
+                 + ["", f"View booking and voucher: {_manage(booking)}", _fallback_text(booking)])
+    return Email(f"Hotel booking confirmed: {booking.reference}, {_hotel_name(booking)}", _layout(
+        reference=booking.reference, status=status, tone="done", preheader=preheader, body=body), text, preheader)
+
+
+def hotel_not_confirmed(booking: Booking) -> Email:
+    """Paid, but the hotel couldn't confirm the room: the team contacts the customer to rebook or refund."""
+    status = "Action needed: we couldn't confirm your room"
+    paid = money(booking.paid_minor if booking.paid_minor is not None else booking.amount_minor, booking.currency)
+    preheader = f"Your payment of {paid} for {booking.reference} is safe. Our team will contact you to rebook or refund."
+    body = (_heading("We couldn't confirm your room")
+            + _p(_e(_greeting(booking)))
+            + _p(f"We received your payment of <strong>{_e(paid)}</strong>, but the hotel couldn't confirm the room. We're sorry for the "
+                 "trouble. <strong>Your money is safe</strong>, and our team will contact you to rebook the stay or refund you.")
+            + _hotel_summary(booking, "Paid, not confirmed", "urgent", total_label="Total paid")
+            + _p("", margin="0 0 10px")
+            + _p("You can also reply to this email or message us on WhatsApp.", size=14)
+            + _button("Message us on WhatsApp", _whatsapp(booking.reference), TEAL)
+            + _p(f'<a href="{_e(_manage(booking))}" style="color:{BLUE};">View my booking</a>', size=14, margin="-10px 0 18px"))
+    text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"We received your payment of {paid}, but the hotel couldn't confirm the room.",
+                          "Your money is safe. Our team will contact you to rebook the stay or refund you.", ""]
+                 + _hotel_text_summary(booking, "Paid, not confirmed", total_label="Total paid")
+                 + ["", f"Reply to this email or WhatsApp {contact().whatsapp}.", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+    return Email(f"Booking {booking.reference}: we couldn't confirm your room", _layout(
+        reference=booking.reference, status=status, tone="urgent", preheader=preheader, body=body), text, preheader)
 
 
 def contact_changed(reference: str, changed: list[str]) -> Email:

@@ -192,7 +192,7 @@ def test_price_check_reports_a_new_price_a_gone_room_and_no_rupee_price():
 
 # ---------- staff booking ----------
 
-def test_staff_booking_is_booked_at_once_with_the_guests_and_a_deposit(setup):
+def test_staff_booking_is_booked_at_once_with_the_guests_and_a_deposit(setup, request):
     client = fake_client()
     quote = quote_for(STAFF, client, rooms=({"adults": 1, "children_ages": [7]},))
     view = asyncio.run(hotel_bookings.staff_book(book_request(quote), STAFF, client_factory=lambda: client))
@@ -208,6 +208,7 @@ def test_staff_booking_is_booked_at_once_with_the_guests_and_a_deposit(setup):
     assert finish["payment_type"] == {"type": "deposit", "amount": "96.00", "currency_code": "USD"}
     assert finish["user"] == {"email": "ali@example.com", "phone": "+923001234567"}
     assert hotel_bookings.get_quote(quote.quote_id, STAFF.user_id) is None  # a quote books once
+    assert request.node.customer_emails == []  # staff confirm their own bookings to the customer
 
 
 def test_staff_booking_refuses_wrong_guests_a_changed_total_and_booking_off():
@@ -283,7 +284,7 @@ def test_staff_check_status_finishes_a_processing_booking(setup):
 
 # ---------- website ----------
 
-def test_website_booking_is_a_request_while_card_booking_is_off(setup):
+def test_website_booking_is_a_request_while_card_booking_is_off(setup, request):
     client = fake_client()
     quote = quote_for(WEBSITE, client)
     assert quote.booking_enabled is True and quote.supplier_cost is None
@@ -292,9 +293,10 @@ def test_website_booking_is_a_request_while_card_booking_is_off(setup):
     hotel_bookings.notifications.booking_event.assert_awaited()
     assert hotel_bookings.notifications.booking_event.await_args.args[0] == "booking_requested"
     client.booking_form.assert_not_awaited()
+    assert request.node.customer_emails == [(reference, "hotel_request_received", "card")]
 
 
-def test_website_card_booking_waits_for_payment_then_books(setup):
+def test_website_card_booking_waits_for_payment_then_books(setup, request):
     client = fake_client()
     quote = quote_for(WEBSITE, client)
     with patch.object(settings, "public_hotel_booking_enabled", True):
@@ -309,12 +311,13 @@ def test_website_card_booking_waits_for_payment_then_books(setup):
 
     asyncio.run(paid())
     assert (setup.rows[reference]["booking_status"], setup.rows[reference]["issuance_status"]) == ("confirmed", "issued")
+    assert [kind for _, kind, _ in request.node.customer_emails] == ["hotel_payment_received", "hotel_confirmed"]  # none while unpaid
     # a repeat payment result books nothing twice
     asyncio.run(paid())
     assert client.booking_form.await_count == 1
 
 
-def test_a_paid_website_booking_the_hotel_refuses_alerts_staff(setup):
+def test_a_paid_website_booking_the_hotel_refuses_alerts_staff(setup, request):
     client = fake_client(statuses=(("error", "soldout"),))
     quote = quote_for(WEBSITE, client)
     with patch.object(settings, "public_hotel_booking_enabled", True):
@@ -328,6 +331,7 @@ def test_a_paid_website_booking_the_hotel_refuses_alerts_staff(setup):
     asyncio.run(paid())
     assert setup.rows[reference]["booking_status"] == "paid_not_ticketed"
     assert hotel_bookings.notifications.booking_event.await_args.args[0] == "paid_not_issued"
+    assert [kind for _, kind, _ in request.node.customer_emails] == ["hotel_payment_received", "hotel_not_confirmed"]
 
 
 def test_rupee_only_filter_for_the_website():
