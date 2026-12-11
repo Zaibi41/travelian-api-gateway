@@ -68,6 +68,12 @@ def _every_reminders() -> float:
     return INTERVAL_SECONDS
 
 
+async def _alfalah_recheck() -> str | None:
+    from app.services import public_booking
+
+    return await public_booking.recheck_alfalah_orders()
+
+
 def _every_recovery() -> float:
     from app.services.flight_payments import RECOVERY_INTERVAL_SECONDS
 
@@ -79,6 +85,7 @@ JOBS = {job.id: job for job in (
     Job("journey_reminders", "Safe journey reminders", _every_reminders, _reminders),
     Job("hold_expiry", "Hold expiry and seat release", lambda: settings.group_hold_job_interval_seconds, _expiry),
     Job("flight_issuance", "Paid flights not yet issued", _every_recovery, _recovery),
+    Job("alfalah_recheck", "Bank Alfalah open payments", lambda: settings.alfalah_recheck_interval_seconds, _alfalah_recheck),
 )}
 
 

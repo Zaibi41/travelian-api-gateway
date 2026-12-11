@@ -43,6 +43,10 @@ STATUS_PATH = "/HS/api/IPN/OrderStatus"
 CHANNEL_PAGE_REDIRECTION = "1001"
 TRANSACTION_TYPE_CARD = "3"
 LABEL = "Bank Alfalah"
+#: The Merchant Portal Manual's payment statuses: Paid (authorized, to be processed), Initiated (in process, not
+#: completed), Failed (didn't go through) and Dropped (the customer ended the payment session before completing it).
+#: Failed and Dropped are final for that order: paying again starts a new order.
+CLOSED_STATUSES = ("failed", "dropped")
 _ORDER_ID = re.compile(r"^[A-Z0-9]{6,40}$")
 
 
@@ -212,6 +216,11 @@ class Result:
     transaction_id: str | None
     amount_minor: int | None
     message: str | None
+
+    @property
+    def closed(self) -> bool:
+        """Failed or Dropped: this order won't be paid (Initiated or anything else: still open)."""
+        return not self.paid and self.status.strip().lower() in CLOSED_STATUSES
 
 
 def _json(response: httpx.Response) -> object:

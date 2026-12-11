@@ -241,6 +241,12 @@ class Settings(BaseSettings):
     alfalah_key2: SecretStr | None = None
     alfalah_base_url: str = Field("https://sandbox.bankalfalah.com", pattern=r"^https://[^/]+$")
     alfalah_timeout_seconds: float = Field(20, gt=0, le=60)
+    # Orders still open (no result reached us) are asked about again every interval, from MIN_AGE (the customer is
+    # still on APG's page) until MAX_AGE after they started; at most BATCH orders per pass.
+    alfalah_recheck_interval_seconds: float = Field(300, ge=30, le=3600)
+    alfalah_recheck_min_age_seconds: float = Field(600, ge=60, le=86_400)
+    alfalah_recheck_max_age_seconds: float = Field(172_800, ge=3600, le=1_209_600)
+    alfalah_recheck_batch: int = Field(50, ge=1, le=500)
     model_config = SettingsConfigDict(
         env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore"
     )
