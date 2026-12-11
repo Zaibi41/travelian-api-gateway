@@ -119,7 +119,7 @@ def supplier_cost(ticket: GroupTicket) -> GroupMoney | None:
 
 def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, channel: str = "b2c") -> GroupMoney | None:
     """Listing price + percent + fixed, rounded up to a whole unit, then the pricing rule for the ticket's supplier, airline
-    and channel (Rs per passenger, may be negative). An unset markup counts as 0. None when there is no listing price, or a
+    and channel (Rs per passenger or a percentage of the listing price, may be negative). An unset markup counts as 0. None when there is no listing price, or a
     rule would leave nothing to pay."""
     if cost is None:
         return None
@@ -127,20 +127,22 @@ def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, ch
     fixed = settings.group_ticketing_markup_fixed_minor or 0
     raw = Decimal(cost.amount_minor) * (1 + percent / 100) + fixed
     whole = (raw / 100).quantize(Decimal("1"), ROUND_CEILING) * 100
-    amount = int(whole) + (pricing_rule(ticket, cost.currency, channel) if ticket is not None else 0)
+    amount = int(whole) + (pricing_rule(ticket, cost.currency, channel, cost.amount_minor) if ticket is not None else 0)
     return GroupMoney(amount_minor=amount, currency=cost.currency) if amount > 0 else None
 
 
 _FLIGHT_AIRLINE = re.compile(r"^\s*([A-Z][A-Z0-9]|[0-9][A-Z])[\s-]*\d", re.IGNORECASE)
 
 
-def pricing_rule(ticket: GroupTicket, currency: str, channel: str) -> int:
-    """The pricing rule's amount per passenger for a group ticket (0 when none applies)."""
+def pricing_rule(ticket: GroupTicket, currency: str, channel: str, cost_minor: int = 0) -> int:
+    """The pricing rule's amount per passenger for a group ticket (0 when none applies): a fixed amount, or a percentage
+    of the listing price (cost_minor; group suppliers send only a total)."""
     from app.services import flight_pricing_rules
 
     first = next((leg for leg in _legs(ticket) if leg.direction == "outbound"), None)
     match = _FLIGHT_AIRLINE.match(str((first.flight_number if first else None) or ""))
-    return flight_pricing_rules.adjustment(ticket.vendor, None, match.group(1).upper() if match else None, currency, product="groups", channel=channel)
+    return flight_pricing_rules.adjustment(ticket.vendor, None, match.group(1).upper() if match else None, currency, product="groups", channel=channel,
+                                             cost_minor=cost_minor)
 
 
 def _kilos(value: str | int | None) -> Decimal | None:

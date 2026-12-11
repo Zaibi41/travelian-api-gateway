@@ -30,7 +30,8 @@ RuleId = Annotated[str, Path(max_length=64)]
 def _view(rule: store.Rule) -> FlightPricingRule:
     return FlightPricingRule(id=rule.id, supplier=rule.supplier, source=rule.source, airline_code=rule.airline_code,  # type: ignore[arg-type]
                              amount_minor=rule.amount_minor, active=rule.active, updated_at=rule.updated_at,
-                             product=rule.product, channel=rule.channel)  # type: ignore[arg-type]
+                             product=rule.product, channel=rule.channel, kind=rule.kind, percent_bp=rule.percent_bp,  # type: ignore[arg-type]
+                             basis=rule.basis)  # type: ignore[arg-type]
 
 
 def _southair_configured() -> bool:
@@ -57,7 +58,7 @@ async def list_suppliers(_: SuperAdmin):
     kyte_status = ("live" if settings.kyte_public_enabled else "not_public") if kyte.configured() else "not_configured"
     return FlightSupplierList(suppliers=[
         FlightSupplier(code="southair", name="Southair", status="live" if _southair_configured() else "not_configured"),
-        FlightSupplier(code="sooperfare", name="SooperFare", status="live" if sooperfare.configured() else "not_configured",
+        FlightSupplier(code="sooperfare", name="SooperFare", status="live" if sooperfare.configured() else "not_configured", base_fare=True,
                        sources=[SupplierSource(code=code, name=name) for code, name in store.SOOPERFARE_SOURCES.items()]),
         FlightSupplier(code="kyte", name="Kyte", status=kyte_status),
         FlightSupplier(code="hitit", name="Hitit (PIA)", status=(("live" if settings.hitit_public_enabled else "not_public")
@@ -81,7 +82,8 @@ async def create_rule(body: FlightPricingRuleInput, viewer: SuperAdmin):
     """One rule per product, supplier, source, airline and channel (409 if it exists). Applies to new searches within seconds."""
     try:
         rule = await run_in_threadpool(lambda: store.create_rule(body.supplier, body.source, body.airline_code, body.amount_minor, body.active,
-                                                                 Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel))
+                                                                 Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel,
+                                                                 kind=body.kind, percent_bp=body.percent_bp, basis=body.basis))
     except store.RuleRefused as error:
         raise _refused(error) from None
     except SQLAlchemyError:
@@ -94,7 +96,8 @@ async def create_rule(body: FlightPricingRuleInput, viewer: SuperAdmin):
 async def update_rule(rule_id: RuleId, body: FlightPricingRuleInput, viewer: SuperAdmin):
     try:
         rule = await run_in_threadpool(lambda: store.update_rule(rule_id, body.supplier, body.source, body.airline_code, body.amount_minor, body.active,
-                                                                 Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel))
+                                                                 Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel,
+                                                                 kind=body.kind, percent_bp=body.percent_bp, basis=body.basis))
     except store.RuleRefused as error:
         raise _refused(error) from None
     except SQLAlchemyError:

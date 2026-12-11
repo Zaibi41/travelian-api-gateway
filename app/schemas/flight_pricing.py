@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 Supplier = Literal["southair", "sooperfare", "kyte", "hitit", "dhillu_sahi", "skypass", "al_haider", "al_ayyan"]
 Product = Literal["flights", "groups"]
 Channel = Literal["b2c", "b2b", "both"]
+Kind = Literal["fixed", "percent"]
+Basis = Literal["base", "total"]
 
 
 class SupplierSource(BaseModel):
@@ -25,6 +27,8 @@ class FlightSupplier(BaseModel):
         description="live: its fares are searched for customers; not_public: searched for staff only (Kyte until "
                     "KYTE_PUBLIC_ENABLED); not_configured: no credentials on this server, so its rules apply to nothing yet.")
     sources: list[SupplierSource] = Field([], description="SooperFare only: the sources a rule can be limited to.")
+    base_fare: bool = Field(False, description="Whether its fares come with a base fare. A percentage rule on the base fare "
+                                               "uses the total fare for a supplier that sends none.")
 
 
 class FlightSupplierList(BaseModel):
@@ -37,8 +41,13 @@ class FlightPricingRuleInput(BaseModel):
     supplier: Supplier
     source: str | None = Field(None, max_length=20, description="SooperFare only; empty = any source.")
     airline_code: str | None = Field(None, max_length=3, description="IATA code; empty = any airline.")
-    amount_minor: int = Field(description="Rs per passenger, in paisa (whole rupees): negative takes it off the selling "
-                                          "price (even below the supplier's cost), positive adds it.")
+    kind: Kind = Field("fixed", description="fixed: amount_minor Rs per passenger. percent: percent_bp of the basis.")
+    amount_minor: int = Field(0, description="kind fixed: Rs per passenger, in paisa (whole rupees): negative takes it off the "
+                                             "selling price (even below the supplier's cost), positive adds it. 0 for a percentage.")
+    percent_bp: int | None = Field(None, description="kind percent: hundredths of a percent per passenger (250 = 2.5%), at most "
+                                                     "5000 either way; negative takes it off.")
+    basis: Basis = Field("total", description="What a percentage is taken from: total (the supplier's total fare) or base (its "
+                                              "base fare, flights only; the total when the supplier sends no base fare). Always total for a fixed amount.")
     active: bool = True
 
 

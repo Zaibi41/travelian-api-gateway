@@ -63,6 +63,9 @@ class FareRef:
     channel: str = "b2c"
     #: Multi-city: which searched flight this fare is for (1, 2, ...); 0 for one-way and round trip.
     leg: int = 0
+    #: The supplier's base fare per adult at the search, in minor units, for a pricing rule on the base fare (SooperFare
+    #: sends one; None: unknown, the rule uses the total fare).
+    adult_base_minor: int | None = None
 
 
 @dataclass(frozen=True)
@@ -145,25 +148,31 @@ def _whole_rupees_up(minor: Decimal | int) -> int:
     return int((Decimal(minor) / 100).quantize(Decimal("1"), ROUND_CEILING) * 100)
 
 
-def sell(cost_minor: int, adjust_minor: int = 0) -> int | None:
+def rule_minor(adjust: "int | pricing_rules.Adjust", cost_minor: int, base_minor: int | None = None) -> int:
+    """The pricing rule's amount per passenger: a fixed amount as given, or the rules (app.services.flight_pricing_rules)
+    worked out on this supplier price and base fare (None: the supplier sent no base fare, so the total is used)."""
+    return adjust.minor(cost_minor, base_minor) if isinstance(adjust, pricing_rules.Adjust) else adjust
+
+
+def sell(cost_minor: int, adjust_minor: "int | pricing_rules.Adjust" = 0, base_minor: int | None = None) -> int | None:
     """Per passenger: the supplier cost + FLIGHT_MARKUP_PERCENT + FLIGHT_MARKUP_FIXED_MINOR + the flight pricing rule's
-    amount (adjust_minor, Rs per passenger, may be negative: app.services.flight_pricing_rules), rounded up to a whole
-    rupee. A negative rule takes its full amount off, even below the supplier cost (the owner's choice: Rs 28,000 with
+    amount (adjust_minor: Rs per passenger, or the rules worked out on this cost and base fare, may be negative:
+    app.services.flight_pricing_rules), rounded up to a whole rupee. A negative rule takes its full amount off, even below the supplier cost (the owner's choice: Rs 28,000 with
     a -100 rule sells at Rs 27,900); the price is never below Rs 1. No markup or rule: the supplier cost itself (0%
     markup, the same rule as group fares). Never a multiplier in code."""
     percent = max(settings.flight_markup_percent, Decimal(0))
     fixed = max(settings.flight_markup_fixed_minor, 0)
-    raw = Decimal(cost_minor) * (1 + percent / 100) + fixed + adjust_minor
+    raw = Decimal(cost_minor) * (1 + percent / 100) + fixed + rule_minor(adjust_minor, cost_minor, base_minor)
     return max(_whole_rupees_up(raw), RUPEE_MINOR)
 
 
 RUPEE_MINOR = 100
 
 
-def lowest_selling(cost_minor: int, adjust_minor: int) -> int:
+def lowest_selling(cost_minor: int, adjust_minor: "int | pricing_rules.Adjust", base_minor: int | None = None) -> int:
     """The lowest selling price per passenger a booking may have: the supplier cost, less a negative rule's amount.
     Anything lower (e.g. the cost went up after the price was confirmed) is refused: revalidate."""
-    return cost_minor + min(adjust_minor, 0)
+    return cost_minor + min(rule_minor(adjust_minor, cost_minor, base_minor), 0)
 
 
 def fee_share(fee_minor: int, adults: int) -> int:
@@ -202,14 +211,14 @@ def passenger_counts(request: FlightSearchRequest) -> list[tuple[str, int]]:
 
 
 def selling_by_type(counts: list[tuple[str, int]], cost_each: dict[str, int], adult_extra: int = 0,
-                    adjust_minor: int = 0) -> list[tuple[str, int, int]] | None:
+                    adjust_minor: "int | pricing_rules.Adjust" = 0, base_each: dict[str, int] | None = None) -> list[tuple[str, int, int]] | None:
     """[(type, count, selling each)] for the searched travelers: each type's own supplier price per passenger with the
     markup (the same rule as reprice); adult_extra is SooperFare's platform fee share per adult. None when any searched
     type has no supplier price or no selling price (never guessed from the adult's price)."""
     rows = []
     for kind, number in counts:
         cost = cost_each.get(kind)
-        selling = sell(cost, adjust_minor) if cost is not None else None
+        selling = sell(cost, adjust_minor, (base_each or {}).get(kind)) if cost is not None else None
         if selling is None:
             return None
         rows.append((kind, number, selling + (adult_extra if kind == "ADT" else 0)))
@@ -246,6 +255,16 @@ def sooperfare_cost_each(fare: sf_normalize.Fare, counts: list[tuple[str, int]])
     return costs
 
 
+def sooperfare_base_each(fare: "sf_normalize.Fare | sf_normalize.Quote", counts: list[tuple[str, int]]) -> dict[str, int]:
+    """SooperFare's base fare per passenger of each type, when it sent one for the searched count and it splits evenly."""
+    bases = {}
+    for kind, number in counts:
+        count, total = fare.base_per_type.get(kind, (0, 0))
+        if number and count == number and total % number == 0:
+            bases[kind] = total // number
+    return bases
+
+
 def _fare_view(fare_id: str, fare: normalize.Fare, viewer: BackOfficeUser, fallback_currency: str | None,
                counts: list[tuple[str, int]] | None = None, ref: "FareRef | None" = None) -> FareView:
     view = FareView(id=fare_id, name=fare.code, meal=fare.meal, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(),
@@ -253,7 +272,7 @@ def _fare_view(fare_id: str, fare: normalize.Fare, viewer: BackOfficeUser, fallb
     currency = fare_currency(fare.adult_total, fallback_currency)
     if fare.adult_total and currency:
         cost = to_minor(fare.adult_total.value)
-        adjust = pricing_rules.for_fare(ref, currency) if ref else 0
+        adjust = pricing_rules.for_fare(ref, currency) if ref else pricing_rules.NO_RULE
         selling = sell(cost, adjust)
         if selling is not None:
             view.selling_price = FlightMoney(amount_minor=selling, currency=currency)
@@ -448,12 +467,13 @@ def _sf_fare_view(fare_id: str, fare: sf_normalize.Fare, viewer: BackOfficeUser,
     view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(), refund=fare.refund, refundable=fare.refundable)
     each = fare.adult_each_minor
     if each is not None:
-        adjust = pricing_rules.for_fare(ref, fare.currency) if ref else 0
-        selling = sell(each, adjust)
+        adjust = pricing_rules.for_fare(ref, fare.currency) if ref else pricing_rules.NO_RULE
+        counts = counts or [("ADT", adults)]
+        selling = sell(each, adjust, fare.adult_base_each_minor)
         if selling is not None:
             view.selling_price = FlightMoney(amount_minor=selling + sf_search_share(adults), currency=fare.currency)
-            counts = counts or [("ADT", adults)]
-            _set_total(view, selling_by_type(counts, sooperfare_cost_each(fare, counts), sf_search_share(adults), adjust), fare.currency)
+            _set_total(view, selling_by_type(counts, sooperfare_cost_each(fare, counts), sf_search_share(adults), adjust,
+                                             sooperfare_base_each(fare, counts)), fare.currency)
         if viewer.visibility.cost_and_margin:
             view.supplier_cost = FlightMoney(amount_minor=each, currency=fare.currency)
     if viewer.visibility.supplier_names:
@@ -498,6 +518,7 @@ def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], 
                         normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                         _sf_segment(direction, flight, fare), provider=SOOPERFARE,
                         sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel,
+                        adult_base_minor=fare.adult_base_each_minor,
                     )
                     fare_views.append(_sf_fare_view(fare_id, fare, viewer, session.request.adults, passenger_counts(session.request),
                                                     session.fares[fare_id]))
@@ -542,6 +563,11 @@ def _combinations(flights: list[sf_normalize.Flight]) -> list[list[sf_normalize.
     return chains[:MAX_COMBINATIONS]
 
 
+def summed_base(bases: list[int | None]) -> int | None:
+    """The fares' base fares added up; None when any is unknown (a rule on the base fare then uses the total)."""
+    return None if not bases or any(base is None for base in bases) else sum(bases)  # type: ignore[misc]
+
+
 def _with_percent_markup(cost_minor: int) -> int:
     """A supplier price with the percentage markup only, rounded up to a whole rupee (a flight's own part of a trip)."""
     percent = max(settings.flight_markup_percent, Decimal(0))
@@ -572,16 +598,18 @@ def _itinerary_fare(refs: list[FareRef], fares: list[sf_normalize.Fare], fare_id
         return view
     adjust = pricing_rules.for_fares(refs, currency)
     cost_each = sum(fare.adult_each_minor or 0 for fare in fares)
-    selling = sell(cost_each, adjust)
+    selling = sell(cost_each, adjust, summed_base([fare.adult_base_each_minor for fare in fares]))
     share = sf_search_share(request.adults)
     if selling is not None:
         view.selling_price = FlightMoney(amount_minor=selling + share, currency=currency)
         counts = passenger_counts(request)
         per_leg = [sooperfare_cost_each(fare, counts) for fare in fares]
+        bases_per_leg = [sooperfare_base_each(fare, counts) for fare in fares]
         kinds = {kind for kind, _ in counts}
         if all(kinds <= set(costs) for costs in per_leg):
             summed = {kind: sum(costs[kind] for costs in per_leg) for kind in kinds}
-            _set_total(view, selling_by_type(counts, summed, share, adjust), currency)  # type: ignore[arg-type]
+            bases = {kind: sum(base[kind] for base in bases_per_leg) for kind in kinds if all(kind in base for base in bases_per_leg)}
+            _set_total(view, selling_by_type(counts, summed, share, adjust, bases), currency)  # type: ignore[arg-type]
         # Each flight's part of the price, so a page can show a fare per direction (LHE-KHI on its own).
         adults = _leg_parts(view.selling_price.amount_minor, [_with_percent_markup(fare.adult_each_minor or 0) for fare in fares[1:]])
         totals = None
@@ -643,6 +671,7 @@ def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], 
                         normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                         _sf_segment(direction, flight, fare, leg=leg), provider=SOOPERFARE,
                         sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel, leg=leg,
+                        adult_base_minor=fare.adult_base_each_minor,
                     )
                     refs.append(session.fares[fare_id])
                     fare_ids.append(fare_id)
@@ -710,7 +739,7 @@ def _ky_fare_view(fare_id: str, fare: ky_normalize.Fare, viewer: BackOfficeUser,
                     booking_mode="hold" if can_book(viewer, KYTE) else "request")
     each = fare.adult_each_minor
     if each is not None:
-        adjust = pricing_rules.for_fare(ref, fare.currency) if ref else 0
+        adjust = pricing_rules.for_fare(ref, fare.currency) if ref else pricing_rules.NO_RULE
         selling = sell(each, adjust)
         if selling is not None:
             view.selling_price = FlightMoney(amount_minor=selling, currency=fare.currency)
@@ -795,7 +824,7 @@ def _ht_fare_view(fare_id: str, fare: ht_normalize.Fare, viewer: BackOfficeUser,
     view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(), booking_mode="request")
     each = fare.adult_each_minor
     if each is not None:
-        adjust = pricing_rules.for_fare(ref, fare.currency) if ref else 0
+        adjust = pricing_rules.for_fare(ref, fare.currency) if ref else pricing_rules.NO_RULE
         selling = sell(each, adjust)
         if selling is not None:
             view.selling_price = FlightMoney(amount_minor=selling, currency=fare.currency)
@@ -1087,11 +1116,14 @@ async def sf_price_selection(request: FlightSearchRequest, wanted: list[FareRef]
             priced.append((kind, number, total // number))
         fresh = [replace(ref, adult_total=normalize.Amount(Decimal(fare.adult_each_minor) / 100, fare.currency)  # type: ignore[union-attr]
                          if fare.adult_each_minor is not None else None,  # type: ignore[union-attr]
-                         segment=_sf_segment(ref.direction, flight, fare, leg=ref.leg))  # type: ignore[arg-type]
+                         segment=_sf_segment(ref.direction, flight, fare, leg=ref.leg),  # type: ignore[arg-type]
+                         adult_base_minor=fare.adult_base_each_minor)  # type: ignore[union-attr]
                  for ref, flight, fare in zip(wanted, option.flights, fares)]
         context = {"provider_id": provider_id, "search_ref_id": result.search_ref_id, "option_ref_id": option.ref_id,
                    "passengers": [{"ref_id": p.ref_id, "type": p.kind, "required_fields": list(p.required_fields)} for p in quote.passengers],
-                   "passport_required": quote.passport_required, "platform_fee_minor": quote.platform_fee_minor}
+                   "passport_required": quote.passport_required, "platform_fee_minor": quote.platform_fee_minor,
+                   # The base fare per passenger of each type, for a pricing rule on the base fare (none sent: the total).
+                   "base_each": sooperfare_base_each(quote, [(kind, number) for kind, number, _ in priced])}
         return fresh, quote.currency, priced, context
     raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
 
@@ -1234,7 +1266,8 @@ def search_selling_total(request: FlightSearchRequest, wanted: list[FareRef]) ->
     if request.children or request.infants or not all(ref.adult_total for ref in wanted):
         return None
     each = sell(sum(to_minor(ref.adult_total.value) for ref in wanted),  # type: ignore[union-attr]
-                pricing_rules.for_fares(wanted, wanted[0].adult_total.currency))  # type: ignore[union-attr]
+                pricing_rules.for_fares(wanted, wanted[0].adult_total.currency),  # type: ignore[union-attr]
+                summed_base([ref.adult_base_minor for ref in wanted]))
     if each is not None and wanted[0].provider == SOOPERFARE:
         each += sf_search_share(request.adults)
     return each * request.adults if each is not None else None
@@ -1342,16 +1375,18 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         raise RepriceError(502, "The flight supplier couldn't reprice this fare. Try again.") from None
     passengers = []
     adjust = pricing_rules.for_fares(wanted, currency)  # the rules as shown on the search, one per fare (direction)
+    base_each = dict((context or {}).get("base_each") or {})  # the supplier's base fare per passenger, when it sends one
+    discount = 0  # a negative rule may sell below cost
     for kind, number, cost_each in priced:
-        selling_each = sell(cost_each, adjust)
+        selling_each = sell(cost_each, adjust, base_each.get(kind))
         if selling_each is None:
             raise RepriceError(409, "No selling price is configured for flights. Nothing was booked.", code="no_selling_price")
+        discount += number * min(rule_minor(adjust, cost_each, base_each.get(kind)), 0)
         if kind == "ADT":  # SooperFare's platform fee, passed on across the adults (0 for Southair)
             selling_each += fee_share(fee, number)
         passengers.append((kind, number, cost_each, selling_each))
     supplier_total = sum(number * cost for _, number, cost, _ in passengers) + fee  # SooperFare: + its platform fee per booking
     selling_total = sum(number * selling for _, number, _, selling in passengers)
-    discount = sum(number * min(adjust, 0) for _, number, _, _ in passengers)  # a negative rule may sell below cost
     if selling_total < supplier_total + discount:
         raise RepriceError(409, "The selling price doesn't cover the supplier's total for this fare. Nothing was booked.", code="no_selling_price")
     old_adult = sum(to_minor(r.adult_total.value) for r in wanted if r.adult_total)
@@ -1380,7 +1415,8 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         price_changed=price_changed, booking_enabled=can_book(viewer, provider) and not restricted,
         booking_mode="request" if restricted or provider == HITIT or (provider == KYTE and not can_book(viewer, KYTE)) else "hold",
     )
-    old_each = (sell(sum(to_minor(r.adult_total.value) for r in wanted), adjust)  # type: ignore[union-attr]
+    old_each = (sell(sum(to_minor(r.adult_total.value) for r in wanted), adjust,  # type: ignore[union-attr]
+                     summed_base([r.adult_base_minor for r in wanted]))
                 if all(r.adult_total for r in wanted) else None)
     if old_each is not None and provider == SOOPERFARE:
         old_each += sf_search_share(session.request.adults)
