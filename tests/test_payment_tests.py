@@ -1,52 +1,19 @@
-"""The Rs 10 payment test endpoint: Super Admin only, a product and nothing else (the amount can't be sent)."""
+"""The Rs 10 payment test fare (PAYMENT_TEST_LISTING): Super Admin only, booked as a payment test, never at a supplier."""
 
-from fastapi import FastAPI
+import asyncio
+from unittest.mock import AsyncMock, patch
+
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
-from app.api.routes import system_settings
-from app.core.field_visibility import ALL, BackOfficeUser, require_super_admin
+from app.api.routes import public as public_routes
+from app.core.config import settings
+from app.core.field_visibility import ALL, BackOfficeUser, super_admin_or_none
 from app.db import payment_tests
+from app.main import app as main_app
+from app.services import public_booking
 
 ADMIN = BackOfficeUser("u-1", "super_admin", ALL)
-
-
-def _client(monkeypatch):
-    made = []
-    monkeypatch.setattr(payment_tests, "create", lambda product, actor, token_hash: made.append((product, actor)) or "TRV-T-ABC123")
-    app = FastAPI()
-    app.include_router(system_settings.router, prefix="/v1")
-    app.dependency_overrides[require_super_admin] = lambda: ADMIN
-    return TestClient(app), made
-
-
-def test_the_amount_is_fixed_by_the_gateway(monkeypatch):
-    http, made = _client(monkeypatch)
-    created = http.post("/v1/admin/system/payment-test", json={"product": "group"})
-    assert created.status_code == 201 and created.json()["amount_minor"] == 1000 and made == [("group", "u-1")]
-    assert "/payment/test?ref=TRV-T-ABC123&token=" in created.json()["pay_url"]
-    assert http.post("/v1/admin/system/payment-test", json={"product": "group", "amount_minor": 1}).status_code == 422
-    assert http.post("/v1/admin/system/payment-test", json={"product": "flight"}).status_code == 422
-    assert len(made) == 1
-
-
-def test_super_admin_only():
-    app = FastAPI()
-    app.include_router(system_settings.router, prefix="/v1")
-    assert TestClient(app).post("/v1/admin/system/payment-test", json={"product": "hotel"}).status_code in (401, 503)
-
-
-# ---------- PAYMENT_TEST_LISTING: the Rs 10 test fare in the website's group results ----------
-
-import asyncio  # noqa: E402
-from unittest.mock import AsyncMock, patch  # noqa: E402
-
-from starlette.requests import Request  # noqa: E402
-
-from app.api.routes import public as public_routes  # noqa: E402
-from app.core.config import settings  # noqa: E402
-from app.core.field_visibility import super_admin_or_none  # noqa: E402
-from app.main import app as main_app  # noqa: E402
-from app.services import public_booking  # noqa: E402
 
 BOOK = {"ticket_id": payment_tests.LISTING_TICKET_ID, "adults": 1, "fare_terms_acknowledged": True, "payment_method": "card",
         "contact": {"first_name": "Test", "last_name": "Admin", "phone_code": "+92", "phone": "3001234567", "email": "a@example.invalid"},
