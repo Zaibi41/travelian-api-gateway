@@ -83,7 +83,7 @@ def test_group_ticket_needs_its_flight_and_waits_for_the_final_pnr(database):
     assert problems == ["For a group ticket, enter the airline, the flight number and the departure date and time."]
     ledger.set_opening(FIN, "skypass", 200_000 * RS, NOW - timedelta(days=1))
     entry = ops.create_sale(FIN, group(), finance_role=True)
-    assert entry.ticket_status == "awaiting_final_pnr" and entry.flight_number == "SV739" and entry.travel_date == entry.departure_at.date()
+    assert entry.ticket_status == "awaiting_final_pnr" and entry.flight_number == "SV739" and entry.travel_date == entry.departure_at.astimezone(ops.PKT).date()
     assert balance("skypass") == 80_000 * RS  # awaiting final PNR: the seats are paid for
 
     tracked = ops.awaiting_final_pnr(NOW)
