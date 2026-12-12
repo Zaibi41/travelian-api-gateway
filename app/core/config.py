@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     notify_email_enabled: bool = False
     notify_emails: str = ""
     notify_email_from: str = "Travelian <noreply@travelian.pk>"
+    # A supplier or payment API that has failed every call for this many minutes is emailed to NOTIFY_EMAILS once,
+    # and again when it answers. 0 turns the email off.
+    supplier_failing_alert_minutes: int = 5
     # gateway#59: SNS topic ARNs (comma-separated) allowed to post SES bounces and complaints to /v1/webhooks/ses.
     # Empty (default): every message is refused.
     ses_sns_topic_arns: str = ""

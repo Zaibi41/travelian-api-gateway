@@ -166,10 +166,48 @@ def record(code: str, ok: bool, error_code: str | None = None) -> None:
 def _write(code: str, ok: bool, error_code: str | None) -> None:
     from app.db import suppliers as store
 
+    minutes = settings.supplier_failing_alert_minutes
     try:
-        store.save_health(code, ok, (error_code or "")[:80] or None, datetime.now(timezone.utc))
+        change = store.save_health(code, ok, (error_code or "")[:80] or None, datetime.now(timezone.utc),
+                                   timedelta(minutes=minutes) if minutes > 0 else None)
     except Exception as error:  # noqa: BLE001 - health is a by-product
         logger.info("Supplier health not saved", extra={"exception_type": type(error).__name__})
+        return
+    if change is not None:
+        _email(code, change)
+
+
+PRODUCT_LABEL = {"flights": "Flights", "groups": "Group fares", "hotels": "Hotels", "payments": "Payments"}
+
+
+def _when(moment: datetime) -> str:
+    from zoneinfo import ZoneInfo
+
+    return moment.astimezone(ZoneInfo("Asia/Karachi")).strftime("%d %b %Y, %H:%M PKT")
+
+
+def _email(code: str, change) -> None:
+    """The API failing / working again email to the team (NOTIFY_EMAILS). Never raises; a skipped email is logged."""
+    from app.services import notifications
+
+    supplier = BY_CODE[code]
+    now = datetime.now(timezone.utc)
+    minutes = max(1, int((now - change.failing_since).total_seconds() // 60))
+    if change.kind == "failing":
+        subject = f"API failing: {supplier.name}"
+        lines = [f"{supplier.name} ({PRODUCT_LABEL.get(supplier.product, supplier.product)}) has failed every call for {minutes} minutes.",
+                 "", f"Failing since: {_when(change.failing_since)}", f"Last error: {change.error_code or 'unknown'}", "",
+                 "Check its status in the admin under System > Integrations. You'll get another email when it works again."]
+    else:
+        subject = f"API working again: {supplier.name}"
+        lines = [f"{supplier.name} ({PRODUCT_LABEL.get(supplier.product, supplier.product)}) is answering again.", "",
+                 f"It was failing from {_when(change.failing_since)} to {_when(now)} (about {minutes} minutes)."]
+    try:
+        sent, why = notifications._send_email_reporting(subject, "\n".join(lines))
+    except Exception as error:  # noqa: BLE001
+        sent, why = False, type(error).__name__
+    if not sent:
+        logger.warning(f"Supplier API email not sent ({why})", extra={"supplier": code, "outcome": change.kind})
 
 
 def health_state(configured: bool, row: dict | None, now: datetime | None = None) -> str:

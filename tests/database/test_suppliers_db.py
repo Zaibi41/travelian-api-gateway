@@ -145,3 +145,34 @@ def test_without_the_database_every_supplier_is_on(monkeypatch):
     service.forget()
     assert asyncio.run(service.enabled("southair")) is True
     service.forget()
+
+
+def test_failing_api_is_emailed_once_after_the_wait_and_again_when_it_answers(admin):
+    start, wait = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc), timedelta(minutes=5)
+    assert store.save_health("kyte", False, "timeout", start, wait) is None  # one failure isn't an outage yet
+    assert store.save_health("kyte", False, "timeout", start + timedelta(minutes=4), wait) is None
+    failing = store.save_health("kyte", False, "http_503", start + timedelta(minutes=5), wait)
+    assert (failing.kind, failing.failing_since, failing.error_code) == ("failing", start, "http_503")
+    assert store.save_health("kyte", False, "http_503", start + timedelta(minutes=9), wait) is None  # once per outage
+    recovered = store.save_health("kyte", True, None, start + timedelta(minutes=12), wait)
+    assert (recovered.kind, recovered.failing_since) == ("recovered", start)
+    assert store.save_health("kyte", True, None, start + timedelta(minutes=13), wait) is None
+
+
+def test_a_blip_that_answers_again_is_never_emailed(admin):
+    start, wait = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc), timedelta(minutes=5)
+    assert store.save_health("hitit", False, "timeout", start, wait) is None
+    assert store.save_health("hitit", True, None, start + timedelta(minutes=2), wait) is None  # never alerted: no "working again"
+    assert store.save_health("hitit", False, "timeout", start + timedelta(minutes=6), wait) is None  # a new outage starts here
+    assert store.save_health("hitit", False, "timeout", start + timedelta(minutes=10), wait) is None
+
+
+def test_the_emails_name_the_supplier_and_go_through_the_staff_email(monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.services.notifications._send_email_reporting", lambda subject, body, html=None: sent.append((subject, body)) or (True, "sent"))
+    since = datetime.now(timezone.utc) - timedelta(minutes=7)
+    service._email("kyte", store.HealthChange("failing", since, "http_503"))
+    service._email("kyte", store.HealthChange("recovered", since, None))
+    name = service.BY_CODE["kyte"].name
+    assert sent[0][0] == f"API failing: {name}" and "failed every call for 7 minutes" in sent[0][1] and "Last error: http_503" in sent[0][1]
+    assert sent[1][0] == f"API working again: {name}" and "PKT" in sent[1][1]
