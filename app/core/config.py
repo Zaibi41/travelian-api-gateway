@@ -203,6 +203,10 @@ class Settings(BaseSettings):
     cors_allowed_origins: list[str] = []
     # Public website booking (guests, no login). Off until turned on per product.
     public_group_booking_enabled: bool = False
+    # PAYMENT_TEST_LISTING: a Rs 10 test fare in the website's Group Ticketing results, for a signed-in Super Admin only.
+    # Booked through the normal checkout, so every payment gateway checkout offers can be tried with real money; it is a
+    # payment test booking (app.db.payment_tests), never sent to a supplier. Off: nobody sees it and it can't be booked.
+    payment_test_listing: bool = False
     # Website flights: off -> a request for staff (no supplier call, no payment). On -> the fare is held at the supplier
     # (SOUTHAIR_/SOOPERFARE_BOOKING_ENABLED per provider) and paid by card (PayFast, auto-issued when ticketing is on,
     # D48), bank transfer or JazzCash (staff verify and issue, D49). Restricted airlines always stay requests (D32).

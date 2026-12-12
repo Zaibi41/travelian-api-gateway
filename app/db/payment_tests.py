@@ -19,9 +19,11 @@ PROVIDER = "payment_test"
 AMOUNT_MINOR = 1_000  # Rs 10
 PAY_WITHIN = timedelta(hours=24)
 PRODUCTS = ("group", "hotel")
+#: The Rs 10 test fare in the website's group results (PAYMENT_TEST_LISTING, Super Admin only). Booking it creates a test.
+LISTING_TICKET_ID = "payment-test-rs10"
 
 
-def create(product: str, actor_user_id: str, guest_token_hash: str) -> str:
+def create(product: str, actor_user_id: str, guest_token_hash: str, *, contact: dict | None = None) -> str:
     if product not in PRODUCTS:
         raise ValueError(product)
     with agencies.application_engine().begin() as connection:
@@ -32,7 +34,8 @@ def create(product: str, actor_user_id: str, guest_token_hash: str) -> str:
             " VALUES (:id, :ref, :product, :provider, :actor, 'held', 'unpaid', 'not_issued', :expires, 'PKR', :total, 0, 'website', :hash, true)"),
             {"id": booking_id, "ref": reference, "product": product, "provider": PROVIDER, "actor": actor_user_id,
              "expires": datetime.now(timezone.utc) + PAY_WITHIN, "total": AMOUNT_MINOR, "hash": guest_token_hash})
-        _event(connection, booking_id, actor_user_id, "payment_test_created", {"product": product, "amount_minor": AMOUNT_MINOR})
+        _event(connection, booking_id, actor_user_id, "payment_test_created",
+               {"product": product, "amount_minor": AMOUNT_MINOR, **({"from": "listing", "contact": contact} if contact else {})})
     return reference
 
 

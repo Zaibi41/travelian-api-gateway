@@ -110,7 +110,34 @@ async def cached_inventory() -> list[GroupInventory]:
 STAFF_ONLY_TICKET_FIELDS = {"stock", "can_hold", "hold_unavailable_reason"}
 
 
-async def search(origin: str | None, destination: str | None, departure_date, adults: int) -> dict:
+def payment_test_group(origin: str | None, destination: str | None, departure_date) -> dict:
+    """The Rs 10 test fare (PAYMENT_TEST_LISTING) on the searched route and date, for a Super Admin. One seat, one adult."""
+    from datetime import timedelta
+
+    start, end = origin or "LHE", destination or ("JED" if origin != "JED" else "LHE")
+    day = (departure_date or (_now().date() + timedelta(days=7))).isoformat()
+    leg = {"direction": "outbound", "flight_number": "TEST10", "origin": start, "destination": end, "departure_date": day,
+           "departure_time": "10:00", "arrival_date": day, "arrival_time": "12:00"}
+    ticket = {
+        "id": payment_tests.LISTING_TICKET_ID, "sector": f"{start} - {end}", "airline": "TEST", "flight_number": "TEST10",
+        "departure_date": day, "departure_time": "10:00", "remaining": 1, "legs": [leg],
+        "selling_price": {"amount_minor": payment_tests.AMOUNT_MINOR, "currency": "PKR"},
+        "fare_terms": {"version": "payment-test-v1", "refund": "Non-refundable",
+                       "notice": "Payment test (Super Admin only): real money is charged and nothing is booked or issued.",
+                       "acknowledgement": "This is a Travelian payment test. Real money is charged; nothing is booked or issued."},
+    }
+    return {"id": "payment-test", "sector": ticket["sector"], "airline": "TEST", "tickets": [ticket]}
+
+
+async def search(origin: str | None, destination: str | None, departure_date, adults: int, *, payment_test: bool = False) -> dict:
+    """payment_test: add the Rs 10 test fare (the route has checked PAYMENT_TEST_LISTING and that the caller is a Super Admin)."""
+    view = await _search(origin, destination, departure_date, adults)
+    if payment_test and adults == 1:
+        view = {**view, "data": [payment_test_group(origin, destination, departure_date), *view.get("data", [])]}
+    return view
+
+
+async def _search(origin: str | None, destination: str | None, departure_date, adults: int) -> dict:
     groups = await cached_inventory()
     if origin or destination or departure_date:
         groups = filter_group_inventory(groups, origin=origin, destination=destination, departure_date=departure_date, adults=adults)
@@ -498,6 +525,19 @@ async def payment_methods() -> PaymentMethodsView:
                               flights=settings.public_flight_booking_enabled, bank_accounts=accounts, jazzcash_accounts=wallets, logo_url=logo)
 
 
+async def book_payment_test(request: PublicGroupBookingRequest, actor_user_id: str) -> PublicBookingCreated:
+    """The Rs 10 test fare booked from the listing: a payment test booking (app.db.payment_tests), paid through the normal
+    checkout with any online method it offers. Nothing is held, booked or issued at a supplier."""
+    if request.adults != 1:
+        raise PublicError(409, "The payment test is for one adult.", "fare_changed")
+    if request.payment_method != "card":
+        raise PublicError(409, "The payment test is for online payments. Choose an online payment method.", "method_unavailable")
+    token, token_hash = public_bookings.new_token()
+    contact = {"name": f"{request.contact.first_name or ''} {request.contact.last_name or ''}".strip() or None}
+    reference = await run_in_threadpool(payment_tests.create, "group", actor_user_id, token_hash, contact=contact)
+    return PublicBookingCreated(reference=reference, access_token=token, booking=await booking_view(reference))
+
+
 async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated:
     hold_request = GroupHoldRequest(
         ticket_id=request.ticket_id, adults=request.adults, contact=request.contact, passengers=request.passengers,
@@ -711,7 +751,7 @@ def _payment_test_view(row: dict) -> PublicBookingView:
         can_pay=status == "held" and row["payment_status"] == "unpaid", product=row["product"],
         total=PublicMoney(amount_minor=row["total_minor"], currency=row["currency"]),
         paid=PublicMoney(amount_minor=row["paid_minor"], currency=row["currency"]),
-        hold_expires_at=row["hold_expires_at"] if status == "held" else None, route="PayFast test payment",
+        hold_expires_at=row["hold_expires_at"] if status == "held" else None, route="Payment test",
     )
 
 
