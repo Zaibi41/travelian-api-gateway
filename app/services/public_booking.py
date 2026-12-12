@@ -405,7 +405,7 @@ class BankAccountView(BaseModel):
 
 class PaymentMethodsView(BaseModel):
     card: bool = Field(description="Card / 1Link through PayFast: on production PayFast, or UAT with PAYFAST_ALLOW_UAT (testing).")
-    alfalah: bool = Field(False, description="Card on Bank Alfalah's page (Alfa Payment Gateway): on production APG, or the sandbox "
+    alfalah: bool = Field(False, description="Card, Alfa Wallet or Alfalah account on Bank Alfalah's page (Alfa Payment Gateway): on production APG, or the sandbox "
                                              "with ALFALAH_ALLOW_SANDBOX (test money).")
     bank_transfer: bool = Field(description="Only when an active bank account with a full account number exists.")
     jazzcash: bool = Field(description="Only with JAZZCASH_ENABLED and an active JazzCash account with a full account number.")
@@ -569,7 +569,7 @@ def _flight_hold_allowed(quote) -> bool:
 
 
 def card_allowed(provider: str | None) -> bool:
-    """Online payment (card / 1Link through PayFast, or card through Bank Alfalah) for every flight supplier, only while one
+    """Online payment (card / 1Link through PayFast, or card / Alfa Wallet / Alfalah account through Bank Alfalah) for every flight supplier, only while one
     of them may take payments (production, or its test mode switched on). Where the gateway
     can't issue a supplier's tickets yet (SooperFare), a paid booking goes to staff with a red alert."""
     return (payfast.payments_allowed() and suppliers.on_now("payfast")) or (alfalah.payments_allowed() and suppliers.on_now("alfalah"))
@@ -578,7 +578,7 @@ def card_allowed(provider: str | None) -> bool:
 class FlightPaymentOptions(BaseModel):
     held: bool = Field(description="The fare will be held at the airline and paid here. False: it is sent as a request (no payment).")
     card: bool = Field(description="Card / 1Link through PayFast.")
-    alfalah: bool = Field(False, description="Card through Bank Alfalah (Alfa Payment Gateway).")
+    alfalah: bool = Field(False, description="Card, Alfa Wallet or Alfalah account through Bank Alfalah (Alfa Payment Gateway).")
     bank_transfer: bool
     jazzcash: bool
 
