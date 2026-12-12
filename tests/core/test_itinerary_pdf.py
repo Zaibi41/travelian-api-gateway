@@ -158,3 +158,52 @@ def test_print_without_fare_has_no_money_at_all(monkeypatch, tmp_path):
     assert "Rs 88,000" in with_fare and "Total" in with_fare
     png = api.get("/v1/admin/bookings/TRV-43/itinerary.pdf?fare=false&format=png")
     assert png.headers["content-disposition"] == 'attachment; filename="TRV-43-itinerary-no-fare.png"'
+
+
+# ---------- the website: GET /v1/public/bookings/{reference}/itinerary.pdf (the guest's private token) ----------
+
+def public_get(monkeypatch, row, who, status, token="guest-token-123"):
+    from fastapi.testclient import TestClient
+
+    from app.db import bookings as booking_store
+    from app.main import app
+    from app.services import public_booking
+
+    public_booking.PAY_LIMIT._hits.clear()
+
+    async def open_booking(reference, given):
+        if given != "guest-token-123" or reference != row.booking_id:
+            raise public_booking.PublicError(404, "Booking not found.", "not_found")
+        return SimpleNamespace(status=status)
+
+    monkeypatch.setattr(public_booking, "open_booking", open_booking)
+    monkeypatch.setattr(booking_store, "read_booking", lambda reference: row if reference == row.booking_id else None)
+    monkeypatch.setattr(booking_people, "read", lambda reference: who)
+    return TestClient(app).get(f"/v1/public/bookings/{row.booking_id}/itinerary.pdf", headers={"X-Booking-Token": token})
+
+
+def test_website_itinerary_is_the_admin_design_without_pnr_until_issued(monkeypatch, tmp_path):
+    response = public_get(monkeypatch, FLIGHT_HOLD, people(traveler(0, "Ali")), "held")
+    assert response.status_code == 200 and response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == 'attachment; filename="TRV-41-itinerary.pdf"'
+    text = pdf_text(response.content, tmp_path)
+    assert "BOOKING ITINERARY" in text and "Your booking is on hold" in text and "TRV-41" in text
+    assert "Islamabad to Jeddah" in text and "06:40" in text and "Flight 9P 700" in text and "Mr Ali Raza" in text and "Rs 88,000" in text
+    assert "63B55C" not in text and "southair" not in text.lower() and "85,000" not in text  # no hold PNR, supplier or cost
+
+
+def test_website_itinerary_of_an_issued_booking_is_the_e_ticket(monkeypatch, tmp_path):
+    who = people(traveler(0, "Ali", ticket="2147483647001"), paid=17_600_000)
+    text = pdf_text(public_get(monkeypatch, ISSUED, who, "issued").content, tmp_path)
+    assert "E-TICKET & ITINERARY" in text and "PNR 6393B8" in text and "2147483647001" in text
+
+
+def test_website_group_itinerary_never_shows_the_supplier_pnr(monkeypatch, tmp_path):
+    held = pdf_text(public_get(monkeypatch, GROUP_ONE_WAY, people(traveler(0, "Ali")), "held").content, tmp_path)
+    assert "41SDS4" not in held and "dhillu" not in held.lower() and "Lahore to Dammam" in held
+    ticketed = pdf_text(public_get(monkeypatch, GROUP_TICKETED, GROUP_TICKETS(), "issued").content, tmp_path)
+    assert "PNR K7P2QX" in ticketed and "4YB8HL" not in ticketed
+
+
+def test_website_itinerary_needs_the_private_token(monkeypatch):
+    assert public_get(monkeypatch, FLIGHT_HOLD, people(traveler(0, "Ali")), "held", token="wrong-token-xyz").status_code == 404

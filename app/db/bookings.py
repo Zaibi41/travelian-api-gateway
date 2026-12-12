@@ -65,6 +65,32 @@ def _error_type(error: Exception) -> str:
     return f"{type(error).__name__}/{type(original).__name__}" if original is not None else type(error).__name__
 
 
+def read_booking(reference: str) -> BookingRow | None:
+    """One booking, as list_dashboard_bookings() reads it (the website's itinerary PDF)."""
+    try:
+        with agencies.application_engine().begin() as connection:
+            row = connection.execute(text(_SELECT.text + " AND b.reference = :ref"), {"ref": reference}).mappings().first()
+    except HTTPException:
+        raise BookingsUnavailable() from None
+    except SQLAlchemyError as error:
+        logger.warning("Booking read failed: %s", _error_type(error))
+        raise BookingsUnavailable() from None
+    return _row(row) if row is not None else None
+
+
+def _row(row) -> BookingRow:
+    return BookingRow(
+        booking_id=row["reference"], pnr=row["pnr"], product=row["product"], provider=row["provider_id"],
+        status=row["booking_status"], payment_status=row["payment_status"], ticket_status=row["issuance_status"],
+        created_at=row["created_at"], hold_expires_at=row["hold_expires_at"], currency=row["currency"],
+        total_minor=row["total_minor"], supplier_cost_minor=row["supplier_cost_minor"],
+        import_source=row["import_source"], agency_id=row["agency_id"],
+        agency_name=row["agency_name"], updated_at=row["updated_at"], customer_name=row["customer_name"],
+        itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, final_pnr=row.get("final_pnr") or None,
+        cost_known=row.get("cost_known", True) is not False,
+    )
+
+
 def list_dashboard_bookings() -> list[BookingRow]:
     try:
         # agencies.application_engine is resolved at call time (tests patch it).
@@ -76,19 +102,7 @@ def list_dashboard_bookings() -> list[BookingRow]:
     except SQLAlchemyError as error:
         logger.warning("Bookings read failed: %s", _error_type(error))
         raise BookingsUnavailable() from None
-    return [
-        BookingRow(
-            booking_id=row["reference"], pnr=row["pnr"], product=row["product"], provider=row["provider_id"],
-            status=row["booking_status"], payment_status=row["payment_status"], ticket_status=row["issuance_status"],
-            created_at=row["created_at"], hold_expires_at=row["hold_expires_at"], currency=row["currency"],
-            total_minor=row["total_minor"], supplier_cost_minor=row["supplier_cost_minor"],
-            import_source=row["import_source"], agency_id=row["agency_id"],
-            agency_name=row["agency_name"], updated_at=row["updated_at"], customer_name=row["customer_name"],
-            itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, final_pnr=row.get("final_pnr") or None,
-            cost_known=row.get("cost_known", True) is not False,
-        )
-        for row in rows
-    ]
+    return [_row(row) for row in rows]
 
 
 class BookingsUnavailable(Exception):

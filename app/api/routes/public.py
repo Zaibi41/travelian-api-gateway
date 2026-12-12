@@ -560,6 +560,38 @@ async def book_hotel(body: HotelBookRequest, request: Request):
     return service.PublicBookingCreated(reference=reference, access_token=token, booking=await service.booking_view(reference))
 
 
+@router.get("/bookings/{reference}/itinerary.pdf", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}, 404: {"description": "Not a flight or group booking."},
+                       503: {"description": "Booking details are not available."}})
+async def itinerary(reference: str, token: Token, request: Request):
+    """The guest's flight or group booking as the admin's itinerary PDF (app/services/itinerary_pdf.py), with the selling
+    price only. The airline PNR and ticket numbers only once issued (group: the final PNR once ticketed), as on the
+    booking page; never a supplier name, cost or supplier PNR."""
+    import re
+
+    from app.db import booking_people, bookings as booking_store, payment_tests
+    from app.services import itinerary_pdf
+
+    try:
+        service.check_rate(service.PAY_LIMIT, _ip(request))
+        view = await service.open_booking(reference, token)
+        booking = await run_in_threadpool(booking_store.read_booking, reference)
+        if booking is None or booking.product not in ("flight", "group") or booking.provider == payment_tests.PROVIDER:
+            raise service.PublicError(404, "Booking not found.", "not_found")
+        people = await run_in_threadpool(booking_people.read, reference)
+    except service.PublicError as error:
+        return _error(error)
+    except booking_store.BookingsUnavailable:
+        return _error(service.PublicError(503, "Booking details are not available right now.", "unavailable"))
+    issued = view.status == "issued"
+    pnr = (booking.final_pnr if booking.product == "group" else (booking.final_pnr or booking.pnr)) if issued else None
+    document = itinerary_pdf.document_for(booking, people, pnr=pnr, ticket_numbers=issued)
+    content = await run_in_threadpool(itinerary_pdf.render, document, service._now())
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", reference)
+    return Response(content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-itinerary.pdf"', "Cache-Control": "no-store"})
+
+
 @router.get("/bookings/{reference}/hotel-voucher", response_class=Response,
             responses={200: {"content": {"application/pdf": {}}}, 404: {"description": "Not a confirmed hotel booking."}})
 async def hotel_voucher(reference: str, token: Token, request: Request):
