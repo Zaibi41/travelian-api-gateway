@@ -716,14 +716,13 @@ HOLD_EMAIL = {"card": "booking_held", "book_only": "book_only_held", "bank_trans
 
 #: A website flight hold can be paid online only while this much of the hold is left: time for the PayFast checkout
 #: plus the ticketing margin, so a paid booking can still be issued before the airline releases it.
-FLIGHT_CHECKOUT_SECONDS = 15 * 60
 
 
 def flight_can_pay(row: dict, now: datetime) -> bool:
     expires = row["hold_expires_at"]
     return (row["product"] == "flight" and row["booking_status"] == "held" and row["payment_status"] != "paid"
             and row["issuance_status"] == "not_issued" and bool(row["pnr"]) and card_allowed(row.get("provider_id")) and expires is not None
-            and (expires - now).total_seconds() > FLIGHT_CHECKOUT_SECONDS + settings.ticketing_deadline_margin_seconds)
+            and expires > now)  # payable until the supplier's own hold expiry, with no margin of Travelian's
 
 
 def flight_paid_status(row: dict) -> str:
