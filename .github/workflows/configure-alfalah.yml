@@ -132,3 +132,15 @@ jobs:
           done
           echo "ERROR: checkout doesn't show the expected Bank Alfalah state. Check the keys (all seven) and the service log."
           exit 1
+
+      - name: Bank Alfalah accepts the keys (handshake from the server)
+        if: inputs.mode != 'off'
+        env:
+          HOST: ${{ vars.LIGHTSAIL_HOST }}
+        run: |
+          set -euo pipefail
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          # Step 1 of a payment only (nothing charged), with the API's own settings. Prints no key, password or token:
+          # the mode, the keys' lengths and Bank Alfalah's answer (its ErrorMessage when it refuses).
+          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes "deploy@${HOST}" \
+            'cd "$(readlink -f /opt/travelian-api/current)" && .venv/bin/python -m app.cli.alfalah_check --env-file /opt/travelian-api/shared/.env'
