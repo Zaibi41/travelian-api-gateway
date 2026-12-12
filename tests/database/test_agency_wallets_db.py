@@ -34,7 +34,7 @@ def test_b2b_portal_and_hotels_supplier_types(database):
     hotels = next(b.supplier for b in ledger.balances() if b.supplier.id == "ratehawk")
     assert (hotels.booking_mode, hotels.balance_mode) == ("api", "manual")
     order = [b.supplier.section for b in ledger.balances()]
-    assert order == sorted(order, key=["api", "direct", "b2b", "hotels"].index)  # API, direct IDs, B2B portals, hotels
+    assert order == sorted(order, key=["api", "direct", "b2b", "group", "hotels"].index)  # API, direct IDs, B2B, group suppliers, hotels
 
 
 def test_add_a_group_ticketing_portal_as_b2b(agency):

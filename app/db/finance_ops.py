@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from typing import NamedTuple
+from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 from sqlalchemy import text
@@ -17,6 +19,7 @@ from sqlalchemy import text
 from app.db import agencies, finance, supplier_ledger as ledger
 
 Refused = finance.FinanceRefused
+PKT = ZoneInfo("Asia/Karachi")
 
 
 def _now() -> datetime:
@@ -29,7 +32,20 @@ def rupees(minor: int) -> str:
 
 # ================================================================================================== Ticket Sale Entry
 CHANNELS = ("direct", "b2b", "other")
-TICKET_STATUSES = ("issued", "on_hold")
+TICKET_STATUSES = ("issued", "on_hold", "awaiting_final_pnr")
+#: Ticket statuses that move money (the supplier is paid for the seats): on hold moves nothing.
+MOVES_MONEY = ("issued", "awaiting_final_pnr")
+SUPPLIER_PAYMENTS = ("balance", "bank_transfer", "unpaid")
+#: "Purchased from" source types, from the supplier's section. Hotel suppliers are not a ticket source.
+SOURCE_TYPES = {"direct": "own_airline_id", "api": "b2b_partner", "b2b": "b2b_partner", "group": "group_supplier"}
+MAX_PASSENGERS = 30
+
+
+class Passenger(NamedTuple):
+    name: str
+    ticket_number: str | None
+    cost_minor: int
+    sale_minor: int
 
 
 @dataclass
@@ -48,6 +64,36 @@ class SaleInput:
     payment_account_id: str | None
     ticket_status: str
     notes: str | None
+    supplier_payment: str | None = None
+    supplier_paid_account_id: str | None = None
+    supplier_paid_reference: str | None = None
+    airline: str | None = None
+    flight_number: str | None = None
+    departure_at: datetime | None = None
+    #: One per passenger; empty: one passenger (passenger_name) at cost_minor / sale_minor, as before migration 0053.
+    passengers: tuple[Passenger, ...] = ()
+
+    def __post_init__(self) -> None:
+        """The entry's cost and sale price are the passengers' totals (worked out here, never taken from the page)."""
+        self.passengers = tuple(Passenger(" ".join((p.name or "").split())[:160], (p.ticket_number or "").strip().upper()[:30] or None,
+                                          p.cost_minor, p.sale_minor) for p in self.passengers)
+        if self.passengers:
+            self.cost_minor = sum(p.cost_minor for p in self.passengers)
+            self.sale_minor = sum(p.sale_minor for p in self.passengers)
+        if self.supplier_id and self.supplier_payment is None:
+            self.supplier_payment = "balance"
+        if self.supplier_payment != "bank_transfer":
+            self.supplier_paid_account_id = self.supplier_paid_reference = None
+        else:
+            self.supplier_paid_reference = (self.supplier_paid_reference or "").strip()[:120] or None
+        if self.departure_at is not None and self.travel_date is None:
+            self.travel_date = self.departure_at.date()
+
+    def passenger_rows(self, customer: str | None) -> tuple[Passenger, ...]:
+        if self.passengers:
+            return self.passengers
+        name = (customer or self.passenger_name or "").strip()[:160]
+        return (Passenger(name, None, self.cost_minor, self.sale_minor),)
 
 
 @dataclass
@@ -75,34 +121,69 @@ def preview_sale(sale: SaleInput, *, confirmed: bool) -> SalePreview:
         return _preview(connection, sale, confirmed)
 
 
-def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
+def _preview(connection, sale: SaleInput, confirmed: bool, *, require_supplier: bool = True) -> SalePreview:
     customer, agency, supplier, account = _names(connection, sale)
+    s = ledger.supplier(connection, sale.supplier_id) if supplier else None
+    source = SOURCE_TYPES.get(s.section) if s else None
+    group = source == "group_supplier"
     problems: list[str] = []
     if sale.channel not in CHANNELS:
         problems.append("Choose the channel.")
     if sale.channel == "b2b" and not agency:
         problems.append("Choose the B2B partner.")
     if not customer and not (sale.passenger_name or "").strip():
-        problems.append("Find or add the passenger.")
-    if sale.supplier_id and not supplier:
-        problems.append("Choose the airline ID from the list.")
-    if min(sale.cost_minor, sale.sale_minor, sale.received_minor) < 0:
+        problems.append("Find or add the customer.")
+    if (sale.supplier_id or require_supplier) and (not supplier or source is None):
+        problems.append("Choose who the ticket was purchased from.")
+    if len(sale.passengers) > MAX_PASSENGERS:
+        problems.append(f"An entry can have at most {MAX_PASSENGERS} passengers.")
+    if any(not p.name for p in sale.passengers):
+        problems.append("Enter each passenger's name.")
+    if min([sale.cost_minor, sale.sale_minor, sale.received_minor] + [min(p.cost_minor, p.sale_minor) for p in sale.passengers]) < 0:
         problems.append("Amounts can't be negative.")
     if sale.received_minor > 0 and not account:
-        problems.append("Choose the account the money was received into.")
+        problems.append("Choose the account the customer paid into.")
     if sale.received_minor > sale.sale_minor:
         problems.append("The amount received is more than the sale price.")
     if sale.ticket_status not in TICKET_STATUSES:
         problems.append("Choose the ticket status.")
+    paid_from = None
+    if supplier and source:
+        if sale.supplier_payment not in SUPPLIER_PAYMENTS:
+            problems.append("Choose how the supplier was paid.")
+        elif source == "own_airline_id" and sale.supplier_payment != "balance":
+            problems.append("A ticket from your own airline ID is paid from that ID's balance.")
+        elif sale.supplier_payment == "bank_transfer":
+            paid_from = connection.scalar(text("SELECT label FROM payment_accounts WHERE id = :i"),
+                                          {"i": sale.supplier_paid_account_id}) if sale.supplier_paid_account_id else None
+            if not paid_from:
+                problems.append("Choose the bank account the supplier was paid from.")
+            if not sale.supplier_paid_reference:
+                problems.append("Enter the bank transfer's transaction reference.")
+    if group:
+        missing = [label for label, value in (("the group booking reference or temporary PNR", sale.pnr), ("the route", sale.route),
+                                              ("the airline", sale.airline), ("the flight number", sale.flight_number),
+                                              ("the departure date and time", sale.departure_at)) if not (str(value).strip() if value else None)]
+        if missing:
+            problems.append("For a group ticket, enter " + ", ".join(missing[:-1]) + (" and " if len(missing) > 1 else "") + missing[-1] + ".")
     profit, due = sale.sale_minor - sale.cost_minor, max(sale.sale_minor - sale.received_minor, 0)
     effects: list[str] = []
     after = None
-    who = customer or (sale.passenger_name or "").strip() or "the passenger"
+    who = customer or (sale.passenger_name or "").strip() or "the customer"
+    count = len(sale.passengers)
     if not confirmed:
         effects.append("Be sent to Finance to confirm. Nothing below happens until Finance confirms it.")
-    effects.append(f"Record a sale of {rupees(sale.sale_minor)} for {who}" + (f", sold through {agency}" if agency else "") + ".")
-    if supplier and sale.ticket_status == "issued":
-        s = ledger.supplier(connection, sale.supplier_id)  # type: ignore[arg-type]
+    effects.append(f"Record a sale of {rupees(sale.sale_minor)} for {who}" + (f" ({count} passengers)" if count > 1 else "")
+                   + (f", sold through {agency}" if agency else "") + ".")
+    moves = sale.ticket_status in MOVES_MONEY
+    if supplier and source and not moves:
+        effects.append(f"Nothing is paid to {supplier} while the ticket is on hold.")
+    elif supplier and source and sale.supplier_payment == "bank_transfer":
+        effects.append(f"Record {rupees(sale.cost_minor)} paid to {supplier} by bank transfer" + (f" from {paid_from}" if paid_from else "")
+                       + (f" (ref {sale.supplier_paid_reference})" if sale.supplier_paid_reference else "") + f"; {supplier}'s balance doesn't change.")
+    elif supplier and source and sale.supplier_payment == "unpaid":
+        effects.append(f"Add {rupees(sale.cost_minor)} to what Travelian owes {supplier} (Unpaid to supplier) until it is marked paid.")
+    elif supplier and source:
         b = ledger.balance(connection, s) if s else None
         # Supplier balances are Finance figures: only Finance (who can see Supplier Balances) is shown the amounts.
         if b is not None and b.current_minor is not None and confirmed:
@@ -117,10 +198,10 @@ def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
             problems.append(f"{supplier}'s balance hasn't been read yet. Refresh it on Supplier Balances first.")
         else:
             effects.append(f"Deduct {rupees(sale.cost_minor)} from {supplier}'s balance (its balance isn't set up yet).")
-    elif supplier:
-        effects.append(f"No deduction from {supplier} while the ticket is on hold.")
     else:
-        effects.append("No airline ID chosen: no supplier balance changes.")
+        effects.append("No supplier chosen: no supplier balance changes.")
+    if sale.ticket_status == "awaiting_final_pnr":
+        effects.append("Show on the Dashboard under group bookings awaiting final PNR until the final PNR is recorded.")
     if sale.received_minor > 0 and account:
         effects.append(f"Add {rupees(sale.received_minor)} to {account} (sales received).")
     if due > 0:
@@ -162,6 +243,18 @@ class Sale:
     corrected_by_number: int | None = None
     reversed_at: datetime | None = None
     correction_reason: str | None = None
+    supplier_type: str | None = None
+    supplier_payment: str | None = None
+    supplier_paid_account_id: str | None = None
+    supplier_paid_account: str | None = None
+    supplier_paid_reference: str | None = None
+    supplier_paid_at: datetime | None = None
+    airline: str | None = None
+    flight_number: str | None = None
+    departure_at: datetime | None = None
+    final_pnr: str | None = None
+    has_ticket_pdf: bool = False
+    passengers: tuple[Passenger, ...] = ()
 
     @property
     def profit_minor(self) -> int:
@@ -172,47 +265,92 @@ class Sale:
         return max(self.sale_minor - self.received_minor, 0)
 
 
-_SALE_SELECT = """SELECT t.*, a.name AS agency_name, s.name AS supplier_name, p.label AS account_label, r.name AS role_name,
+_SALE_SELECT = """SELECT t.*, a.name AS agency_name, s.name AS supplier_name, s.section AS supplier_section, p.label AS account_label,
+  sp.label AS supplier_paid_label, r.name AS role_name,
   o.number AS corrects_number, (SELECT c.number FROM ticket_sale_entries c WHERE c.corrects_sale_id = t.id) AS corrected_by_number
   FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN suppliers s ON s.id = t.supplier_id
-  LEFT JOIN payment_accounts p ON p.id = t.payment_account_id LEFT JOIN users u ON u.id = t.submitted_by_user_id
+  LEFT JOIN payment_accounts p ON p.id = t.payment_account_id LEFT JOIN payment_accounts sp ON sp.id = t.supplier_paid_account_id
+  LEFT JOIN users u ON u.id = t.submitted_by_user_id
   LEFT JOIN roles r ON r.id = u.role_id LEFT JOIN ticket_sale_entries o ON o.id = t.corrects_sale_id"""
 
 
-def _sale(row) -> Sale:
+def _passengers(connection, sale_ids: list[str]) -> dict[str, tuple[Passenger, ...]]:
+    found: dict[str, list[Passenger]] = {}
+    if sale_ids:
+        for r in connection.execute(text("SELECT sale_id, name, ticket_number, cost_minor, sale_minor FROM ticket_sale_passengers"
+                                         " WHERE sale_id = ANY(:ids) ORDER BY sale_id, position"), {"ids": sale_ids}).all():
+            found.setdefault(r[0], []).append(Passenger(r[1], r[2], r[3], r[4]))
+    return {k: tuple(v) for k, v in found.items()}
+
+
+def _sale(row, passengers: tuple[Passenger, ...] = ()) -> Sale:
     return Sale(row["id"], row["number"], row["channel"], row["agency_id"], row["agency_name"], row["customer_person_id"], row["passenger_name"],
                 row["travel_date"], row["route"], row["pnr"], row["supplier_id"], row["supplier_name"], row["cost_minor"], row["sale_minor"],
                 row["received_minor"], row["payment_account_id"], row["account_label"], row["ticket_status"], row["state"], row["notes"],
                 row["submitted_by_user_id"], row["role_name"], row["submitted_at"], row["confirmed_by_user_id"], row["confirmed_at"],
                 row["rejected_reason"], row["corrects_sale_id"], row["corrects_number"], row["corrected_by_number"], row["reversed_at"],
-                row["correction_reason"])
+                row["correction_reason"], SOURCE_TYPES.get(row["supplier_section"]) if row["supplier_section"] else None,
+                row["supplier_payment"], row["supplier_paid_account_id"], row["supplier_paid_label"], row["supplier_paid_reference"],
+                row["supplier_paid_at"], row["airline"], row["flight_number"], row["departure_at"], row["final_pnr"], bool(row["ticket_pdf_key"]),
+                passengers)
+
+
+def _read_sale(connection, sale_id: str) -> Sale:
+    row = connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": sale_id}).mappings().one()
+    return _sale(row, _passengers(connection, [sale_id]).get(sale_id, ()))
+
+
+def _write_passengers(connection, sale_id: str, passengers: tuple[Passenger, ...]) -> None:
+    connection.execute(text("DELETE FROM ticket_sale_passengers WHERE sale_id = :s"), {"s": sale_id})
+    for position, p in enumerate(passengers, start=1):
+        connection.execute(text("INSERT INTO ticket_sale_passengers (id, sale_id, position, name, ticket_number, cost_minor, sale_minor)"
+                                " VALUES (:id, :s, :pos, :n, :tn, :c, :sl)"),
+                           {"id": str(uuid4()), "s": sale_id, "pos": position, "n": p.name, "tn": p.ticket_number, "c": p.cost_minor, "sl": p.sale_minor})
 
 
 def _insert_sale(connection, sale: SaleInput, *, state: str, submitted_by: str | None, submitted_at: datetime, confirmed_by: str | None,
-                 confirmed_at: datetime | None, corrects_sale_id: str | None = None) -> str:
+                 confirmed_at: datetime | None, corrects_sale_id: str | None = None, carried: dict | None = None) -> str:
     customer, *_ = _names(connection, sale)
     sale_id = str(uuid4())
+    carried = carried or {}
     connection.execute(text(
         "INSERT INTO ticket_sale_entries (id, channel, agency_id, customer_person_id, passenger_name, travel_date, route, pnr, supplier_id,"
         " cost_minor, sale_minor, received_minor, payment_account_id, ticket_status, state, notes, submitted_by_user_id, submitted_at,"
-        " confirmed_by_user_id, confirmed_at, corrects_sale_id) VALUES (:id, :ch, :ag, :cp, :pn, :td, :rt, :pnr, :sup, :cost, :sale, :rec, :acc,"
-        " :ts, :state, :notes, :u, :sat, :cu, :cat, :corr)"),
-        {"id": sale_id, **_detail_values(sale, customer), "sup": sale.supplier_id, "cost": sale.cost_minor, "sale": sale.sale_minor,
-         "rec": sale.received_minor, "acc": sale.payment_account_id, "ts": sale.ticket_status, "state": state, "u": submitted_by,
-         "sat": submitted_at, "cu": confirmed_by, "cat": confirmed_at, "corr": corrects_sale_id})
+        " confirmed_by_user_id, confirmed_at, corrects_sale_id, supplier_payment, supplier_paid_account_id, supplier_paid_reference,"
+        " supplier_paid_at, supplier_paid_by_user_id, airline, flight_number, departure_at, final_pnr, ticket_pdf_key)"
+        " VALUES (:id, :ch, :ag, :cp, :pn, :td, :rt, :pnr, :sup, :cost, :sale, :rec, :acc,"
+        " :ts, :state, :notes, :u, :sat, :cu, :cat, :corr, :spay, :spacc, :spref, :spat, :spby, :al, :fn, :dep, :fpnr, :pdf)"),
+        {"id": sale_id, **_detail_values(sale, customer), **_money_values(sale), "state": state, "u": submitted_by,
+         "sat": submitted_at, "cu": confirmed_by, "cat": confirmed_at, "corr": corrects_sale_id,
+         "spat": submitted_at if sale.supplier_payment == "bank_transfer" else None,
+         "spby": submitted_by if sale.supplier_payment == "bank_transfer" else None,
+         "fpnr": carried.get("final_pnr"), "pdf": carried.get("ticket_pdf_key")})
+    _write_passengers(connection, sale_id, sale.passenger_rows(customer))
     return sale_id
+
+
+def _money_values(sale: SaleInput) -> dict:
+    return {"sup": sale.supplier_id, "cost": sale.cost_minor, "sale": sale.sale_minor, "rec": sale.received_minor, "acc": sale.payment_account_id,
+            "ts": sale.ticket_status, "spay": sale.supplier_payment if sale.supplier_id else None, "spacc": sale.supplier_paid_account_id,
+            "spref": sale.supplier_paid_reference}
 
 
 def _detail_values(sale: SaleInput, customer: str | None) -> dict:
     """The columns a details-only correction may change, cleaned as when the entry is first saved."""
     return {"ch": sale.channel, "ag": sale.agency_id if sale.channel == "b2b" else None, "cp": sale.customer_person_id,
             "pn": (customer or (sale.passenger_name or "")).strip()[:160], "td": sale.travel_date, "rt": (sale.route or "").strip()[:80] or None,
-            "pnr": (sale.pnr or "").strip().upper()[:20] or None, "notes": (sale.notes or "").strip() or None}
+            "pnr": (sale.pnr or "").strip().upper()[:20] or None, "notes": (sale.notes or "").strip() or None,
+            "al": " ".join((sale.airline or "").split())[:80] or None, "fn": (sale.flight_number or "").replace(" ", "").upper()[:12] or None,
+            "dep": sale.departure_at}
 
 
 def _problem_code(problems: list[str]) -> tuple[int, str]:
     negative = any("below zero" in p or "hasn't been read" in p for p in problems)
     return (409, ledger.NEGATIVE) if negative else (422, "invalid_sale")
+
+
+def _deducts(sale: SaleInput) -> bool:
+    return bool(sale.supplier_id) and sale.ticket_status in MOVES_MONEY and sale.supplier_payment == "balance"
 
 
 def create_sale(actor: finance.Actor, sale: SaleInput, *, finance_role: bool) -> Sale:
@@ -225,15 +363,16 @@ def create_sale(actor: finance.Actor, sale: SaleInput, *, finance_role: bool) ->
         if preview.problems:
             status, code = _problem_code(preview.problems)
             raise Refused(status, " ".join(preview.problems), code)
-        if finance_role and sale.supplier_id and sale.ticket_status == "issued":
-            ledger.covers(connection, sale.supplier_id, sale.cost_minor, what="This sale")
+        if finance_role and _deducts(sale):
+            ledger.covers(connection, sale.supplier_id, sale.cost_minor, what="This sale")  # type: ignore[arg-type]
         now = _now()
         sale_id = _insert_sale(connection, sale, state="confirmed" if finance_role else "pending", submitted_by=actor.user_id, submitted_at=now,
                                confirmed_by=actor.user_id if finance_role else None, confirmed_at=now if finance_role else None)
         finance.audit(connection, actor, "ticket_sale_recorded" if finance_role else "ticket_sale_submitted", "ticket_sale", sale_id,
                       after={"cost_minor": sale.cost_minor, "sale_minor": sale.sale_minor, "received_minor": sale.received_minor,
-                             "supplier_id": sale.supplier_id, "ticket_status": sale.ticket_status})
-        return _sale(connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": sale_id}).mappings().one())
+                             "supplier_id": sale.supplier_id, "supplier_payment": sale.supplier_payment, "ticket_status": sale.ticket_status,
+                             "passengers": len(sale.passenger_rows(None))})
+        return _read_sale(connection, sale_id)
 
 
 def confirm_sale(actor: finance.Actor, sale_id: str) -> Sale:
@@ -243,13 +382,13 @@ def confirm_sale(actor: finance.Actor, sale_id: str) -> Sale:
             raise Refused(404, "Ticket sale not found.", "not_found")
         if row["state"] != "pending":
             raise Refused(409, "Only a sale waiting for Finance can be confirmed.", "not_pending")
-        if row["supplier_id"] and row["ticket_status"] == "issued":
+        if row["supplier_id"] and row["ticket_status"] in MOVES_MONEY and (row["supplier_payment"] or "balance") == "balance":
             ledger.lock(connection, row["supplier_id"])
             ledger.covers(connection, row["supplier_id"], row["cost_minor"], what="Confirming this sale")
         connection.execute(text("UPDATE ticket_sale_entries SET state = 'confirmed', confirmed_by_user_id = :u, confirmed_at = :n WHERE id = :id"),
                            {"u": actor.user_id, "n": _now(), "id": sale_id})
         finance.audit(connection, actor, "ticket_sale_confirmed", "ticket_sale", sale_id, before={"state": "pending"}, after={"state": "confirmed"})
-        return _sale(connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": sale_id}).mappings().one())
+        return _read_sale(connection, sale_id)
 
 
 def reject_sale(actor: finance.Actor, sale_id: str, reason: str) -> Sale:
@@ -265,32 +404,43 @@ def reject_sale(actor: finance.Actor, sale_id: str, reason: str) -> Sale:
                            {"r": reason.strip(), "id": sale_id})
         finance.audit(connection, actor, "ticket_sale_rejected", "ticket_sale", sale_id, before={"state": "pending"}, after={"state": "rejected"},
                       reason=reason.strip())
-        return _sale(connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": sale_id}).mappings().one())
+        return _read_sale(connection, sale_id)
 
 
 # Corrections (Super Admin only; the route decides who may call these). A confirmed entry is never deleted.
-MONEY_FIELDS = ("cost_minor", "sale_minor", "received_minor", "supplier_id", "payment_account_id", "ticket_status")
-DETAIL_FIELDS = ("channel", "agency_id", "customer_person_id", "passenger_name", "travel_date", "route", "pnr", "notes")
-FIELD_LABELS = {"cost_minor": "cost", "sale_minor": "sale price", "received_minor": "amount received", "supplier_id": "airline ID",
-                "payment_account_id": "payment account", "ticket_status": "status", "channel": "channel", "agency_id": "B2B partner",
-                "customer_person_id": "passenger", "passenger_name": "passenger", "travel_date": "travel date", "route": "route", "pnr": "PNR",
-                "notes": "notes"}
+MONEY_FIELDS = ("cost_minor", "sale_minor", "received_minor", "supplier_id", "payment_account_id", "ticket_status", "supplier_payment",
+                "supplier_paid_account_id", "supplier_paid_reference")
+DETAIL_FIELDS = ("channel", "agency_id", "customer_person_id", "passenger_name", "travel_date", "route", "pnr", "notes", "airline", "flight_number",
+                 "departure_at", "passengers")
+FIELD_LABELS = {"cost_minor": "cost", "sale_minor": "sale price", "received_minor": "amount received", "supplier_id": "purchased from",
+                "payment_account_id": "customer paid into", "ticket_status": "status", "supplier_payment": "how the supplier was paid",
+                "supplier_paid_account_id": "how the supplier was paid", "supplier_paid_reference": "how the supplier was paid",
+                "channel": "channel", "agency_id": "B2B partner", "customer_person_id": "customer", "passenger_name": "customer",
+                "travel_date": "travel date", "route": "route", "pnr": "PNR", "notes": "notes", "airline": "airline", "flight_number": "flight number",
+                "departure_at": "departure", "passengers": "passengers"}
+_DETAIL_KEYS = {"channel": "ch", "agency_id": "ag", "customer_person_id": "cp", "passenger_name": "pn", "travel_date": "td", "route": "rt",
+                "pnr": "pnr", "notes": "notes", "airline": "al", "flight_number": "fn", "departure_at": "dep"}
 
 
-def _stored_as_input(row) -> SaleInput:
+def _stored_as_input(connection, row) -> SaleInput:
+    passengers = _passengers(connection, [row["id"]]).get(row["id"], ())
     return SaleInput(channel=row["channel"], agency_id=row["agency_id"], customer_person_id=row["customer_person_id"],
                      passenger_name=row["passenger_name"], travel_date=row["travel_date"], route=row["route"], pnr=row["pnr"],
                      supplier_id=row["supplier_id"], cost_minor=row["cost_minor"], sale_minor=row["sale_minor"], received_minor=row["received_minor"],
-                     payment_account_id=row["payment_account_id"], ticket_status=row["ticket_status"], notes=row["notes"])
+                     payment_account_id=row["payment_account_id"], ticket_status=row["ticket_status"], notes=row["notes"],
+                     supplier_payment=row["supplier_payment"], supplier_paid_account_id=row["supplier_paid_account_id"],
+                     supplier_paid_reference=row["supplier_paid_reference"], airline=row["airline"], flight_number=row["flight_number"],
+                     departure_at=row["departure_at"], passengers=passengers)
 
 
 def _changes(connection, before: SaleInput, after: SaleInput) -> tuple[list[str], list[str]]:
     """(money fields changed, detail fields changed), comparing the cleaned values that would be stored."""
     customer, *_ = _names(connection, after)
     stored, wanted = _detail_values(before, None), _detail_values(after, customer)
-    detail_keys = {"channel": "ch", "agency_id": "ag", "customer_person_id": "cp", "passenger_name": "pn", "travel_date": "td", "route": "rt",
-                   "pnr": "pnr", "notes": "notes"}
-    details = [f for f in DETAIL_FIELDS if stored[detail_keys[f]] != wanted[detail_keys[f]]]
+    details = [f for f in DETAIL_FIELDS if f != "passengers" and stored[_DETAIL_KEYS[f]] != wanted[_DETAIL_KEYS[f]]]
+    if [(p.name, p.ticket_number) for p in before.passenger_rows(None)] != [(p.name, p.ticket_number) for p in after.passenger_rows(customer)] \
+            or [(p.cost_minor, p.sale_minor) for p in before.passenger_rows(None)] != [(p.cost_minor, p.sale_minor) for p in after.passenger_rows(customer)]:
+        details.append("passengers")
     money_changed = [f for f in MONEY_FIELDS if getattr(before, f) != getattr(after, f)]
     return money_changed, details
 
@@ -309,12 +459,17 @@ def _reverse(connection, actor: finance.Actor, row, reason: str, now: datetime) 
                             " WHERE id = :id"), {"n": now, "u": actor.user_id, "r": reason, "id": row["id"]})
 
 
+def _audit_values(sale: SaleInput, fields: list[str]) -> dict:
+    return {f: _jsonable(getattr(sale, f)) for f in fields}
+
+
 def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput, reason: str) -> tuple[SalePreview, str | None]:
     """Works out (and, run in a transaction that commits, applies) a correction. Returns the preview and the resulting entry id."""
     row = _locked(connection, sale_id, ("confirmed", "pending"), "Only a confirmed or pending sale can be edited.")
     for supplier_id in sorted({s for s in (row["supplier_id"], sale.supplier_id) if s}):
         ledger.lock(connection, supplier_id)
-    before = _stored_as_input(row)
+    before = _stored_as_input(connection, row)
+    require_supplier = bool(row["supplier_id"])  # entries saved before "Purchased from" was required may stay without one
     money_changed, details = _changes(connection, before, sale)
     if not money_changed and not details:
         return SalePreview(sale.sale_minor - sale.cost_minor, max(sale.sale_minor - sale.received_minor, 0), [], ["Nothing has been changed."]), None
@@ -322,7 +477,7 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
     pending = row["state"] == "pending"
     if not money_changed or pending:
         # In place: details only (nothing moves), or a pending entry (nothing posted until Finance confirms, which checks D52).
-        p = _preview(connection, sale, not pending)
+        p = _preview(connection, sale, not pending, require_supplier=require_supplier)
         problems = [x for x in p.problems if not ("below zero" in x or "hasn't been read" in x)]
         changed = money_changed + details
         names = list(dict.fromkeys(FIELD_LABELS[f] for f in changed))
@@ -331,36 +486,42 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
         if problems:
             return SalePreview(p.profit_minor, p.due_minor, effects, problems), None
         customer, *_ = _names(connection, sale)
-        values = _detail_values(sale, customer)
         connection.execute(text("UPDATE ticket_sale_entries SET channel = :ch, agency_id = :ag, customer_person_id = :cp, passenger_name = :pn,"
-                                " travel_date = :td, route = :rt, pnr = :pnr, notes = :notes, supplier_id = :sup, cost_minor = :cost,"
-                                " sale_minor = :sale, received_minor = :rec, payment_account_id = :acc, ticket_status = :ts WHERE id = :id"),
-                           {**values, "sup": sale.supplier_id, "cost": sale.cost_minor, "sale": sale.sale_minor, "rec": sale.received_minor,
-                            "acc": sale.payment_account_id, "ts": sale.ticket_status, "id": sale_id})
+                                " travel_date = :td, route = :rt, pnr = :pnr, notes = :notes, airline = :al, flight_number = :fn, departure_at = :dep,"
+                                " supplier_id = :sup, cost_minor = :cost, sale_minor = :sale, received_minor = :rec, payment_account_id = :acc,"
+                                " ticket_status = :ts, supplier_payment = :spay, supplier_paid_account_id = :spacc, supplier_paid_reference = :spref"
+                                " WHERE id = :id"),
+                           {**_detail_values(sale, customer), **_money_values(sale), "id": sale_id})
+        _write_passengers(connection, sale_id, sale.passenger_rows(customer))
         finance.audit(connection, actor, "ticket_sale_corrected", "ticket_sale", sale_id, reason=reason,
-                      before={f: _jsonable(getattr(before, f)) for f in changed}, after={f: _jsonable(getattr(sale, f)) for f in changed})
+                      before=_audit_values(before, changed), after=_audit_values(sale, changed))
         return SalePreview(p.profit_minor, p.due_minor, effects, []), sale_id
     # Money changed: reverse the original (it leaves every balance), then the corrected entry is checked and saved like a new one.
     _reverse(connection, actor, row, reason, now)
-    p = _preview(connection, sale, True)
+    p = _preview(connection, sale, True, require_supplier=require_supplier)
     effects = [f"Reverse entry #{row['number']}: its {rupees(row['cost_minor'])} cost, {rupees(row['sale_minor'])} sale and "
                f"{rupees(row['received_minor'])} received come out of every balance."] + p.effects
     if p.problems:
         return SalePreview(p.profit_minor, p.due_minor, effects, p.problems, p.supplier_balance_after_minor), None
-    if sale.supplier_id and sale.ticket_status == "issued":
-        ledger.covers(connection, sale.supplier_id, sale.cost_minor, what="The corrected sale")
+    if _deducts(sale):
+        ledger.covers(connection, sale.supplier_id, sale.cost_minor, what="The corrected sale")  # type: ignore[arg-type]
     new_id = _insert_sale(connection, sale, state="confirmed", submitted_by=row["submitted_by_user_id"], submitted_at=row["submitted_at"],
-                          confirmed_by=actor.user_id, confirmed_at=now, corrects_sale_id=sale_id)
+                          confirmed_by=actor.user_id, confirmed_at=now, corrects_sale_id=sale_id,
+                          carried={"final_pnr": row["final_pnr"], "ticket_pdf_key": row["ticket_pdf_key"]})
     changed = money_changed + details
     finance.audit(connection, actor, "ticket_sale_reversed", "ticket_sale", sale_id, reason=reason, before={"state": "confirmed"},
                   after={"state": "reversed", "corrected_by": new_id})
     finance.audit(connection, actor, "ticket_sale_correction_recorded", "ticket_sale", new_id, reason=reason,
-                  before={f: _jsonable(getattr(before, f)) for f in changed}, after={f: _jsonable(getattr(sale, f)) for f in changed})
+                  before=_audit_values(before, changed), after=_audit_values(sale, changed))
     return SalePreview(p.profit_minor, p.due_minor, effects, [], p.supplier_balance_after_minor), new_id
 
 
 def _jsonable(value):
-    return value.isoformat() if isinstance(value, date) else value
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, tuple):
+        return [_jsonable(v) for v in value]
+    return value
 
 
 def preview_correction(sale_id: str, sale: SaleInput, actor: finance.Actor) -> SalePreview:
@@ -386,7 +547,7 @@ def correct_sale(actor: finance.Actor, sale_id: str, sale: SaleInput, reason: st
             if preview.problems == ["Nothing has been changed."]:
                 status, code = 422, "no_change"
             raise Refused(status, " ".join(preview.problems), code)
-        return _sale(connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": result_id}).mappings().one())
+        return _read_sale(connection, result_id)
 
 
 def delete_sale(actor: finance.Actor, sale_id: str, reason: str, action: str = "ticket_sale_voided") -> Sale:
@@ -401,10 +562,10 @@ def delete_sale(actor: finance.Actor, sale_id: str, reason: str, action: str = "
             ledger.lock(connection, row["supplier_id"])
         connection.execute(text("UPDATE ticket_sale_entries SET state = 'deleted', reversed_at = :n, reversed_by_user_id = :u, correction_reason = :r"
                                 " WHERE id = :id"), {"n": _now(), "u": actor.user_id, "r": reason, "id": sale_id})
-        entry = {k: _jsonable(v) for k, v in _stored_as_input(row).__dict__.items()}
+        entry = {k: _jsonable(v) for k, v in _stored_as_input(connection, row).__dict__.items()}
         finance.audit(connection, actor, action, "ticket_sale", sale_id, reason=reason,
                       before={**entry, "number": row["number"], "state": row["state"]}, after={"state": "deleted"})
-        return _sale(connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": sale_id}).mappings().one())
+        return _read_sale(connection, sale_id)
 
 
 def list_sales(*, state: str | None = None, limit: int = 100) -> list[Sale]:
@@ -412,7 +573,148 @@ def list_sales(*, state: str | None = None, limit: int = 100) -> list[Sale]:
         rows = connection.execute(text(_SALE_SELECT + (" WHERE t.state = :s" if state else " WHERE t.state <> 'deleted'")
                                        + " ORDER BY t.submitted_at DESC, t.number DESC LIMIT :l"),
                                   {"s": state, "l": limit}).mappings().all()
-    return [_sale(r) for r in rows]
+        passengers = _passengers(connection, [r["id"] for r in rows])
+    return [_sale(r, passengers.get(r["id"], ())) for r in rows]
+
+
+def _visible(connection, sale_id: str, own_user_id: str | None, states: tuple[str, ...]):
+    """The entry, locked; own_user_id: a user without Finance may act only on entries they submitted (as they see only those)."""
+    row = connection.execute(text("SELECT * FROM ticket_sale_entries WHERE id = :id FOR UPDATE"), {"id": sale_id}).mappings().one_or_none()
+    if row is None or row["state"] == "deleted" or (own_user_id is not None and row["submitted_by_user_id"] != own_user_id):
+        raise Refused(404, "Ticket sale not found.", "not_found")
+    if row["state"] not in states:
+        raise Refused(409, "Only a confirmed entry or one waiting for Finance can be updated.", "not_editable")
+    return row
+
+
+def record_final_pnr(actor: finance.Actor, sale_id: str, *, final_pnr: str, tickets: dict[int, str | None], ticket_pdf_key: str | None,
+                     own_user_id: str | None) -> Sale:
+    """A group ticket's final PNR (from the supplier, usually about a day before departure), the passengers' ticket numbers and
+    the ticket PDF. An entry awaiting its final PNR becomes Issued; that moves no money (both statuses already count).
+    Recorded in place and logged; a correction keeps them."""
+    final_pnr = (final_pnr or "").strip().upper()
+    if not 5 <= len(final_pnr) <= 20 or not final_pnr.isalnum():
+        raise Refused(422, "Enter the final PNR (5 to 20 letters and numbers).", "invalid_final_pnr")
+    with agencies.application_engine().begin() as connection:
+        row = _visible(connection, sale_id, own_user_id, ("confirmed", "pending"))
+        positions = {r[0] for r in connection.execute(text("SELECT position FROM ticket_sale_passengers WHERE sale_id = :s"), {"s": sale_id}).all()}
+        if set(tickets) - positions:
+            raise Refused(422, "A ticket number was given for a passenger who isn't on this entry.", "unknown_passenger")
+        for position, number in tickets.items():
+            connection.execute(text("UPDATE ticket_sale_passengers SET ticket_number = :n WHERE sale_id = :s AND position = :p"),
+                               {"n": (number or "").strip().upper()[:30] or None, "s": sale_id, "p": position})
+        status = "issued" if row["ticket_status"] == "awaiting_final_pnr" else row["ticket_status"]
+        pdf = ticket_pdf_key or row["ticket_pdf_key"]
+        connection.execute(text("UPDATE ticket_sale_entries SET final_pnr = :f, ticket_status = :ts, ticket_pdf_key = :k WHERE id = :id"),
+                           {"f": final_pnr, "ts": status, "k": pdf, "id": sale_id})
+        finance.audit(connection, actor, "ticket_sale_final_pnr_recorded", "ticket_sale", sale_id,
+                      before={"final_pnr": row["final_pnr"], "ticket_status": row["ticket_status"]},
+                      after={"final_pnr": final_pnr, "ticket_status": status, "ticket_numbers": len([n for n in tickets.values() if n]),
+                             "ticket_pdf": bool(pdf)})
+        return _read_sale(connection, sale_id)
+
+
+def ticket_pdf_key(sale_id: str, own_user_id: str | None) -> str:
+    with agencies.application_engine().begin() as connection:
+        row = _visible(connection, sale_id, own_user_id, ("confirmed", "pending", "rejected", "reversed"))
+    if not row["ticket_pdf_key"]:
+        raise Refused(404, "No ticket PDF has been uploaded for this entry.", "no_ticket_pdf")
+    return row["ticket_pdf_key"]
+
+
+@dataclass
+class WhatsAppMessage:
+    phone: str | None
+    text: str
+
+
+def whatsapp_message(sale_id: str, own_user_id: str | None) -> WhatsAppMessage:
+    """The message staff send the customer on WhatsApp once the final PNR is in (they press send; nothing is sent from here)."""
+    with agencies.application_engine().begin() as connection:
+        row = _visible(connection, sale_id, own_user_id, ("confirmed", "pending"))
+        if not row["final_pnr"]:
+            raise Refused(409, "Record the final PNR first.", "no_final_pnr")
+        phone = connection.scalar(text("SELECT phone_normalized FROM saved_people WHERE id = :i"), {"i": row["customer_person_id"]}) \
+            if row["customer_person_id"] else None
+        passengers = _passengers(connection, [sale_id]).get(sale_id, ())
+    lines = [f"Dear {row['passenger_name']},", "", "Your ticket is confirmed.", f"PNR: {row['final_pnr']}"]
+    flight = " ".join(v for v in (row["airline"], row["flight_number"]) if v)
+    if flight or row["route"]:
+        lines.append("Flight: " + " · ".join(v for v in (flight, row["route"]) if v))
+    if row["departure_at"]:
+        lines.append("Departure: " + row["departure_at"].astimezone(PKT).strftime("%d %b %Y, %H:%M"))
+    for p in passengers:
+        lines.append(f"{p.name}: ticket {p.ticket_number}" if p.ticket_number else p.name)
+    lines += ["", "Thank you for choosing Travelian."]
+    return WhatsAppMessage(phone=phone or None, text="\n".join(lines))
+
+
+# ======================================================================================================= Unpaid to supplier
+@dataclass
+class Payable:
+    sale_id: str
+    number: int
+    supplier_id: str
+    supplier_name: str
+    passenger_name: str
+    pnr: str | None
+    route: str | None
+    amount_minor: int
+    since: datetime
+
+
+def supplier_payables() -> list[Payable]:
+    """Confirmed entries whose supplier hasn't been paid yet ("Not paid yet"), oldest first. On-hold tickets owe nothing."""
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text(
+            "SELECT t.id, t.number, t.supplier_id, s.name, t.passenger_name, t.pnr, t.route, t.cost_minor, t.confirmed_at"
+            " FROM ticket_sale_entries t JOIN suppliers s ON s.id = t.supplier_id"
+            " WHERE t.state = 'confirmed' AND t.supplier_payment = 'unpaid' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')"
+            " ORDER BY t.confirmed_at, t.number")).all()
+    return [Payable(*r) for r in rows]
+
+
+def mark_supplier_paid(actor: finance.Actor, sale_id: str, *, account_id: str, reference: str) -> Sale:
+    """Finance: an unpaid supplier cost paid by bank transfer. It leaves Unpaid to supplier and comes out of the account."""
+    reference = (reference or "").strip()[:120]
+    if not reference:
+        raise Refused(422, "Enter the bank transfer's transaction reference.", "reference_required")
+    with agencies.application_engine().begin() as connection:
+        row = _visible(connection, sale_id, None, ("confirmed",))
+        if row["supplier_payment"] != "unpaid":
+            raise Refused(409, "This entry's supplier isn't waiting to be paid.", "not_unpaid")
+        if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a"), {"a": account_id}):
+            raise Refused(422, "Choose the bank account the supplier was paid from.", "invalid_account")
+        connection.execute(text("UPDATE ticket_sale_entries SET supplier_payment = 'bank_transfer', supplier_paid_account_id = :a,"
+                                " supplier_paid_reference = :r, supplier_paid_at = :n, supplier_paid_by_user_id = :u WHERE id = :id"),
+                           {"a": account_id, "r": reference, "n": _now(), "u": actor.user_id, "id": sale_id})
+        finance.audit(connection, actor, "ticket_sale_supplier_paid", "ticket_sale", sale_id, before={"supplier_payment": "unpaid"},
+                      after={"supplier_payment": "bank_transfer", "supplier_paid_account_id": account_id, "reference": reference,
+                             "amount_minor": row["cost_minor"]})
+        return _read_sale(connection, sale_id)
+
+
+@dataclass
+class AwaitingFinalPnr:
+    number: int
+    departure_at: datetime | None
+    route: str | None
+    airline: str | None
+    flight_number: str | None
+    customer: str
+    agency: str | None
+    supplier_name: str | None
+
+
+def awaiting_final_pnr(now: datetime) -> list[AwaitingFinalPnr]:
+    """Group Ticket Sale Entries (confirmed or waiting for Finance) still waiting for the final PNR that haven't left yet."""
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text(
+            "SELECT t.number, t.departure_at, t.route, t.airline, t.flight_number, t.passenger_name, a.name, s.name"
+            " FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN suppliers s ON s.id = t.supplier_id"
+            " WHERE t.ticket_status = 'awaiting_final_pnr' AND t.state IN ('confirmed', 'pending')"
+            " AND (t.departure_at IS NULL OR t.departure_at >= :now)"), {"now": now}).all()
+    return [AwaitingFinalPnr(*r) for r in rows]
 
 
 # =================================================================================================== Supplier Refunds
@@ -766,6 +1068,8 @@ class AccountBalance:
     booking_receipts_minor: int
     ticket_sale_receipts_minor: int
     top_ups_paid_minor: int
+    #: Ticket Sale Entry supplier costs paid from it by bank transfer (migration 0053).
+    supplier_payments_minor: int = 0
 
     @property
     def sales_received_minor(self) -> int:
@@ -773,22 +1077,25 @@ class AccountBalance:
 
     @property
     def current_minor(self) -> int:
-        return self.opening_minor + self.sales_received_minor - self.top_ups_paid_minor
+        return self.opening_minor + self.sales_received_minor - self.top_ups_paid_minor - self.supplier_payments_minor
 
 
 def account_balances(connection=None) -> list[AccountBalance]:
     """Sales received = bank-transfer / JazzCash booking payments recorded into the account + Ticket Sale Entry amounts
-    received into it; supplier top-ups paid from it are taken out."""
+    received into it; supplier top-ups and Ticket Sale Entry supplier payments by bank transfer paid from it are taken out."""
     sql = text("""
         SELECT a.id, a.label, a.method, a.bank_name, a.account_title, a.account_number, a.iban, a.ownership, a.active, a.opening_balance_minor,
           COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.account_id = a.id), 0)::bigint AS bookings,
           COALESCE((SELECT SUM(t.received_minor) FROM ticket_sale_entries t WHERE t.payment_account_id = a.id AND t.state = 'confirmed'), 0)::bigint AS sales,
-          COALESCE((SELECT SUM(e.amount_minor) FROM supplier_wallet_entries e WHERE e.paid_from_account_id = a.id AND e.kind = 'top_up'), 0)::bigint AS top_ups
+          COALESCE((SELECT SUM(e.amount_minor) FROM supplier_wallet_entries e WHERE e.paid_from_account_id = a.id AND e.kind = 'top_up'), 0)::bigint AS top_ups,
+          COALESCE((SELECT SUM(t.cost_minor) FROM ticket_sale_entries t WHERE t.supplier_paid_account_id = a.id AND t.state = 'confirmed'
+                    AND t.supplier_payment = 'bank_transfer' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')), 0)::bigint AS supplier_payments
         FROM payment_accounts a ORDER BY a.ownership, a.active DESC, a.label""")
 
     def read(conn):
         return [AccountBalance(r["id"], r["label"], r["method"], r["bank_name"], r["account_title"], r["account_number"], r["iban"], r["ownership"],
-                               r["active"], r["opening_balance_minor"], r["bookings"], r["sales"], r["top_ups"]) for r in conn.execute(sql).mappings().all()]
+                               r["active"], r["opening_balance_minor"], r["bookings"], r["sales"], r["top_ups"],
+                               r["supplier_payments"]) for r in conn.execute(sql).mappings().all()]
     if connection is not None:
         return read(connection)
     with agencies.application_engine().begin() as conn:

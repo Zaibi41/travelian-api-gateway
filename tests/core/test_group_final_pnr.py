@@ -91,6 +91,7 @@ def test_tracker_lists_every_paid_group_booking_awaiting_final_pnr_soonest_first
 def test_tracker_route_is_back_office_only(monkeypatch):
     monkeypatch.setattr(flight_operations, "_read_bookings", lambda: ROWS)
     monkeypatch.setattr(flight_operations, "_now", lambda: NOW)
+    monkeypatch.setattr(flight_operations.finance_ops, "awaiting_final_pnr", lambda now: [])
     app = FastAPI()
     app.include_router(flight_operations.router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: BackOfficeUser("u-1", "staff", NONE)
@@ -101,3 +102,23 @@ def test_tracker_route_is_back_office_only(monkeypatch):
         raise HTTPException(403, "Back-office access denied.")
     app.dependency_overrides[require_back_office] = deny
     assert TestClient(app).get("/v1/admin/flight-operations/group-bookings-awaiting-final-pnr").status_code == 403
+
+
+# ---------- travelian#298: no Rs 10 payment tests; group Ticket Sale Entries; supplier names only when allowed ----------
+
+def test_tracker_skips_payment_tests_and_adds_group_ticket_sales():
+    from dataclasses import replace
+
+    from app.db import finance_ops, payment_tests
+
+    test_booking = replace(row(11, None), provider=payment_tests.PROVIDER)
+    sale = finance_ops.AwaitingFinalPnr(number=42, departure_at=NOW + timedelta(hours=10), route="LHE-JED", airline="Saudia",
+                                        flight_number="SV739", customer="Ali Raza", agency="Karachi Travels", supplier_name="SkyPass")
+    hidden = flight_operations.group_bookings_awaiting_final_pnr(ROWS + [test_booking], NOW, sales=[sale])
+    assert test_booking.booking_id not in [item.booking_id for item in hidden.items]
+    entry = next(item for item in hidden.items if item.kind == "ticket_sale")
+    assert (entry.booking_id, entry.ticket_sale_number, entry.departs_soon, entry.customer_or_agency) == ("TSE-42", 42, True, "Ali Raza (Karachi Travels)")
+    assert all(item.supplier_name is None for item in hidden.items)
+    shown = flight_operations.group_bookings_awaiting_final_pnr(ROWS, NOW, sales=[sale], supplier_names=True)
+    assert next(item for item in shown.items if item.kind == "ticket_sale").supplier_name == "SkyPass"
+    assert all(item.supplier_name for item in shown.items if item.kind == "booking")

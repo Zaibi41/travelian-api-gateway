@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import Path as PathParam
@@ -25,6 +26,8 @@ from app.core.field_visibility import (FINANCE, FULL_ACCESS_ROLES, RECORD_PAYMEN
                                        require_finance_accounts, require_super_admin)
 from app.db import agency_wallets as wallets, finance as store, finance_ops as ops, supplier_ledger as ledger
 from app.schemas.booking_common import BookingMoney
+from app.services import ticket_pdf
+from app.services.payment_proof import ProofError
 
 PKT_OFFSET = timedelta(hours=5)
 router = APIRouter(prefix="/admin/finance", tags=["admin finance"], responses={
@@ -54,7 +57,7 @@ async def _call(fn, *args, **kwargs):
         raise refused(error) from None
 
 
-SECTION_LABEL = {"api": "API", "direct": "Direct airline ID", "b2b": "B2B portal", "hotels": "Hotels"}
+SECTION_LABEL = {"api": "API", "direct": "Direct airline ID", "b2b": "B2B portal", "group": "Group supplier", "hotels": "Hotels"}
 
 
 def _is_finance(viewer: BackOfficeUser) -> bool:
@@ -80,7 +83,7 @@ def _range(date_from: date | None, date_to: date | None) -> tuple[datetime | Non
 class SupplierView(BaseModel):
     id: str
     name: str
-    section: Literal["api", "direct", "b2b", "hotels"]
+    section: Literal["api", "direct", "b2b", "group", "hotels"]
     booking_mode: Literal["api", "manual"]
     balance_mode: Literal["api", "manual"]
     settlement_tag: Literal["DTS", "IATA"] | None = Field(None, description="Reference only (D53).")
@@ -116,7 +119,7 @@ async def list_suppliers(viewer: Annotated[BackOfficeUser, Depends(require_suppl
 
 class AddSupplierRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    section: Literal["direct", "b2b", "hotels"] = Field("direct", description="api is for suppliers connected in code only.")
+    section: Literal["direct", "b2b", "group", "hotels"] = Field("direct", description="api is for suppliers connected in code only.")
     settlement_tag: Literal["DTS", "IATA"] | None = None
     low_threshold_minor: int | None = Field(None, ge=0, le=100_000_000_000)
 
@@ -220,6 +223,13 @@ async def supplier_ledger(viewer: Annotated[BackOfficeUser, Depends(require_supp
 
 
 # ============================================================================================ Ticket Sale Entry
+class PassengerRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    ticket_number: str | None = Field(None, max_length=30)
+    cost_minor: int = Field(ge=0, le=100_000_000_000)
+    sale_minor: int = Field(ge=0, le=100_000_000_000)
+
+
 class SaleRequest(BaseModel):
     channel: Literal["direct", "b2b", "other"]
     agency_id: str | None = Field(None, max_length=36)
@@ -229,18 +239,31 @@ class SaleRequest(BaseModel):
     route: str | None = Field(None, max_length=80)
     pnr: str | None = Field(None, max_length=20)
     supplier_id: str | None = Field(None, max_length=40)
-    cost_minor: int = Field(ge=0, le=100_000_000_000)
-    sale_minor: int = Field(ge=0, le=100_000_000_000)
+    cost_minor: int = Field(0, ge=0, le=100_000_000_000, description="Ignored when passengers are sent: the gateway totals them.")
+    sale_minor: int = Field(0, ge=0, le=100_000_000_000, description="Ignored when passengers are sent: the gateway totals them.")
     received_minor: int = Field(0, ge=0, le=100_000_000_000)
-    payment_account_id: str | None = Field(None, max_length=36)
-    ticket_status: Literal["issued", "on_hold"] = "issued"
+    payment_account_id: str | None = Field(None, max_length=36, description="Customer paid into.")
+    ticket_status: Literal["issued", "on_hold", "awaiting_final_pnr"] = "issued"
     notes: str | None = Field(None, max_length=1000)
+    supplier_payment: Literal["balance", "bank_transfer", "unpaid"] | None = Field(
+        None, description="How the supplier was paid: balance (the airline ID's balance or the supplier wallet), bank_transfer, unpaid.")
+    supplier_paid_account_id: str | None = Field(None, max_length=36, description="bank_transfer: the account the supplier was paid from.")
+    supplier_paid_reference: str | None = Field(None, max_length=120, description="bank_transfer: the transaction reference.")
+    airline: str | None = Field(None, max_length=80)
+    flight_number: str | None = Field(None, max_length=12)
+    departure_at: datetime | None = Field(None, description="Group tickets. Without a time zone: Pakistan time.")
+    passengers: list[PassengerRequest] = Field(default_factory=list, max_length=ops.MAX_PASSENGERS)
 
     def to_input(self) -> ops.SaleInput:
-        return ops.SaleInput(**self.model_dump())
+        values = self.model_dump(exclude={"passengers"})
+        if values["departure_at"] is not None and values["departure_at"].tzinfo is None:
+            values["departure_at"] = values["departure_at"].replace(tzinfo=ops.PKT)
+        return ops.SaleInput(**values, passengers=tuple(ops.Passenger(p.name, p.ticket_number, p.cost_minor, p.sale_minor) for p in self.passengers))
 
 
 class SalePreviewView(BaseModel):
+    cost: BookingMoney | None = Field(None, description="Total cost (the passengers' costs added up).")
+    sale: BookingMoney | None = Field(None, description="Total sale price (the passengers' sale prices added up).")
     profit: BookingMoney
     due: BookingMoney
     effects: list[str] = Field(description="What saving will do, in order (the 'This entry will also' box).")
@@ -251,9 +274,18 @@ class SalePreviewView(BaseModel):
 @router.post("/ticket-sales/preview", response_model=SalePreviewView)
 async def preview_sale(viewer: Annotated[BackOfficeUser, Depends(require_back_office)], body: SaleRequest) -> SalePreviewView:
     """Worked out by the gateway as the form is filled: profit, what's due, and what saving will do. Saves nothing."""
-    p = await _call(ops.preview_sale, body.to_input(), confirmed=_is_finance(viewer))
-    return SalePreviewView(profit=money(p.profit_minor), due=money(p.due_minor), effects=p.effects, problems=p.problems,  # type: ignore[arg-type]
+    sale = body.to_input()
+    p = await _call(ops.preview_sale, sale, confirmed=_is_finance(viewer))
+    return SalePreviewView(cost=money(sale.cost_minor), sale=money(sale.sale_minor), profit=money(p.profit_minor), due=money(p.due_minor), effects=p.effects, problems=p.problems,  # type: ignore[arg-type]
                            confirmed_on_save=_is_finance(viewer))
+
+
+class PassengerView(BaseModel):
+    position: int
+    name: str
+    ticket_number: str | None = None
+    cost: BookingMoney
+    sale: BookingMoney
 
 
 class SaleView(BaseModel):
@@ -276,8 +308,20 @@ class SaleView(BaseModel):
     profit: BookingMoney
     payment_account_id: str | None = None
     payment_account: str | None = None
-    ticket_status: Literal["issued", "on_hold"]
+    ticket_status: Literal["issued", "on_hold", "awaiting_final_pnr"]
     state: Literal["confirmed", "pending", "rejected", "reversed", "deleted"]
+    supplier_type: Literal["own_airline_id", "b2b_partner", "group_supplier"] | None = Field(None, description="Purchased from: the source type.")
+    supplier_payment: Literal["balance", "bank_transfer", "unpaid"] | None = None
+    supplier_paid_account_id: str | None = None
+    supplier_paid_account: str | None = None
+    supplier_paid_reference: str | None = None
+    supplier_paid_at: datetime | None = None
+    airline: str | None = None
+    flight_number: str | None = None
+    departure_at: datetime | None = None
+    final_pnr: str | None = None
+    has_ticket_pdf: bool = False
+    passengers: list[PassengerView] = Field(default_factory=list)
     notes: str | None = None
     submitted_by_role: str | None = None
     submitted_at: datetime
@@ -297,7 +341,13 @@ def _sale_view(s: ops.Sale) -> SaleView:
                     profit=money(s.profit_minor), payment_account=s.payment_account, ticket_status=s.ticket_status, state=s.state,  # type: ignore[arg-type]
                     notes=s.notes, submitted_by_role=s.submitted_by_role, submitted_at=s.submitted_at, confirmed_at=s.confirmed_at,
                     rejected_reason=s.rejected_reason, corrects_number=s.corrects_number, corrected_by_number=s.corrected_by_number,
-                    reversed_at=s.reversed_at, correction_reason=s.correction_reason)
+                    reversed_at=s.reversed_at, correction_reason=s.correction_reason, supplier_type=s.supplier_type,  # type: ignore[arg-type]
+                    supplier_payment=s.supplier_payment, supplier_paid_account_id=s.supplier_paid_account_id,  # type: ignore[arg-type]
+                    supplier_paid_account=s.supplier_paid_account, supplier_paid_reference=s.supplier_paid_reference, supplier_paid_at=s.supplier_paid_at,
+                    airline=s.airline, flight_number=s.flight_number, departure_at=s.departure_at, final_pnr=s.final_pnr,
+                    has_ticket_pdf=s.has_ticket_pdf,
+                    passengers=[PassengerView(position=i, name=p.name, ticket_number=p.ticket_number, cost=money(p.cost_minor),  # type: ignore[arg-type]
+                                              sale=money(p.sale_minor)) for i, p in enumerate(s.passengers, start=1)])  # type: ignore[arg-type]
 
 
 @router.post("/ticket-sales", response_model=SaleView, status_code=201, responses={409: {"description": "negative_balance (D52)."}, 422: {}})
@@ -344,15 +394,16 @@ class CorrectionRequest(SaleRequest):
     reason: str = Field(min_length=1, max_length=500, description="Why the entry is being corrected (kept in the audit log).")
 
     def to_input(self) -> ops.SaleInput:
-        return ops.SaleInput(**self.model_dump(exclude={"reason"}))
+        return SaleRequest(**self.model_dump(exclude={"reason"})).to_input()
 
 
 @router.post("/ticket-sales/{sale_id}/correct/preview", response_model=SalePreviewView, responses={404: {}, 409: {}})
 async def preview_correction(viewer: Annotated[BackOfficeUser, Depends(require_super_admin)], body: SaleRequest,
                              sale_id: str = PathParam(max_length=36)) -> SalePreviewView:
     """What saving the edit will do, worked out against the real balances and rolled back. Saves nothing."""
-    p = await _call(ops.preview_correction, sale_id, body.to_input(), actor(viewer))
-    return SalePreviewView(profit=money(p.profit_minor), due=money(p.due_minor), effects=p.effects, problems=p.problems,  # type: ignore[arg-type]
+    sale = body.to_input()
+    p = await _call(ops.preview_correction, sale_id, sale, actor(viewer))
+    return SalePreviewView(cost=money(sale.cost_minor), sale=money(sale.sale_minor), profit=money(p.profit_minor), due=money(p.due_minor), effects=p.effects, problems=p.problems,  # type: ignore[arg-type]
                            confirmed_on_save=True)
 
 
@@ -387,6 +438,8 @@ class Option(BaseModel):
     id: str
     name: str
     detail: str | None = None
+    source_type: Literal["own_airline_id", "b2b_partner", "group_supplier"] | None = Field(
+        None, description="Suppliers: the Purchased from source type. Hotel suppliers are not listed.")
 
 
 class SaleOptions(BaseModel):
@@ -402,12 +455,128 @@ async def sale_options(viewer: Annotated[BackOfficeUser, Depends(require_back_of
 
     def read():
         with ops.agencies.application_engine().begin() as connection:
-            suppliers = [Option(id=s.id, name=s.name, detail=SECTION_LABEL.get(s.section, s.section)) for s in ledger.suppliers(connection)]
+            suppliers = [Option(id=s.id, name=s.name, detail=SECTION_LABEL.get(s.section, s.section), source_type=ops.SOURCE_TYPES[s.section])  # type: ignore[arg-type]
+                         for s in ledger.suppliers(connection) if s.section in ops.SOURCE_TYPES]
             accounts = [Option(id=r[0], name=r[1], detail=r[2]) for r in connection.execute(text(
                 "SELECT id, label, ownership FROM payment_accounts WHERE active ORDER BY ownership, label")).all()]
             partners = [Option(id=r[0], name=r[1]) for r in connection.execute(text("SELECT id, name FROM agencies ORDER BY name LIMIT 500")).all()]
         return SaleOptions(suppliers=suppliers, accounts=accounts, partners=partners, is_finance=_is_finance(viewer))
     return await run_in_threadpool(read)
+
+
+def _own(viewer: BackOfficeUser) -> str | None:
+    """Without Finance, staff act only on the entries they submitted (they see only those)."""
+    return None if _is_finance(viewer) else viewer.user_id
+
+
+class FinalPnrTicket(BaseModel):
+    position: int = Field(ge=1, le=99)
+    ticket_number: str | None = Field(None, max_length=30)
+
+
+class FinalPnrRequest(BaseModel):
+    final_pnr: str = Field(min_length=5, max_length=20)
+    tickets: list[FinalPnrTicket] = Field(default_factory=list, max_length=ops.MAX_PASSENGERS)
+    ticket_pdf_key: str | None = Field(None, max_length=300, description="From /ticket-pdf/upload, once the PDF is uploaded.")
+
+
+@router.post("/ticket-sales/{sale_id}/final-pnr", response_model=SaleView, responses={404: {}, 409: {}, 422: {}})
+async def record_final_pnr(viewer: Annotated[BackOfficeUser, Depends(require_back_office)], body: FinalPnrRequest,
+                           sale_id: str = PathParam(max_length=36)) -> SaleView:
+    """A group ticket's final PNR, ticket numbers and ticket PDF. An entry awaiting its final PNR becomes Issued (no money moves).
+    Finance: any entry; other staff: their own."""
+    if body.ticket_pdf_key:
+        try:
+            await run_in_threadpool(ticket_pdf.check, body.ticket_pdf_key)
+        except ProofError as error:
+            raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
+    return _sale_view(await _call(ops.record_final_pnr, actor(viewer), sale_id, final_pnr=body.final_pnr,
+                                  tickets={t.position: t.ticket_number for t in body.tickets}, ticket_pdf_key=body.ticket_pdf_key, own_user_id=_own(viewer)))
+
+
+class TicketPdfUpload(BaseModel):
+    url: str
+    fields: dict[str, str]
+    ticket_pdf_key: str
+    max_bytes: int
+
+
+@router.post("/ticket-sales/ticket-pdf/upload", response_model=TicketPdfUpload, responses={503: {}})
+async def ticket_pdf_upload(viewer: Annotated[BackOfficeUser, Depends(require_back_office)]) -> TicketPdfUpload:
+    """A one-time signed POST (10 minutes) for the browser to upload a ticket PDF (at most 10 MB) to private storage."""
+    try:
+        signed = await run_in_threadpool(ticket_pdf.sign_upload)
+    except ProofError as error:
+        raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
+    return TicketPdfUpload(url=signed.url, fields=signed.fields, ticket_pdf_key=signed.asset_key, max_bytes=signed.max_bytes)
+
+
+class LinkView(BaseModel):
+    url: str
+
+
+@router.get("/ticket-sales/{sale_id}/ticket-pdf", response_model=LinkView, responses={404: {}})
+async def ticket_pdf_link(viewer: Annotated[BackOfficeUser, Depends(require_back_office)], sale_id: str = PathParam(max_length=36)) -> LinkView:
+    """A link to the ticket PDF, valid for 5 minutes."""
+    key = await _call(ops.ticket_pdf_key, sale_id, _own(viewer))
+    try:
+        return LinkView(url=await run_in_threadpool(ticket_pdf.signed_link, key))
+    except ProofError as error:
+        raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
+
+
+class WhatsAppView(BaseModel):
+    url: str = Field(description="Opens WhatsApp with the customer's number (when saved) and the message; staff press send.")
+    text: str
+
+
+@router.get("/ticket-sales/{sale_id}/whatsapp", response_model=WhatsAppView, responses={404: {}, 409: {}})
+async def ticket_whatsapp(viewer: Annotated[BackOfficeUser, Depends(require_back_office)], sale_id: str = PathParam(max_length=36)) -> WhatsAppView:
+    """Send to passenger on WhatsApp: the final PNR, flight and ticket numbers, ready to send from staff's WhatsApp. Nothing is
+    sent from here."""
+    message = await _call(ops.whatsapp_message, sale_id, _own(viewer))
+    phone = "".join(c for c in (message.phone or "") if c.isdigit())
+    return WhatsAppView(url=f"https://wa.me/{phone}?text={quote(message.text)}" if phone else f"https://wa.me/?text={quote(message.text)}",
+                        text=message.text)
+
+
+class SupplierPaidRequest(BaseModel):
+    account_id: str = Field(min_length=1, max_length=36)
+    reference: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/ticket-sales/{sale_id}/supplier-paid", response_model=SaleView, responses={404: {}, 409: {}, 422: {}})
+async def mark_supplier_paid(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)], body: SupplierPaidRequest,
+                             sale_id: str = PathParam(max_length=36)) -> SaleView:
+    """Finance: a "Not paid yet" supplier cost paid by bank transfer. It leaves Unpaid to supplier and comes out of the account."""
+    return _sale_view(await _call(ops.mark_supplier_paid, actor(viewer), sale_id, account_id=body.account_id, reference=body.reference))
+
+
+class PayableView(BaseModel):
+    sale_id: str
+    number: int
+    supplier_id: str
+    supplier_name: str
+    passenger_name: str
+    pnr: str | None = None
+    route: str | None = None
+    amount: BookingMoney
+    since: datetime
+
+
+class PayableList(BaseModel):
+    items: list[PayableView] = Field(description="Oldest first.")
+    total: BookingMoney
+
+
+@router.get("/supplier-payables", response_model=PayableList)
+async def supplier_payables(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)]) -> PayableList:
+    """Unpaid to supplier: confirmed Ticket Sale Entries saved as "Not paid yet", until Finance marks them paid."""
+    items = await run_in_threadpool(ops.supplier_payables)
+    return PayableList(items=[PayableView(sale_id=p.sale_id, number=p.number, supplier_id=p.supplier_id, supplier_name=p.supplier_name,
+                                          passenger_name=p.passenger_name, pnr=p.pnr, route=p.route, amount=money(p.amount_minor),  # type: ignore[arg-type]
+                                          since=p.since) for p in items],
+                       total=money(sum(p.amount_minor for p in items)))  # type: ignore[arg-type]
 
 
 # ============================================================================================ Supplier Refunds
@@ -539,6 +708,7 @@ class AccountView(BaseModel):
     opening_balance: BookingMoney
     sales_received: BookingMoney = Field(description="Booking payments recorded into it + Ticket Sale Entry amounts received into it.")
     top_ups_paid: BookingMoney = Field(description="Supplier top-ups paid from it.")
+    supplier_payments: BookingMoney | None = Field(None, description="Ticket Sale Entry supplier costs paid from it by bank transfer.")
     current_balance: BookingMoney
 
 
@@ -552,7 +722,8 @@ class AccountList(BaseModel):
 def _account_view(a: ops.AccountBalance) -> AccountView:
     return AccountView(id=a.id, label=a.label, method=a.method, bank_name=a.bank_name, account_title=a.account_title, account_number=a.account_number,
                        iban=a.iban, ownership=a.ownership, active=a.active, opening_balance=money(a.opening_minor),  # type: ignore[arg-type]
-                       sales_received=money(a.sales_received_minor), top_ups_paid=money(a.top_ups_paid_minor), current_balance=money(a.current_minor))  # type: ignore[arg-type]
+                       sales_received=money(a.sales_received_minor), top_ups_paid=money(a.top_ups_paid_minor),  # type: ignore[arg-type]
+                       supplier_payments=money(a.supplier_payments_minor), current_balance=money(a.current_minor))  # type: ignore[arg-type]
 
 
 @router.get("/accounts", response_model=AccountList)
