@@ -29,10 +29,16 @@ def database(monkeypatch):
 
         from app.db import agencies
 
+        import threading
+
+        # One connection for the whole test: background writes (supplier health after a search or payment) run in
+        # worker threads, so each use waits its turn instead of colliding with the test's own queries.
+        turn = threading.RLock()
+
         class Engine:
             @contextmanager
             def begin(self):
-                with connection.begin_nested():
+                with turn, connection.begin_nested():
                     yield connection
 
         monkeypatch.setattr(agencies, "application_engine", lambda: Engine())

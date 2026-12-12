@@ -87,7 +87,7 @@ class SaleInput:
         else:
             self.supplier_paid_reference = (self.supplier_paid_reference or "").strip()[:120] or None
         if self.departure_at is not None and self.travel_date is None:
-            self.travel_date = self.departure_at.date()
+            self.travel_date = (self.departure_at.astimezone(PKT) if self.departure_at.tzinfo else self.departure_at).date()  # the day in Pakistan
 
     def passenger_rows(self, customer: str | None) -> tuple[Passenger, ...]:
         if self.passengers:
