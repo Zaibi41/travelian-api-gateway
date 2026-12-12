@@ -50,17 +50,19 @@ _ORDER_ID = re.compile(r"^[A-Z0-9]{6,40}$")
 
 
 class AlfalahError(Exception):
-    def __init__(self, code: str, message: str = "Online payment isn't available right now."):
+    def __init__(self, code: str, message: str = "Online payment isn't available right now.", detail: str | None = None):
         super().__init__(code)
         self.code = code
-        self.message = message
+        self.message = message  # for the customer
+        self.detail = detail  # Bank Alfalah's own ErrorMessage (staff and logs only)
 
 
 def _secret(name: str) -> str:
     value = getattr(settings, name)
     if value is None:
         raise AlfalahError("not_configured")
-    text = value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
+    # Stray spaces copied with a value (a GitHub secret keeps them) would break the keys' length and the hash.
+    text = (value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)).strip()
     if not text:
         raise AlfalahError("not_configured")
     return text
@@ -183,7 +185,8 @@ async def handshake(order_id: str, return_url: str, client: httpx.AsyncClient | 
     if response.status_code != 200 or str(body.get("success") if isinstance(body, dict) else "").lower() != "true" or not token:
         logger.warning("Alfalah handshake refused", extra={"status": response.status_code,
                                                            "error": (body.get("ErrorMessage") if isinstance(body, dict) else None)})
-        raise AlfalahError("handshake_refused")
+        detail = body.get("ErrorMessage") if isinstance(body, dict) else None
+        raise AlfalahError("handshake_refused", detail=str(detail)[:300] if detail else f"HTTP {response.status_code}")
     return str(token)
 
 

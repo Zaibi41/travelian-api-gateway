@@ -252,3 +252,39 @@ def test_recheck_is_a_listed_job():
     from app.services import jobs
 
     assert jobs.JOBS["alfalah_recheck"].name == "Bank Alfalah open payments"
+
+
+def test_stray_spaces_around_settings_are_ignored(alfalah_on):
+    from unittest.mock import patch
+
+    from pydantic import SecretStr
+
+    with patch.object(settings, "alfalah_key1", SecretStr(f" {KEY1}\t")), patch.object(settings, "alfalah_key2", SecretStr(f"{KEY2} ")):
+        assert decrypt(alfalah.request_hash([("A", "1")])) == "A=1"  # 16-character keys after trimming
+
+
+def test_a_refused_handshake_keeps_bank_alfalahs_message_for_staff(alfalah_on):
+    async def run():
+        def handler(request):
+            return httpx.Response(200, json={"success": "false", "AuthToken": None, "ReturnURL": "x", "ErrorMessage": "Invalid Request"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            with pytest.raises(alfalah.AlfalahError) as caught:
+                await alfalah.handshake("TRV1ABCD", "https://travelian.pk/payment/alfalah", client=http)
+        assert caught.value.code == "handshake_refused" and caught.value.detail == "Invalid Request"
+        assert caught.value.message == "Online payment isn't available right now."  # the customer's message is unchanged
+    asyncio.run(run())
+
+
+def test_the_server_check_reports_without_secrets(alfalah_on, capsys):
+    from unittest.mock import AsyncMock, patch
+
+    from app.cli import alfalah_check
+
+    with patch.object(alfalah, "handshake", AsyncMock(return_value="TOKEN")):
+        assert alfalah_check.main([]) == 0
+    with patch.object(alfalah, "handshake", AsyncMock(side_effect=alfalah.AlfalahError("handshake_refused", detail="Invalid Request"))):
+        assert alfalah_check.main([]) == 1
+    out = capsys.readouterr().out
+    assert "OK: Bank Alfalah accepted" in out and "FAIL: Bank Alfalah handshake refused: Invalid Request" in out
+    assert "Key1 length 16, Key2 length 16" in out and KEY1 not in out and KEY2 not in out
