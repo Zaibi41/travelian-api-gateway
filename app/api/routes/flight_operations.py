@@ -14,6 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.api.routes.admin_dashboard import Viewer, _now, _read_bookings
 from app.core.config import settings
+from app.core.field_visibility import FINANCE
 from app.db import finance_ops, payment_tests
 from app.db.bookings import BookingRow
 from app.schemas.flight_operations import (GroupAwaitingFinalPnr, GroupAwaitingFinalPnrItem, GroupDeparture,
@@ -100,5 +101,7 @@ async def group_awaiting_final_pnr(viewer: Viewer):
     """Every paid group booking still waiting for the supplier's final PNR (not yet departed), soonest first."""
     rows = await run_in_threadpool(_read_bookings)
     now = _now()
-    sales = await run_in_threadpool(finance_ops.awaiting_final_pnr, now)
+    # Ticket Sale Entries: staff without Finance see only the ones they submitted, as on Ticket Sale Entry.
+    own = None if viewer.can(FINANCE) else viewer.user_id
+    sales = await run_in_threadpool(finance_ops.awaiting_final_pnr, now, own)
     return group_bookings_awaiting_final_pnr(rows, now, sales=sales, supplier_names=viewer.visibility.supplier_names)

@@ -91,7 +91,7 @@ def test_tracker_lists_every_paid_group_booking_awaiting_final_pnr_soonest_first
 def test_tracker_route_is_back_office_only(monkeypatch):
     monkeypatch.setattr(flight_operations, "_read_bookings", lambda: ROWS)
     monkeypatch.setattr(flight_operations, "_now", lambda: NOW)
-    monkeypatch.setattr(flight_operations.finance_ops, "awaiting_final_pnr", lambda now: [])
+    monkeypatch.setattr(flight_operations.finance_ops, "awaiting_final_pnr", lambda now, own=None: [])
     app = FastAPI()
     app.include_router(flight_operations.router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: BackOfficeUser("u-1", "staff", NONE)
@@ -122,3 +122,19 @@ def test_tracker_skips_payment_tests_and_adds_group_ticket_sales():
     shown = flight_operations.group_bookings_awaiting_final_pnr(ROWS, NOW, sales=[sale], supplier_names=True)
     assert next(item for item in shown.items if item.kind == "ticket_sale").supplier_name == "SkyPass"
     assert all(item.supplier_name for item in shown.items if item.kind == "booking")
+
+
+def test_tracker_gives_staff_without_finance_only_their_own_ticket_sales(monkeypatch):
+    from app.core.field_visibility import FINANCE
+
+    seen = []
+    monkeypatch.setattr(flight_operations, "_read_bookings", lambda: [])
+    monkeypatch.setattr(flight_operations, "_now", lambda: NOW)
+    monkeypatch.setattr(flight_operations.finance_ops, "awaiting_final_pnr", lambda now, own=None: seen.append(own) or [])
+    app = FastAPI()
+    app.include_router(flight_operations.router, prefix="/v1")
+    app.dependency_overrides[require_back_office] = lambda: BackOfficeUser("u-1", "staff", NONE)
+    TestClient(app).get("/v1/admin/flight-operations/group-bookings-awaiting-final-pnr")
+    app.dependency_overrides[require_back_office] = lambda: BackOfficeUser("u-2", "staff", NONE, frozenset({FINANCE}))
+    TestClient(app).get("/v1/admin/flight-operations/group-bookings-awaiting-final-pnr")
+    assert seen == ["u-1", None]

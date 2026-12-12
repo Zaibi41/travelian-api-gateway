@@ -603,6 +603,8 @@ def record_final_pnr(actor: finance.Actor, sale_id: str, *, final_pnr: str, tick
         for position, number in tickets.items():
             connection.execute(text("UPDATE ticket_sale_passengers SET ticket_number = :n WHERE sale_id = :s AND position = :p"),
                                {"n": (number or "").strip().upper()[:30] or None, "s": sale_id, "p": position})
+        if ticket_pdf_key and ticket_pdf_key != row["ticket_pdf_key"]:
+            _claim_upload(connection, ticket_pdf_key, actor.user_id, sale_id)
         status = "issued" if row["ticket_status"] == "awaiting_final_pnr" else row["ticket_status"]
         pdf = ticket_pdf_key or row["ticket_pdf_key"]
         connection.execute(text("UPDATE ticket_sale_entries SET final_pnr = :f, ticket_status = :ts, ticket_pdf_key = :k WHERE id = :id"),
@@ -612,6 +614,25 @@ def record_final_pnr(actor: finance.Actor, sale_id: str, *, final_pnr: str, tick
                       after={"final_pnr": final_pnr, "ticket_status": status, "ticket_numbers": len([n for n in tickets.values() if n]),
                              "ticket_pdf": bool(pdf)})
         return _read_sale(connection, sale_id)
+
+
+UPLOAD_VALID = timedelta(days=1)
+
+
+def record_upload(asset_key: str, user_id: str) -> None:
+    """A ticket PDF upload link was signed for this user: only they may attach it (once)."""
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("INSERT INTO ticket_pdf_uploads (asset_key, user_id) VALUES (:k, :u)"), {"k": asset_key, "u": user_id})
+
+
+def _claim_upload(connection, asset_key: str, user_id: str, sale_id: str) -> None:
+    """The key must be one this user uploaded in the last day and not attached to another entry; it is then this entry's."""
+    row = connection.execute(text("SELECT user_id, created_at, claimed_sale_id FROM ticket_pdf_uploads WHERE asset_key = :k FOR UPDATE"),
+                             {"k": asset_key}).mappings().one_or_none()
+    if row is None or row["user_id"] != user_id or row["created_at"] < _now() - UPLOAD_VALID \
+            or row["claimed_sale_id"] not in (None, sale_id):
+        raise Refused(422, "Upload the ticket PDF again, then save.", "invalid_ticket_pdf")
+    connection.execute(text("UPDATE ticket_pdf_uploads SET claimed_sale_id = :s WHERE asset_key = :k"), {"s": sale_id, "k": asset_key})
 
 
 def ticket_pdf_key(sale_id: str, own_user_id: str | None) -> str:
@@ -706,14 +727,16 @@ class AwaitingFinalPnr:
     supplier_name: str | None
 
 
-def awaiting_final_pnr(now: datetime) -> list[AwaitingFinalPnr]:
-    """Group Ticket Sale Entries (confirmed or waiting for Finance) still waiting for the final PNR that haven't left yet."""
+def awaiting_final_pnr(now: datetime, own_user_id: str | None = None) -> list[AwaitingFinalPnr]:
+    """Group Ticket Sale Entries (confirmed or waiting for Finance) still waiting for the final PNR that haven't left yet.
+    own_user_id: a viewer without Finance sees only the entries they submitted (as on Ticket Sale Entry)."""
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(
             "SELECT t.number, t.departure_at, t.route, t.airline, t.flight_number, t.passenger_name, a.name, s.name"
             " FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN suppliers s ON s.id = t.supplier_id"
             " WHERE t.ticket_status = 'awaiting_final_pnr' AND t.state IN ('confirmed', 'pending')"
-            " AND (t.departure_at IS NULL OR t.departure_at >= :now)"), {"now": now}).all()
+            " AND (t.departure_at IS NULL OR t.departure_at >= :now)"
+            " AND (CAST(:u AS text) IS NULL OR t.submitted_by_user_id = :u)"), {"now": now, "u": own_user_id}).all()
     return [AwaitingFinalPnr(*r) for r in rows]
 
 

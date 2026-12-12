@@ -503,11 +503,13 @@ class TicketPdfUpload(BaseModel):
 
 @router.post("/ticket-sales/ticket-pdf/upload", response_model=TicketPdfUpload, responses={503: {}})
 async def ticket_pdf_upload(viewer: Annotated[BackOfficeUser, Depends(require_back_office)]) -> TicketPdfUpload:
-    """A one-time signed POST (10 minutes) for the browser to upload a ticket PDF (at most 10 MB) to private storage."""
+    """A one-time signed POST (10 minutes) for the browser to upload a ticket PDF (at most 10 MB) to private storage. Only this
+    user can then attach it, to one entry, within a day."""
     try:
         signed = await run_in_threadpool(ticket_pdf.sign_upload)
     except ProofError as error:
         raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
+    await run_in_threadpool(ops.record_upload, signed.asset_key, viewer.user_id)
     return TicketPdfUpload(url=signed.url, fields=signed.fields, ticket_pdf_key=signed.asset_key, max_bytes=signed.max_bytes)
 
 

@@ -139,3 +139,32 @@ def test_request_departure_without_time_zone_is_pakistan_time():
 def test_supplier_payables_are_finance_with_cost_and_margin(path):
     route = next(r for r in routes.router.routes if r.path == path)
     assert routes.require_supplier_viewer in {d.call for d in route.dependant.dependencies}
+
+
+def test_a_ticket_pdf_is_attached_only_by_its_uploader_and_to_one_entry(database):
+    connection, metadata, _ = database
+    other = "22222222-2222-4222-8222-222222222222"
+    connection.execute(metadata.tables["users"].insert().values(id=other, cognito_issuer="https://t.invalid", cognito_sub="s2"))
+    ledger.set_opening(FIN, "skypass", 500_000 * RS, NOW - timedelta(days=1))
+    first, second = ops.create_sale(FIN, group(), finance_role=True), ops.create_sale(FIN, group(), finance_role=True)
+    key = "payment-proof/tickets/00000000-0000-4000-8000-000000000001.pdf"
+    ops.record_upload(key, other)
+    assert refused_code(ops.record_final_pnr, FIN, first.id, final_pnr="X7K9PQ", tickets={}, ticket_pdf_key=key,
+                        own_user_id=None) == "invalid_ticket_pdf"  # someone else's upload
+    mine = "payment-proof/tickets/00000000-0000-4000-8000-000000000002.pdf"
+    ops.record_upload(mine, FIN.user_id)
+    assert ops.record_final_pnr(FIN, first.id, final_pnr="X7K9PQ", tickets={}, ticket_pdf_key=mine, own_user_id=None).has_ticket_pdf
+    assert ops.record_final_pnr(FIN, first.id, final_pnr="X7K9PQ", tickets={}, ticket_pdf_key=mine, own_user_id=None).has_ticket_pdf
+    assert refused_code(ops.record_final_pnr, FIN, second.id, final_pnr="A1B2C3", tickets={}, ticket_pdf_key=mine,
+                        own_user_id=None) == "invalid_ticket_pdf"  # already another entry's
+    unknown = "payment-proof/tickets/00000000-0000-4000-8000-000000000003.pdf"
+    assert refused_code(ops.record_final_pnr, FIN, second.id, final_pnr="A1B2C3", tickets={}, ticket_pdf_key=unknown,
+                        own_user_id=None) == "invalid_ticket_pdf"  # never signed
+
+
+def test_staff_without_finance_see_only_their_own_entries_on_the_dashboard(database):
+    ledger.set_opening(FIN, "skypass", 500_000 * RS, NOW - timedelta(days=1))
+    entry = ops.create_sale(FIN, group(), finance_role=True)
+    assert [t.number for t in ops.awaiting_final_pnr(NOW)] == [entry.number]
+    assert [t.number for t in ops.awaiting_final_pnr(NOW, FIN.user_id)] == [entry.number]
+    assert ops.awaiting_final_pnr(NOW, "22222222-2222-4222-8222-222222222222") == []

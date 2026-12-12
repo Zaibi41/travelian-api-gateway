@@ -30955,7 +30955,7 @@
     },
     "/v1/admin/finance/ticket-sales/ticket-pdf/upload": {
       "post": {
-        "description": "A one-time signed POST (10 minutes) for the browser to upload a ticket PDF (at most 10 MB) to private storage.",
+        "description": "A one-time signed POST (10 minutes) for the browser to upload a ticket PDF (at most 10 MB) to private storage. Only this\nuser can then attach it, to one entry, within a day.",
         "operationId": "ticket_pdf_upload_v1_admin_finance_ticket_sales_ticket_pdf_upload_post",
         "responses": {
           "200": {
