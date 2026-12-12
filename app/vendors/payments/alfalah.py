@@ -199,15 +199,16 @@ class CheckoutForm:
 def checkout_form(*, auth_token: str, order_id: str, amount_minor: int, return_url: str) -> CheckoutForm:
     """The form the customer's browser posts to APG's page.
 
-    TransactionTypeId is optional (APG Merchant Integration Guide v1.1) and left out, so APG's page offers every
-    method open to the store: card, Alfa Wallet and Alfalah bank account. Sending 3 would make it card only.
+    TransactionTypeId is sent empty, so APG's page offers every method open to the store: card, Alfa Wallet and Alfalah
+    bank account (3 would make it card only). It must be there: production APG answers InvalidRequest when it is left
+    out (checked against payments.bankalfalah.com on 12 Dec 2026), although the guide calls it optional.
     """
     c = _credentials()
     pairs = [
         ("ChannelId", CHANNEL_PAGE_REDIRECTION), ("Currency", "PKR"), ("IsBIN", "0"), ("ReturnURL", return_url),
         ("MerchantId", c["merchant_id"]), ("StoreId", c["store_id"]), ("MerchantHash", c["merchant_hash"]),
         ("MerchantUsername", c["username"]), ("MerchantPassword", c["password"]),
-        ("TransactionReferenceNumber", order_id),
+        ("TransactionTypeId", ""), ("TransactionReferenceNumber", order_id),
         ("TransactionAmount", amount_text(amount_minor)),
     ]
     fields = {"AuthToken": auth_token, "RequestHash": request_hash([*pairs, ("AuthToken", auth_token)]), **dict(pairs)}

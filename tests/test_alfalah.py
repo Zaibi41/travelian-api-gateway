@@ -111,8 +111,10 @@ def test_handshake_and_checkout_form(alfalah_on):
         form = alfalah.checkout_form(auth_token=token, order_id="TRV1ABCD", amount_minor=1399700, return_url="https://travelian.pk/payment/alfalah")
         assert form.action == "https://sandbox.bankalfalah.com/SSO/SSO/SSO"
         assert form.fields["TransactionAmount"] == "13997" and form.fields["AuthToken"] == token
-        # No TransactionTypeId: APG's page offers card, Alfa Wallet and Alfalah account.
-        assert "TransactionTypeId" not in form.fields and "TransactionTypeId" not in decrypt(form.fields["RequestHash"])
+        # TransactionTypeId empty (left out, production APG answers InvalidRequest): APG's page offers card, Alfa Wallet
+        # and Alfalah account. In the hash where APG expects it: after MerchantPassword, before the order.
+        assert form.fields["TransactionTypeId"] == ""
+        assert "&MerchantPassword=pass&TransactionTypeId=&TransactionReferenceNumber=TRV1ABCD&" in decrypt(form.fields["RequestHash"])
         assert decrypt(form.fields["RequestHash"]).endswith("&TransactionAmount=13997&AuthToken=TOKEN/abc=")
         assert KEY1 not in json.dumps(form.fields) and KEY2 not in json.dumps(form.fields)  # the keys never reach the browser
     asyncio.run(run())
