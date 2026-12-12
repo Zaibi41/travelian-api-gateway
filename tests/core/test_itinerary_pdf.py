@@ -170,6 +170,7 @@ def public_get(monkeypatch, row, who, status, token="guest-token-123"):
     from app.services import public_booking
 
     public_booking.PAY_LIMIT._hits.clear()
+    public_booking.VIEW_LIMIT._hits.clear()
 
     async def open_booking(reference, given):
         if given != "guest-token-123" or reference != row.booking_id:

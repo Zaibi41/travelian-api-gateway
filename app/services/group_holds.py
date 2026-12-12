@@ -25,6 +25,7 @@ module except for viewers allowed to see them.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
@@ -440,6 +441,18 @@ def booking_source(booking: store.GroupBooking) -> GroupSource | None:
                           source.get("supplier_group_id"), source.get("supplier_ticket_id"))
 
 
+#: The PNR a group booking may store (ck_bookings_pnr, migration 0020).
+_GROUP_PNR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 /-]{0,63}$")
+
+
+def storable_pnr(pnr: str | None) -> str | None:
+    """The supplier PNR as the booking can store it: stray punctuation around it dropped (Skypass sent
+    "RX12239ISB088-...-RX12239B24DII." with a trailing full stop, 12 Dec 2026). None when it still doesn't fit, so the
+    booking is saved without one rather than lost; the supplier's exact text stays in supplier_response.source."""
+    text = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", (pnr or "").strip())
+    return text if _GROUP_PNR.match(text) else None
+
+
 def source_record(ticket: GroupTicket, held_pnr: str | None) -> dict[str, str | None]:
     """What the booking keeps of the listing row: provider, supplier PNR (the hold's, else the listing's), group and ticket IDs."""
     return {"provider": ticket.vendor, "supplier_pnr": held_pnr or ticket.pnr,
@@ -740,7 +753,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
                                  "held_cost_total_minor": supplier_total_minor, "accepted": False}
     try:
         await run_in_threadpool(lambda: store.confirm_hold(
-            booking_id, viewer.user_id, pnr=held.pnr, supplier_ref=held.supplier_ref, hold_expires_at=expires_at,
+            booking_id, viewer.user_id, pnr=storable_pnr(held.pnr), supplier_ref=held.supplier_ref, hold_expires_at=expires_at,
             selling_total_minor=selling.amount_minor * request.adults, supplier_total_minor=supplier_total_minor,
             supplier_response={"held_at": held_at.isoformat(), "source": source_record(ticket, held.pnr), **extra},
             audit={"pnr": held.pnr, "time_limit": expires_at.isoformat(), "amount_minor": selling.amount_minor * request.adults,

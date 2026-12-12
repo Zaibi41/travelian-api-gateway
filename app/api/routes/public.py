@@ -217,7 +217,7 @@ async def booking_by_link(token: Annotated[str, Path(min_length=8, max_length=10
 @router.get("/bookings/{reference}", response_model=service.PublicBookingView, response_model_exclude_none=True)
 async def get_booking(reference: str, token: Token, request: Request):
     try:
-        service.check_rate(service.PAY_LIMIT, _ip(request))
+        service.check_rate(service.VIEW_LIMIT, _ip(request))
         return await service.open_booking(reference, token)
     except service.PublicError as error:
         return _error(error)
@@ -573,7 +573,7 @@ async def itinerary(reference: str, token: Token, request: Request):
     from app.services import itinerary_pdf
 
     try:
-        service.check_rate(service.PAY_LIMIT, _ip(request))
+        service.check_rate(service.VIEW_LIMIT, _ip(request))
         view = await service.open_booking(reference, token)
         booking = await run_in_threadpool(booking_store.read_booking, reference)
         if booking is None or booking.product not in ("flight", "group") or booking.provider == payment_tests.PROVIDER:
@@ -601,7 +601,7 @@ async def hotel_voucher(reference: str, token: Token, request: Request):
     from app.services import hotel_bookings
 
     try:
-        service.check_rate(service.PAY_LIMIT, _ip(request))
+        service.check_rate(service.VIEW_LIMIT, _ip(request))
         view = await service.open_booking(reference, token)
         if view.product != "hotel":
             raise service.PublicError(404, "Booking not found.", "not_found")
