@@ -438,3 +438,28 @@ def to_png(pdf: bytes, dpi: int = 150) -> bytes:
     out = io.BytesIO()
     sheet.save(out, format="PNG", optimize=True)
     return out.getvalue()
+
+
+def document_for(booking, people, *, pnr: str | None, show_fare: bool = True, ticket_numbers: bool = True) -> Itinerary:
+    """The itinerary of a booking (app.db.bookings.BookingRow) and its people (app.db.booking_people), as the admin prints
+    it. pnr: what the caller may show. ticket_numbers=False leaves them out (the website before the booking is issued)."""
+    from app.services import group_terms
+
+    travelers = []
+    for traveler in (people.travelers if people else []):
+        passport = traveler.document_number if traveler.id_type == "PSPT" else None
+        travelers.append(Traveler(traveler.passenger_type, traveler.title, traveler.first_name, traveler.last_name,
+                                  passport, traveler.selling_minor, traveler.ticket_number if ticket_numbers else None))
+    customer = f"{people.customer.first_name} {people.customer.last_name}".strip() if people and people.customer else booking.customer_name
+    paid = sum(payment.amount_minor for payment in people.payments) if people else 0
+    document = Itinerary(
+        reference=booking.booking_id, product=booking.product, pnr=pnr,
+        booking_status=booking.status, issuance_status=booking.ticket_status, payment_status=booking.payment_status,
+        created_at=booking.created_at, hold_expires_at=booking.hold_expires_at, currency=booking.currency, total_minor=booking.total_minor,
+        paid_minor=paid, travelers=travelers, segments=[segment for segment in (booking.itinerary or []) if isinstance(segment, dict)],
+        customer=customer, show_fare=show_fare, card_fee_minor=sum(getattr(payment, "card_fee_minor", 0) for payment in people.payments) if people else 0,
+    )
+    if group_terms.acknowledgement(getattr(people, "events", None)) is not None:
+        # The booking carries the stored group fare terms: the tag next to the fare and the full line in the terms box.
+        document.fare_note, document.terms = group_terms.TAG, [group_terms.TERM]
+    return document
