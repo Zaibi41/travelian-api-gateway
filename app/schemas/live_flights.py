@@ -37,6 +37,11 @@ class FareView(BaseModel):
                                             "when the supplier didn't price every type searched.")
     passenger_prices: list["PassengerPrice"] | None = Field(None, description="The total's breakdown per passenger type "
                                                              "(count and selling price each). Sent with total_price.")
+    base_total: FlightMoney | None = Field(None, description="The airline's base fare for every traveler searched, as the "
+                                           "supplier sent it. Omitted when the supplier sent no base fare for any type searched: "
+                                           "then show the total only, never an estimated split.")
+    taxes_total: FlightMoney | None = Field(None, description="Taxes and fees for every traveler searched: total_price less "
+                                            "base_total. Sent with base_total.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
     supplier_cost: FlightMoney | None = Field(None, description="Per adult. Only with the cost and margin permission.")
     booking_mode: Literal["hold", "request"] = Field("hold", description="request: a restricted airline (D32). No supplier hold "
@@ -110,6 +115,9 @@ class ItineraryFareView(BaseModel):
     selling_price: FlightMoney | None = Field(None, description="Per adult, all flights.")
     total_price: FlightMoney | None = Field(None, description="Selling total for every traveler searched, all flights.")
     passenger_prices: list["PassengerPrice"] | None = None
+    base_total: FlightMoney | None = Field(None, description="The airline's base fare for every traveler searched, all flights. "
+                                           "Omitted when the supplier sent none for any flight or type: show the total only.")
+    taxes_total: FlightMoney | None = Field(None, description="total_price less base_total. Sent with base_total.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
     supplier_cost: FlightMoney | None = Field(None, description="Per adult, all flights. Only with the cost and margin permission.")
     booking_mode: Literal["hold", "request"] = "hold"
@@ -164,6 +172,9 @@ class RepriceView(BaseModel):
     price_changed: bool = Field(description="True when the revalidated total differs from the search result. A hold then needs accept_price_change.")
     old_total: FlightMoney | None = Field(None, description="Selling total at the search prices. Omitted when the search had no price for every passenger type.")
     new_total: FlightMoney = Field(description="The verified selling total now (same as selling_total).")
+    base_total: FlightMoney | None = Field(None, description="The airline's base fare for every traveler, from the supplier's "
+                                           "confirmation. Omitted when it sent none for any type: show the total only.")
+    taxes_total: FlightMoney | None = Field(None, description="selling_total less base_total. Sent with base_total.")
     booking_enabled: bool = Field(description="Whether this gateway may place a hold for this user.")
     booking_mode: Literal["hold", "request"] = Field("hold", description="request: restricted airline (D32): send a request to book, never a hold.")
     supplier_total: FlightMoney | None = Field(None, description="Only with the cost and margin permission.")

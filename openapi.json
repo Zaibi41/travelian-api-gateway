@@ -5847,6 +5847,17 @@
             "description": "In full words, e.g. '7 kg hand carry + 20 kg checked'.",
             "title": "Baggage Detail"
           },
+          "base_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The airline's base fare for every traveler searched, as the supplier sent it. Omitted when the supplier sent no base fare for any type searched: then show the total only, never an estimated split."
+          },
           "booking_mode": {
             "default": "hold",
             "description": "request: a restricted airline (D32). No supplier hold is ever made; it can only be sent as a request to book.",
@@ -5948,6 +5959,17 @@
               }
             ],
             "description": "Per adult. Only with the cost and margin permission."
+          },
+          "taxes_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Taxes and fees for every traveler searched: total_price less base_total. Sent with base_total."
           },
           "time_limit": {
             "anyOf": [
@@ -6614,7 +6636,7 @@
           },
           "basis": {
             "default": "total",
-            "description": "What a percentage is taken from: total (the supplier's total fare) or base (its base fare, flights only; the total when the supplier sends no base fare). Always total for a fixed amount.",
+            "description": "What a percentage is taken from: total (the supplier's total fare) or base (its base fare, flights only; the rule adds nothing when the supplier sends no base fare). Always total for a fixed amount.",
             "enum": [
               "base",
               "total"
@@ -6738,7 +6760,7 @@
           },
           "basis": {
             "default": "total",
-            "description": "What a percentage is taken from: total (the supplier's total fare) or base (its base fare, flights only; the total when the supplier sends no base fare). Always total for a fixed amount.",
+            "description": "What a percentage is taken from: total (the supplier's total fare) or base (its base fare, flights only; the rule adds nothing when the supplier sends no base fare). Always total for a fixed amount.",
             "enum": [
               "base",
               "total"
@@ -7025,7 +7047,7 @@
         "properties": {
           "base_fare": {
             "default": false,
-            "description": "Whether its fares come with a base fare. A percentage rule on the base fare uses the total fare for a supplier that sends none.",
+            "description": "Whether its fares come with a base fare. A percentage rule on the base fare adds nothing for a supplier that sends none.",
             "title": "Base Fare",
             "type": "boolean"
           },
@@ -11495,6 +11517,17 @@
       "ItineraryFareView": {
         "description": "One price for the whole multi-city trip: a fare on every flight, booked together.",
         "properties": {
+          "base_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The airline's base fare for every traveler searched, all flights. Omitted when the supplier sent none for any flight or type: show the total only."
+          },
           "booking_mode": {
             "default": "hold",
             "enum": [
@@ -11589,6 +11622,17 @@
               }
             ],
             "description": "Per adult, all flights. Only with the cost and margin permission."
+          },
+          "taxes_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "total_price less base_total. Sent with base_total."
           },
           "total_price": {
             "anyOf": [
@@ -15385,6 +15429,17 @@
       },
       "RepriceView": {
         "properties": {
+          "base_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The airline's base fare for every traveler, from the supplier's confirmation. Omitted when it sent none for any type: show the total only."
+          },
           "booking_enabled": {
             "description": "Whether this gateway may place a hold for this user.",
             "title": "Booking Enabled",
@@ -15503,6 +15558,17 @@
               }
             ],
             "description": "Only with the cost and margin permission."
+          },
+          "taxes_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "selling_total less base_total. Sent with base_total."
           }
         },
         "required": [
