@@ -150,6 +150,21 @@ async def require_search_viewer(
     return await run_in_threadpool(_back_office_user, user, SEARCH_ROLES, "Search access denied.")
 
 
+async def super_admin_or_none(request) -> BackOfficeUser | None:
+    """A public route's caller when it is a signed-in Super Admin, else None. Never raises: no, bad or expired token,
+    or another role, is the same as a guest."""
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    header = request.headers.get("authorization") or ""
+    if not header.lower().startswith("bearer ") or len(request.headers.getlist("authorization")) != 1:
+        return None
+    try:
+        user = await require_authenticated_user(request, HTTPAuthorizationCredentials(scheme="Bearer", credentials=header[7:].strip()))
+        return await run_in_threadpool(_back_office_user, user, FULL_ACCESS_ROLES, "Super Admin only.")
+    except HTTPException:
+        return None
+
+
 async def require_super_admin(
     user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)],
 ) -> BackOfficeUser:

@@ -19,6 +19,9 @@ from app.schemas.flights import FlightSearchRequest
 from app.schemas.hotels import DestinationSuggestRequest, HotelSearchRequest
 from app.services.hotel_bookings import HotelBookRequest, HotelPriceCheckRequest
 from app.schemas.live_flights import RequiredDocument
+from app.core.config import settings
+from app.db import payment_tests
+from app.core.field_visibility import super_admin_or_none
 from app.services import public_booking as service
 
 router = APIRouter(prefix="/public", tags=["public website"])
@@ -50,7 +53,9 @@ async def search_groups(body: PublicGroupSearch, request: Request):
     """Group fares with selling prices only. Leave all of origin, destination and date out for everything."""
     try:
         service.check_rate(service.SEARCH_LIMIT, _ip(request))
-        return await service.search(body.origin, body.destination, body.departure_date, body.adults)
+        # PAYMENT_TEST_LISTING: a signed-in Super Admin also sees the Rs 10 test fare. Everyone else: unchanged.
+        payment_test = settings.payment_test_listing and await super_admin_or_none(request) is not None
+        return await service.search(body.origin, body.destination, body.departure_date, body.adults, payment_test=payment_test)
     except service.PublicError as error:
         return _error(error)
 
@@ -123,6 +128,11 @@ async def book_group(body: service.PublicGroupBookingRequest, request: Request):
     """Book as a guest. With live booking on, seats are held at the supplier; otherwise a request is saved for staff."""
     try:
         service.check_rate(service.BOOK_LIMIT, _ip(request))
+        if body.ticket_id == payment_tests.LISTING_TICKET_ID:
+            viewer = await super_admin_or_none(request) if settings.payment_test_listing else None
+            if viewer is None:
+                raise service.PublicError(409, "This fare is no longer available. Search again.", "fare_changed")
+            return await service.book_payment_test(body, viewer.user_id)
         return await service.book_group(body)
     except service.PublicError as error:
         return _error(error)
