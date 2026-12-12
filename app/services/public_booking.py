@@ -331,8 +331,11 @@ class PublicGroupBookingRequest(BaseModel):
 
     ticket_id: str = Field(min_length=8, max_length=64, description="GroupTicketView.id from the public search.")
     adults: int = Field(ge=1, le=9)
+    children: int = Field(0, ge=0, le=8, description="gateway#105: children (2-11). With children or infants the booking is a request "
+                                                      "(nothing held, no payment); staff confirm the seats (owner, 12 Dec 2026).")
+    infants: int = Field(0, ge=0, le=9, description="gateway#105: infants (under 2), at most one per adult. See children.")
     contact: GroupHoldContact
-    passengers: list[GroupHoldPassenger] = Field(min_length=1, max_length=9)
+    passengers: list[GroupHoldPassenger] = Field(min_length=1, max_length=18)
     fare_terms_acknowledged: bool = Field(description="The guest agreed that this group fare is non-refundable and non-changeable.")
     payment_method: Literal["card", "bank_transfer", "jazzcash"] = Field(
         "card", description="card: PayFast online. bank_transfer: held at the supplier, paid to Travelian's bank account, "
@@ -546,10 +549,11 @@ async def book_payment_test(request: PublicGroupBookingRequest, actor_user_id: s
 
 async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated:
     hold_request = GroupHoldRequest(
-        ticket_id=request.ticket_id, adults=request.adults, contact=request.contact, passengers=request.passengers,
-        fare_terms_acknowledged=request.fare_terms_acknowledged, selling_price_per_adult=None,
+        ticket_id=request.ticket_id, adults=request.adults, children=request.children, infants=request.infants, contact=request.contact,
+        passengers=request.passengers, fare_terms_acknowledged=request.fare_terms_acknowledged, selling_price_per_adult=None,
     )
-    live = settings.public_group_booking_enabled
+    # Children or infants: always a request (owner, 12 Dec 2026); the seats are confirmed by staff, nothing is held or paid here.
+    live = settings.public_group_booking_enabled and not (request.children or request.infants)
     if live and request.payment_method == "jazzcash" and not (await payment_methods()).jazzcash:
         raise PublicError(409, "JazzCash isn't available yet. Choose card or bank transfer.", "method_unavailable")
     if live and request.payment_method == "bank_transfer" and not (await payment_methods()).bank_transfer:

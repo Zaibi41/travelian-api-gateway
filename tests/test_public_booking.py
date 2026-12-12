@@ -366,3 +366,12 @@ def test_same_group_flight_from_several_suppliers_shows_once_at_the_lowest_fare(
     ids = sorted(t["id"] for g in out["data"] for t in g["tickets"])
     assert ids == ["b", "c", "e", "x"]               # PA470 on 28 Dec once (16,900), the others untouched
     assert [g["id"] for g in out["data"]] == ["dhillu", "alhaider", "skypass", "unknown"]
+
+
+def test_a_group_booking_with_children_is_always_a_request_even_when_live():
+    body = {**BODY, "children": 1, "passengers": [*BODY["passengers"], {**BODY["passengers"][0], "type": "CHD", "title": "MASTER",
+                                                                       "first_name": "Omar", "date_of_birth": "2019-03-03"}]}
+    with patch.dict(globals(), {"BODY": body}):
+        response, hold = _booked(live=True)
+    assert response.status_code == 201, response.text
+    assert hold.await_args.kwargs["request_only"] is True and hold.await_args.args[0].children == 1

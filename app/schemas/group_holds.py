@@ -34,9 +34,14 @@ class GroupHoldPassenger(HoldPassenger):
 
 class GroupHoldRequest(BaseModel):
     ticket_id: UUID = Field(description="The group fare (GroupTicketView.id) from the search results.")
-    adults: int = Field(ge=1, le=MAX_ADULTS, description="Adults only; must equal the number of passengers.")
+    adults: int = Field(ge=1, le=MAX_ADULTS, description="Adults; must equal the number of ADT passengers.")
+    children: int = Field(0, ge=0, le=MAX_ADULTS - 1, description="gateway#105: children (2-11), CHD passengers. Only a website "
+                                                                     "request takes them (owner, 12 Dec 2026); a hold is adults only.")
+    infants: int = Field(0, ge=0, le=MAX_ADULTS, description="gateway#105: infants (under 2), INF passengers, at most one per adult. "
+                                                               "Only a website request takes them.")
     contact: GroupHoldContact
-    passengers: list[GroupHoldPassenger] = Field(min_length=1, max_length=MAX_ADULTS, description="One adult (ADT) per seat.")
+    passengers: list[GroupHoldPassenger] = Field(min_length=1, max_length=2 * MAX_ADULTS,
+                                                 description="One per traveler: adults (ADT), then any children (CHD) and infants (INF).")
     fare_terms_acknowledged: bool = Field(False, description="Required (true): the customer has been told that this group fare is "
                                                               "non-refundable and non-changeable, and agrees. Stored with the booking "
                                                               "(who, when, the text shown). The hold is refused without it.")

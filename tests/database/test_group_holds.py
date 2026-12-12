@@ -498,3 +498,73 @@ def test_recording_tickets_needs_the_permission_and_refuses_bad_or_repeated_numb
                  {"final_pnr": "K9QX2L", "tickets": [{"position": 0, "ticket_number": "2142345678901"}, {"position": 1, "ticket_number": "2142345678901"}]}):
         with pytest.raises(ValidationError):
             GroupTicketsRequest(**body)
+
+
+# ---------- gateway#105: children and infants, a website request only (owner, 12 Dec 2026) ----------
+
+CHILD = {**ADULT_1, "type": "CHD", "title": "MASTER", "first_name": "Omar", "date_of_birth": "2019-03-03", "document_number": "EF1234567"}
+INFANT = {**ADULT_1, "type": "INF", "title": "MISS", "first_name": "Sara", "date_of_birth": "2026-01-10", "document_number": "GH1234567"}
+
+
+def website_request(stock, passengers, adults=1, children=0, infants=0):
+    from app.services.public_booking import WEBSITE
+
+    req = GroupHoldRequest(fare_terms_acknowledged=True, ticket_id=UUID(group_ticket_id(stock[0].tickets[0])), adults=adults, children=children,
+                           infants=infants, passengers=passengers, contact={"full_name": "Ali Raza", "phone": "+92 300 1234567",
+                                                                            "email": "ali.raza@example.invalid"})
+    return run(group_holds.hold(req, WEBSITE, fetch=AsyncMock(return_value=stock), request_only=True))
+
+
+def priced_inventory(child=None, infant=None):
+    stock = inventory()
+    stock[0].tickets[0].child_price, stock[0].tickets[0].infant_price = child, infant
+    return stock
+
+
+def test_a_website_request_with_a_child_and_an_infant_prices_each_type_and_holds_nothing(provider, database):
+    connection, _, _ = database
+    held = website_request(priced_inventory(child="80000", infant="20000"), [ADULT_1, CHILD, INFANT], children=1, infants=1)
+    assert held.status == "requested" and provider.calls == []
+    total = connection.execute(text("SELECT total_minor FROM bookings WHERE reference=:r"), {"r": held.booking_id}).scalar()
+    # Each type at its own price with the 5% markup, rounded up to a whole rupee: 105,000 + 84,000 + 21,000.
+    assert total == (105_000 + 84_000 + 21_000) * 100
+    prices = [row[0] for row in connection.execute(text(
+        "SELECT t.selling_minor FROM booking_travelers t JOIN bookings b ON b.id=t.booking_id WHERE b.reference=:r ORDER BY t.position"),
+        {"r": held.booking_id})]
+    assert prices == [105_000_00, 84_000_00, 21_000_00]
+
+
+def test_a_type_without_a_supplier_price_is_left_to_staff_not_invented(provider, database):
+    connection, _, _ = database
+    held = website_request(priced_inventory(), [ADULT_1, CHILD], children=1)
+    row = connection.execute(text("SELECT total_minor, supplier_response FROM bookings WHERE reference=:r"), {"r": held.booking_id}).first()
+    assert row[0] == 105_000_00 and row[1]["prices_to_confirm"] == ["child"]
+
+
+def test_children_and_infants_are_never_held_at_the_supplier(provider):
+    req = GroupHoldRequest(fare_terms_acknowledged=True, ticket_id=UUID(TICKET_ID), adults=1, children=1, passengers=[ADULT_1, CHILD],
+                           contact={"full_name": "Ali Raza", "phone": "+92 300 1234567", "email": "ali.raza@example.invalid", "id_type": "PSPT",
+                                    "document_number": "AB1234567"})
+    with pytest.raises(GroupHoldError) as error:
+        run(group_holds.hold(req, ADMIN, fetch=AsyncMock(return_value=inventory())))
+    assert error.value.code == "children_need_request" and provider.calls == []
+
+
+@pytest.mark.parametrize("passengers, children, infants, code", [
+    ([ADULT_1, {**CHILD, "date_of_birth": "2010-01-01"}], 1, 0, "invalid_passengers"),   # 16: not a child
+    ([ADULT_1, {**INFANT, "date_of_birth": "2022-01-01"}], 0, 1, "invalid_passengers"),  # 4: not an infant
+    ([ADULT_1, CHILD], 0, 1, "passengers_mismatch"),                                      # a child sent as the infant searched
+    ([ADULT_1, INFANT, {**INFANT, "first_name": "Zara"}], 0, 2, "passengers_mismatch"),   # two infants for one adult
+])
+def test_child_and_infant_ages_and_counts_are_checked(provider, passengers, children, infants, code):
+    with pytest.raises(GroupHoldError) as error:
+        website_request(priced_inventory(child="80000", infant="20000"), passengers, children=children, infants=infants)
+    assert error.value.code == code
+
+
+def test_every_traveler_counts_against_the_seats_left(provider):
+    stock = priced_inventory(child="80000", infant="20000")
+    stock[0].tickets[0].remaining = 2
+    with pytest.raises(GroupHoldError) as error:
+        website_request(stock, [ADULT_1, CHILD, INFANT], children=1, infants=1)
+    assert error.value.code == "not_enough_seats"

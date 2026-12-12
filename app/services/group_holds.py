@@ -50,7 +50,7 @@ from app.services.flight_pricing_rules import channel_for
 from app.services.group_ticketing_status import ticketing_status
 from app.services.group_ticketing import TicketNotFound, find_ticket, sector_codes, staff_only_vendors, stock_label
 from app.services import baggage as bags
-from app.services.group_ticketing_view import GroupLegView, GroupMoney, _departure_time, group_baggage, selling_price, supplier_cost
+from app.services.group_ticketing_view import GroupLegView, GroupMoney, _departure_time, group_baggage, selling_price, supplier_cost, type_costs
 from app.services.live_flights import money_text
 from app.services import supplier_logos
 
@@ -550,7 +550,8 @@ class _People(BaseModel):
 
 
 def _check_adults(request: GroupHoldRequest, ticket: GroupTicket, passengers: list[HoldPassenger]) -> date | None:
-    """Adults only, one per seat, 12 or over on the travel date, passport valid on the travel date."""
+    """One per seat, passport valid on the travel date. Adults are 12 or over on the travel date; children (a website
+    request only, gateway#105) 2 to 11, infants under 2."""
     travel = None
     try:
         travel = date.fromisoformat(ticket.departure_date or "")
@@ -558,13 +559,19 @@ def _check_adults(request: GroupHoldRequest, ticket: GroupTicket, passengers: li
         pass
     for index, passenger in enumerate(passengers):
         path = ["passengers", index]
-        if passenger.type != "ADT":
-            raise GroupHoldError(422, "Group fares are for adults only.", "adults_only", [(path + ["type"], "Adults only.")])
-        if passenger.title == "MASTER":
-            raise GroupHoldError(422, "Adults take the title Mr, Mrs, Ms or Miss.", "invalid_passengers", [(path + ["title"], "Mr, Mrs, Ms or Miss.")])
-        if travel and passenger.date_of_birth and age_on(passenger.date_of_birth, travel) < 12:
-            raise GroupHoldError(422, f"{passenger.first_name} is under 12 on the travel date. Group fares are for adults only.", "adults_only",
-                                 [(path + ["date_of_birth"], "Must be 12 or over on the travel date.")])
+        age = age_on(passenger.date_of_birth, travel) if travel and passenger.date_of_birth else None
+        if passenger.type == "ADT":
+            if passenger.title == "MASTER":
+                raise GroupHoldError(422, "Adults take the title Mr, Mrs, Ms or Miss.", "invalid_passengers", [(path + ["title"], "Mr, Mrs, Ms or Miss.")])
+            if age is not None and age < 12:
+                raise GroupHoldError(422, f"{passenger.first_name} is under 12 on the travel date. Enter them as a child or infant.", "adults_only",
+                                     [(path + ["date_of_birth"], "Must be 12 or over on the travel date.")])
+        elif passenger.type == "CHD" and age is not None and not 2 <= age <= 11:
+            raise GroupHoldError(422, f"{passenger.first_name} must be 2 to 11 on the travel date to travel as a child.", "invalid_passengers",
+                                 [(path + ["date_of_birth"], "Must be 2 to 11 on the travel date.")])
+        elif passenger.type == "INF" and age is not None and age >= 2:
+            raise GroupHoldError(422, f"{passenger.first_name} must be under 2 on the travel date to travel as an infant.", "invalid_passengers",
+                                 [(path + ["date_of_birth"], "Must be under 2 on the travel date.")])
         if travel and passenger.document_expiry and passenger.document_expiry < travel:
             raise GroupHoldError(422, f"{passenger.first_name}'s passport expires before the travel date.", "invalid_passengers",
                                  [(path + ["document_expiry"], "Expires before the travel date.")])
@@ -615,10 +622,20 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         raise GroupHoldError(403, "Only back-office users can hold group seats.", "not_allowed")
     if not request.fare_terms_acknowledged:
         raise GroupHoldError(422, group_terms.REQUIRED, "fare_terms_not_acknowledged", [(["fare_terms_acknowledged"], group_terms.REQUIRED)])
-    if any(passenger.type != "ADT" for passenger in request.passengers):
+    # gateway#105 (owner, 12 Dec 2026): children and infants are taken only as a website request (staff confirm their seats
+    # with the supplier); a hold stays adults only.
+    if (request.children or request.infants) and not request_only:
+        raise GroupHoldError(422, "Group seats for children and infants are booked as a request; staff confirm them with the supplier.",
+                             "children_need_request")
+    if not request_only and any(passenger.type != "ADT" for passenger in request.passengers):
         raise GroupHoldError(422, "Group fares are for adults only.", "adults_only")
-    if len(request.passengers) != request.adults:
-        raise GroupHoldError(422, f"Enter {request.adults} adult{'s' if request.adults != 1 else ''}, as searched.", "passengers_mismatch")
+    if request.infants > request.adults:
+        raise GroupHoldError(422, "At most one infant per adult.", "passengers_mismatch")
+    counts = {kind: sum(1 for passenger in request.passengers if passenger.type == kind) for kind in ("ADT", "CHD", "INF")}
+    if counts != {"ADT": request.adults, "CHD": request.children, "INF": request.infants}:
+        searched = ", ".join(f"{n} {word}{'s' if n != 1 else ''}" for n, word in ((request.adults, "adult"), (request.children, "child"),
+                                                                                    (request.infants, "infant")) if n)
+        raise GroupHoldError(422, f"Enter {searched.replace('childs', 'children')}, as searched.", "passengers_mismatch")
     try:
         contact = request.contact.to_hold_contact()
     except ContactError as error:
@@ -639,7 +656,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     provider = provider_for(ticket.vendor)
     if provider is None and not request_only:
         raise GroupHoldError(409, "Seats on this group fare can't be held through Travelian yet. Nothing was held.", "hold_not_supported")
-    if ticket.remaining is not None and ticket.remaining < request.adults:
+    seats = request.adults + request.children + request.infants  # every traveler counts, as in the search (gateway#105)
+    if ticket.remaining is not None and ticket.remaining < seats:
         raise GroupHoldError(409, f"Only {ticket.remaining} seat{'s' if ticket.remaining != 1 else ''} left on this fare. Nothing was held.",
                              "not_enough_seats")
 
@@ -679,17 +697,28 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         raise GroupHoldError(409, "The provider sent no price for this fare. Nothing was held.", "no_price")
     selling_each = _selling_each(request, listing_cost, listing_selling, viewer)
     currency = listing_cost.currency
+    # Each traveler at their own type's price where the supplier sends one (gateway#105); a type without a price is left
+    # for staff to confirm (no price is invented for it).
+    type_cost = {"ADT": listing_cost, **{kind: cost for kind, cost in (("CHD", type_costs(ticket).get("child")), ("INF", type_costs(ticket).get("infant")))
+                                       if cost is not None and (request.children if kind == "CHD" else request.infants)}}
+    type_selling = {"ADT": selling_each, **{kind: price.amount_minor for kind, cost in type_cost.items() if kind != "ADT"
+                                            for price in [selling_price(cost, ticket, channel_for(viewer.role))] if price is not None}}
+    unpriced = [word for kind, word, n in (("CHD", "child", request.children), ("INF", "infant", request.infants)) if n and kind not in type_selling]
+    selling_total = sum(type_selling.get(p.type, 0) for p in request.passengers)
+    supplier_total = sum(type_cost[p.type].amount_minor for p in request.passengers if p.type in type_cost)
 
     # 1. Our record first ('hold_pending'), with the customer and travelers. Nothing is sent to the supplier
     #    unless it is written.
-    travelers = [replace(traveler, selling_minor=selling_each, cost_minor=listing_cost.amount_minor)
-                 for traveler in flight_holds._travelers(resolved, links)]
+    travelers = [replace(traveler, selling_minor=type_selling.get(passenger.type), cost_minor=type_cost[passenger.type].amount_minor
+                         if passenger.type in type_cost else None)
+                 for traveler, passenger in zip(flight_holds._travelers(resolved, links), request.passengers)]
     try:
         booking_id, reference = await run_in_threadpool(lambda: store.create_pending(
             provider=ticket.vendor, currency=currency,
-            selling_total_minor=selling_each * request.adults,
-            supplier_total_minor=listing_cost.amount_minor * request.adults,
-            supplier_response={"adults": request.adults, "hold_minutes": hold_minutes(provider) if provider else None,
+            selling_total_minor=selling_total,
+            supplier_total_minor=supplier_total,
+            supplier_response={"adults": request.adults, "children": request.children, "infants": request.infants,
+                               "prices_to_confirm": unpriced, "hold_minutes": hold_minutes(provider) if provider else None,
                                "ticket": {"id": str(request.ticket_id), "updated_at": ticket.updated_at, "ticket_type": ticket.ticket_type},
                                "source": source_record(ticket, None)},
             actor_user_id=viewer.user_id, customer=flight_holds._customer(resolved), travelers=travelers, itinerary=_itinerary(ticket),
@@ -705,9 +734,14 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     lead = f"{resolved.passengers[0].title or ''} {resolved.passengers[0].first_name or ''} {resolved.passengers[0].last_name or ''}".strip()
     document = flight_holds.customer_card_document(request.contact, resolved.passengers)  # the same rule as the Flights hold
     if request_only:  # a request: staff confirm the fare and hold it from the admin
+        note = "Website request: nothing is held at the supplier yet."
+        if request.children or request.infants:
+            note += (f" Includes {request.children} child{'ren' if request.children != 1 else ''} and {request.infants} "
+                     f"infant{'s' if request.infants != 1 else ''}: confirm their seats with the supplier.")
+        if unpriced:
+            note += f" No {' or '.join(unpriced)} price from the supplier: confirm it with the customer; it isn't in the total."
         await notifications.booking_event("booking_requested", reference=reference, passenger=lead, route=ticket.sector,
-                                          fare_minor=selling_each * request.adults, currency=currency, pnr=None, hold_expires_at=None,
-                                          note="Website request: nothing is held at the supplier yet.")
+                                          fare_minor=selling_total, currency=currency, pnr=None, hold_expires_at=None, note=note)
         await duplicate_bookings.flag(reference, flags, viewer=viewer, actor=viewer.user_id, passenger=lead)
         # B23: website customers are saved to (or matched with) Customers & Travelers too.
         await run_in_threadpool(flight_holds._save_people, resolved, reference, viewer.user_id, owner, links, document)
