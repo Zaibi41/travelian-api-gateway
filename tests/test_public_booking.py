@@ -32,6 +32,7 @@ def fresh_limits():
     public_booking.SEARCH_LIMIT._hits.clear()
     public_booking.BOOK_LIMIT._hits.clear()
     public_booking.PAY_LIMIT._hits.clear()
+    public_booking.VIEW_LIMIT._hits.clear()
     public_booking.CALENDAR_LIMIT._hits.clear()
     public_booking._cache = None
     yield
@@ -163,6 +164,15 @@ def test_price_in_body_is_refused():
 
 
 # ---------- guest access and payment results ----------
+
+def test_viewing_bookings_never_uses_up_the_payment_starts():
+    """12 Dec 2026: My Bookings reads every saved booking on each visit; those reads used the payment allowance and a
+    Bank Alfalah payment start then got 429. Views have their own allowance."""
+    with patch.object(public_booking.public_bookings, "guest_can_open", lambda reference, token: False):
+        codes = {client.get("/v1/public/bookings/TRV-GRP-NONE00", headers={"X-Booking-Token": "x" * 32}).status_code for _ in range(30)}
+    assert codes == {404}
+    assert not public_booking.PAY_LIMIT._hits and public_booking.VIEW_LIMIT._hits
+
 
 def test_booking_needs_its_token():
     with patch.object(public_booking.public_bookings, "guest_can_open", lambda reference, token: False):

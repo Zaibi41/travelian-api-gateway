@@ -42,7 +42,7 @@ def payfast_on():
 
 @pytest.fixture(autouse=True)
 def fresh_limits():
-    for limiter in (public_booking.SEARCH_LIMIT, public_booking.BOOK_LIMIT, public_booking.PAY_LIMIT, public_booking.CALENDAR_LIMIT):
+    for limiter in (public_booking.SEARCH_LIMIT, public_booking.BOOK_LIMIT, public_booking.PAY_LIMIT, public_booking.VIEW_LIMIT, public_booking.CALENDAR_LIMIT):
         limiter._hits.clear()
 
 

@@ -73,7 +73,10 @@ SEARCH_LIMIT = RateLimiter(30, 60)  # searches per IP per minute
 # time), so a page asking again while dates fill in doesn't use up the live-search allowance.
 CALENDAR_LIMIT = RateLimiter(120, 60)  # calendar reads per IP per minute
 BOOK_LIMIT = RateLimiter(5, 3600)  # bookings per IP per hour
-PAY_LIMIT = RateLimiter(20, 3600)  # payment starts and views per IP per hour
+PAY_LIMIT = RateLimiter(20, 3600)  # payment starts and returns per IP per hour
+# Reading a booking (its page, My Bookings' refresh of every saved booking, itinerary, voucher) has its own allowance, so
+# viewing bookings never uses up the payment starts (12 Dec 2026: My Bookings' reads blocked a Bank Alfalah payment).
+VIEW_LIMIT = RateLimiter(120, 3600)  # booking views per IP per hour
 QR_LIMIT = RateLimiter(30, 3600)  # QR downloads per IP per hour
 CONTACT_LIMIT = RateLimiter(5, 3600)  # gateway#114: Contact page messages per IP per hour
 DOCUMENTS_LIMIT = RateLimiter(20, 3600)  # checkout document checks per IP per hour (each new selection asks the supplier once)
