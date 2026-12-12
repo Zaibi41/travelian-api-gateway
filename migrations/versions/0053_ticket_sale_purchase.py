@@ -12,6 +12,9 @@ Additive; no existing figure changes.
 - Group ticket fields: airline, flight number, departure (date and time), final PNR, the ticket PDF (private S3 key).
 - ticket_sale_passengers: one row per passenger (name, ticket number, cost, sale price). The entry's cost and sale price
   are their totals, worked out by the gateway. Every existing entry gets one passenger row from its own figures.
+- ticket_pdf_uploads: each ticket PDF upload link the gateway signs, with the user it was signed for. A PDF can be
+  attached only by that user, within a day, and to one entry (claimed_sale_id); nobody can attach a key they didn't
+  upload themselves.
 """
 
 import sqlalchemy as sa
@@ -80,9 +83,18 @@ def upgrade() -> None:
     op.execute("INSERT INTO ticket_sale_passengers (id, sale_id, position, name, cost_minor, sale_minor)"
                " SELECT gen_random_uuid()::text, id, 1, passenger_name, cost_minor, sale_minor FROM ticket_sale_entries")
 
+    op.create_table(
+        "ticket_pdf_uploads",
+        sa.Column("asset_key", sa.String(300), primary_key=True),
+        sa.Column("user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("clock_timestamp()")),
+        sa.Column("claimed_sale_id", sa.String(36), sa.ForeignKey("ticket_sale_entries.id", ondelete="RESTRICT"), nullable=True),
+    )
+
 
 def downgrade() -> None:
     t = "ticket_sale_entries"
+    op.drop_table("ticket_pdf_uploads")
     op.drop_table("ticket_sale_passengers")
     op.drop_index("ix_tse_awaiting_final_pnr", table_name=t)
     op.execute("UPDATE ticket_sale_entries SET ticket_status = 'issued' WHERE ticket_status = 'awaiting_final_pnr'")
