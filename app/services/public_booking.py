@@ -32,7 +32,7 @@ from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
 from app.services import group_holds, notifications, suppliers
 from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_customers
-from app.services.group_ticketing_view import inventory_view
+from app.services.group_ticketing_view import Party, inventory_view
 from app.services import customer_emails
 from app.vendors.payments import alfalah, payfast
 
@@ -132,19 +132,22 @@ def payment_test_group(origin: str | None, destination: str | None, departure_da
     return {"id": "payment-test", "sector": ticket["sector"], "airline": "TEST", "tickets": [ticket]}
 
 
-async def search(origin: str | None, destination: str | None, departure_date, adults: int, *, payment_test: bool = False) -> dict:
+async def search(origin: str | None, destination: str | None, departure_date, adults: int, children: int = 0, infants: int = 0, *,
+                 payment_test: bool = False) -> dict:
     """payment_test: add the Rs 10 test fare (the route has checked PAYMENT_TEST_LISTING and that the caller is a Super Admin)."""
-    view = await _search(origin, destination, departure_date, adults)
-    if payment_test and adults == 1:
+    view = await _search(origin, destination, departure_date, adults, children, infants)
+    if payment_test and adults == 1 and not children and not infants:
         view = {**view, "data": [payment_test_group(origin, destination, departure_date), *view.get("data", [])]}
     return view
 
 
-async def _search(origin: str | None, destination: str | None, departure_date, adults: int) -> dict:
+async def _search(origin: str | None, destination: str | None, departure_date, adults: int, children: int = 0, infants: int = 0) -> dict:
     groups = await cached_inventory()
     if origin or destination or departure_date:
-        groups = filter_group_inventory(groups, origin=origin, destination=destination, departure_date=departure_date, adults=adults)
-    view = inventory_view(groups, NONE).model_dump(mode="json", exclude_none=True)
+        groups = filter_group_inventory(groups, origin=origin, destination=destination, departure_date=departure_date, adults=adults,
+                                        children=children, infants=infants)
+    party = Party(adults=adults, children=children, infants=infants)
+    view = inventory_view(groups, NONE, party=party).model_dump(mode="json", exclude_none=True)
     for group in view.get("data", []):
         for ticket in group.get("tickets", []):
             for field in STAFF_ONLY_TICKET_FIELDS:

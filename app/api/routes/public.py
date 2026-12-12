@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from fastapi import APIRouter, Header, Path, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.routes.site import Branding
 from app.schemas.flights import FlightSearchRequest
@@ -40,11 +40,22 @@ class PublicGroupSearch(BaseModel):
     destination: str | None = Field(None, min_length=3, max_length=3)
     departure_date: date | None = None
     adults: int = Field(1, ge=1, le=9)
+    # gateway#105: children and infants, priced only where the supplier prices them (otherwise only_adult_fares).
+    children: int = Field(0, ge=0, le=8)
+    infants: int = Field(0, ge=0, le=9)
 
     @field_validator("origin", "destination", mode="before")
     @classmethod
     def upper(cls, value):
         return value.strip().upper() or None if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def party_rules(self):
+        if self.infants > self.adults:
+            raise ValueError("at most one infant per adult")
+        if self.adults + self.children > 9:
+            raise ValueError("at most 9 adults and children together")
+        return self
 
 
 @router.post("/group-ticketing/search",
@@ -55,7 +66,8 @@ async def search_groups(body: PublicGroupSearch, request: Request):
         service.check_rate(service.SEARCH_LIMIT, _ip(request))
         # PAYMENT_TEST_LISTING: a signed-in Super Admin also sees the Rs 10 test fare. Everyone else: unchanged.
         payment_test = settings.payment_test_listing and await super_admin_or_none(request) is not None
-        return await service.search(body.origin, body.destination, body.departure_date, body.adults, payment_test=payment_test)
+        return await service.search(body.origin, body.destination, body.departure_date, body.adults, body.children, body.infants,
+                                    payment_test=payment_test)
     except service.PublicError as error:
         return _error(error)
 
