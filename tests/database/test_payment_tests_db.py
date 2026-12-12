@@ -1,20 +1,16 @@
-"""Rs 10 PayFast payment tests (app.db.payment_tests) against PostgreSQL: made by a Super Admin, paid through the real
-checkout code, recorded like any payment, and never sent to a supplier before or after payment."""
+"""Rs 10 payment tests (app.db.payment_tests: the PAYMENT_TEST_LISTING test fare's booking) against PostgreSQL: made by a
+Super Admin, paid through the real checkout code, recorded like any payment, and never sent to a supplier."""
 
 import asyncio
 import hashlib
 from unittest.mock import AsyncMock, patch
-from urllib.parse import parse_qs, urlparse
 
 import sqlalchemy as sa
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from app.api.routes import system_settings
 from app.core.config import settings
-from app.core.field_visibility import ALL, BackOfficeUser, require_super_admin
-from app.db import payment_tests
+from app.core.field_visibility import ALL, BackOfficeUser
+from app.db import payment_tests, public_bookings
 from app.services import public_booking
 from app.vendors.payments import payfast
 from tests.database.test_booking_people import ACTOR
@@ -28,14 +24,10 @@ def _user(connection, metadata):
 
 
 def _create(product="hotel"):
-    app = FastAPI()
-    app.include_router(system_settings.router, prefix="/v1")
-    app.dependency_overrides[require_super_admin] = lambda: ADMIN
-    response = TestClient(app).post("/v1/admin/system/payment-test", json={"product": product})
-    assert response.status_code == 201, response.text
-    body = response.json()
-    query = parse_qs(urlparse(body["pay_url"]).query)
-    return body, query["ref"][0], query["token"][0]
+    """As booking the test fare does (app.services.public_booking.book_payment_test)."""
+    token, token_hash = public_bookings.new_token()
+    reference = payment_tests.create(product, ADMIN.user_id, token_hash)
+    return {"amount_minor": payment_tests.AMOUNT_MINOR}, reference, token
 
 
 def _no_supplier():
@@ -49,7 +41,7 @@ def test_a_rs_10_test_is_paid_through_payfast_and_nothing_is_booked(database):
     connection, metadata, _ = database
     _user(connection, metadata)
     body, reference, token = _create("hotel")
-    assert body["amount_minor"] == 1000 and reference.startswith("TRV-T-") and body["pay_url"].startswith(f"{settings.public_site_url}/payment/test?")
+    assert body["amount_minor"] == 1000 and reference.startswith("TRV-T-")
     row = connection.execute(sa.text("SELECT product, provider_id, is_test, total_minor, channel, booking_status FROM bookings WHERE reference = :r"),
                              {"r": reference}).one()
     assert tuple(row) == ("hotel", "payment_test", True, 1000, "website", "held")
