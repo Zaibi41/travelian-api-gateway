@@ -6529,7 +6529,7 @@
         "properties": {
           "alfalah": {
             "default": false,
-            "description": "Card through Bank Alfalah (Alfa Payment Gateway).",
+            "description": "Card, Alfa Wallet or Alfalah account through Bank Alfalah (Alfa Payment Gateway).",
             "title": "Alfalah",
             "type": "boolean"
           },
@@ -13256,7 +13256,7 @@
         "properties": {
           "alfalah": {
             "default": false,
-            "description": "Card on Bank Alfalah's page (Alfa Payment Gateway): on production APG, or the sandbox with ALFALAH_ALLOW_SANDBOX (test money).",
+            "description": "Card, Alfa Wallet or Alfalah account on Bank Alfalah's page (Alfa Payment Gateway): on production APG, or the sandbox with ALFALAH_ALLOW_SANDBOX (test money).",
             "title": "Alfalah",
             "type": "boolean"
           },

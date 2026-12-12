@@ -41,7 +41,6 @@ HANDSHAKE_PATH = "/HS/HS/HS"
 CHECKOUT_PATH = "/SSO/SSO/SSO"
 STATUS_PATH = "/HS/api/IPN/OrderStatus"
 CHANNEL_PAGE_REDIRECTION = "1001"
-TRANSACTION_TYPE_CARD = "3"
 LABEL = "Bank Alfalah"
 #: The Merchant Portal Manual's payment statuses: Paid (authorized, to be processed), Initiated (in process, not
 #: completed), Failed (didn't go through) and Dropped (the customer ended the payment session before completing it).
@@ -195,13 +194,17 @@ class CheckoutForm:
 
 
 def checkout_form(*, auth_token: str, order_id: str, amount_minor: int, return_url: str) -> CheckoutForm:
-    """The form the customer's browser posts to APG's page (card payment)."""
+    """The form the customer's browser posts to APG's page.
+
+    TransactionTypeId is optional (APG Merchant Integration Guide v1.1) and left out, so APG's page offers every
+    method open to the store: card, Alfa Wallet and Alfalah bank account. Sending 3 would make it card only.
+    """
     c = _credentials()
     pairs = [
         ("ChannelId", CHANNEL_PAGE_REDIRECTION), ("Currency", "PKR"), ("IsBIN", "0"), ("ReturnURL", return_url),
         ("MerchantId", c["merchant_id"]), ("StoreId", c["store_id"]), ("MerchantHash", c["merchant_hash"]),
         ("MerchantUsername", c["username"]), ("MerchantPassword", c["password"]),
-        ("TransactionTypeId", TRANSACTION_TYPE_CARD), ("TransactionReferenceNumber", order_id),
+        ("TransactionReferenceNumber", order_id),
         ("TransactionAmount", amount_text(amount_minor)),
     ]
     fields = {"AuthToken": auth_token, "RequestHash": request_hash([*pairs, ("AuthToken", auth_token)]), **dict(pairs)}

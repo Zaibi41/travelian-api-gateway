@@ -311,7 +311,7 @@ def rupees(minor: int | None) -> str:
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
-METHOD_LABEL = {"bank_transfer": "Bank transfer", "jazzcash": "JazzCash", "1link": "1Link", "payfast": "Card (PayFast)", "alfalah": "Card (Bank Alfalah)"}
+METHOD_LABEL = {"bank_transfer": "Bank transfer", "jazzcash": "JazzCash", "1link": "1Link", "payfast": "Card (PayFast)", "alfalah": "Bank Alfalah"}
 STATUS_LABEL = {"awaiting_check": "Awaiting check", "confirmed": "Confirmed", "rejected": "Rejected"}
 
 
