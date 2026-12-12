@@ -188,7 +188,7 @@ def test_a_percentage_of_the_total_or_of_the_base_rounded_to_a_whole_rupee():
     on_base = pricing_rules.Adjust(((pct("sooperfare", 5, "base"), Decimal(1)),))
     assert on_total.minor(2_487_600) == -124_400              # 5% of Rs 24,876 = 1,243.80 -> Rs 1,244 off
     assert on_base.minor(2_487_600, 1_433_000) == 71_700      # 5% of the base Rs 14,330 = 716.50 -> Rs 717 (half up)
-    assert on_base.minor(2_487_600) == 124_400                # no base fare sent: the total is used
+    assert on_base.minor(2_487_600) == 0                      # no base fare sent: the rule adds nothing (travelian#300)
 
 
 def test_a_fixed_amount_is_the_same_whatever_the_price():
@@ -222,8 +222,9 @@ def test_percentage_rules_are_in_rupees_only(rules):
     assert pricing_rules.adjustment("kyte", None, "EK", "PKR", cost_minor=1_000_000) == 50_000
 
 
-def test_southair_percentage_on_the_base_fare_uses_the_total_and_matches_at_reprice(rules):
-    """Southair's search sends no base fare: a rule on the base fare is worked out on the total, the same at reprice."""
+def test_southair_percentage_on_the_base_fare_is_not_applied_without_a_base_fare(rules):
+    """Southair's search sends no base fare: a rule on the base fare adds nothing (never a percentage of the total or of
+    an estimated base, travelian#300), the same at reprice."""
     rules.append(pct("southair", -10, "base", airline="MM"))
     with patch.object(settings, "flight_markup_fixed_minor", 0):
         client = fake_client(search_data(total="28000.00"), search_data(total="28000.00"), fare_info={"FINAL_TOTAL": "56000.00"})
@@ -231,9 +232,11 @@ def test_southair_percentage_on_the_base_fare_uses_the_total_and_matches_at_repr
         fare = next(f for f in result["journeys"][0]["flights"] if f["flight_number"] == "MM112")["fares"][0]
         body = test.post("/v1/live-ticketing/flights/reprice", json={"search_id": result["search_id"], "fare_ids": [fare["id"]]})
         patcher.stop()
-    assert fare["selling_price"]["amount_minor"] == 2_520_000                              # Rs 28,000 - 10%
+    assert fare["selling_price"]["amount_minor"] == 2_800_000                              # Rs 28,000, no discount
+    assert "base_total" not in fare or fare["base_total"] is None                          # no split shown either
     assert body.status_code == 200, body.text
-    assert body.json()["selling_total"]["amount_minor"] == 2 * 2_520_000 and body.json()["price_changed"] is False
+    assert body.json()["selling_total"]["amount_minor"] == 2 * 2_800_000 and body.json()["price_changed"] is False
+    assert body.json().get("base_total") is None
 
 
 def _pa400(monkeypatch):
@@ -254,6 +257,22 @@ def _percent_off(monkeypatch, rules, basis):
     off_at_reprice = plain_reprice["selling_total"]["amount_minor"] - repriced.json()["selling_total"]["amount_minor"]
     assert off == off_at_reprice and repriced.json()["price_changed"] is False
     return off
+
+
+def test_sooperfare_base_fare_and_taxes_are_the_suppliers_at_search_and_at_reprice(monkeypatch, rules):
+    """travelian#300: the base fare shown is SooperFare's own (PA400: Rs 11,030), never an estimated share of the total;
+    taxes and fees are the rest of the selling total, so the lines add up. A rule on the base fare uses that base."""
+    rules.clear()
+    fare = _pa400(monkeypatch)
+    repriced = run_reprice(monkeypatch, "super_admin").json()
+    assert fare["base_total"]["amount_minor"] == 1_103_000
+    assert fare["base_total"]["amount_minor"] + fare["taxes_total"]["amount_minor"] == fare["total_price"]["amount_minor"]
+    assert repriced["base_total"]["amount_minor"] == 1_103_000
+    assert repriced["base_total"]["amount_minor"] + repriced["taxes_total"]["amount_minor"] == repriced["selling_total"]["amount_minor"]
+    rules.append(pct("sooperfare", -3, "base", source="PA"))
+    discounted = _pa400(monkeypatch)
+    assert discounted["base_total"]["amount_minor"] == 1_103_000                            # still the airline's base
+    assert fare["total_price"]["amount_minor"] - discounted["total_price"]["amount_minor"] == 33_100  # 3% of Rs 11,030 = 330.90 -> Rs 331
 
 
 def test_sooperfare_percentage_on_the_base_or_the_total_at_search_and_at_reprice(monkeypatch, rules):

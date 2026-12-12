@@ -131,9 +131,9 @@ def test_a_percentage_rule_on_the_base_or_the_total_is_saved_and_applied(db):
     assert base.status_code == 201, base.text
     saved = base.json()
     assert (saved["kind"], saved["percent_bp"], saved["basis"], saved["amount_minor"]) == ("percent", -500, "base", 0)
-    # 5% off: of the base fare when one is known, else of the total.
+    # 5% off the base fare when one is known; nothing without one (never of the total, travelian#300).
     assert pricing_rules.adjustment("sooperfare", "PK", "PK", "PKR", cost_minor=2_000_000, base_minor=1_000_000) == -50_000
-    assert pricing_rules.adjustment("sooperfare", "PK", "PK", "PKR", cost_minor=2_000_000) == -100_000
+    assert pricing_rules.adjustment("sooperfare", "PK", "PK", "PKR", cost_minor=2_000_000) == 0
 
     changed = client.put(f"{url}/{saved['id']}", json={"supplier": "sooperfare", "kind": "fixed", "amount_minor": 50_000, "basis": "base"})
     assert changed.status_code == 200 and (changed.json()["kind"], changed.json()["percent_bp"], changed.json()["basis"]) == ("fixed", None, "total")

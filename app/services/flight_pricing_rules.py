@@ -75,12 +75,14 @@ RUPEE_MINOR = 100
 
 
 def _rule_raw(rule: store.Rule, cost_minor: Decimal, base_minor: Decimal | None) -> Decimal:
-    """One rule's amount in minor units, not yet rounded: its fixed amount, or its percentage of the base fare (when
-    the rule is on the base fare and one is known) or of the total fare."""
+    """One rule's amount in minor units, not yet rounded: its fixed amount, or its percentage of the base fare or of
+    the total fare. A rule on the base fare is 0 when the supplier sent no base fare: never a percentage of the total
+    or of an estimated base (travelian#300)."""
     if rule.kind != "percent" or not rule.percent_bp:
         return Decimal(rule.amount_minor)
-    basis = base_minor if rule.basis == "base" and base_minor is not None else cost_minor
-    return basis * rule.percent_bp / 10_000
+    if rule.basis == "base":
+        return base_minor * rule.percent_bp / 10_000 if base_minor is not None else Decimal(0)
+    return cost_minor * rule.percent_bp / 10_000
 
 
 @dataclass(frozen=True)

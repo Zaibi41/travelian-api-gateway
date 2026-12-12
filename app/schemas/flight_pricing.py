@@ -28,7 +28,7 @@ class FlightSupplier(BaseModel):
                     "KYTE_PUBLIC_ENABLED); not_configured: no credentials on this server, so its rules apply to nothing yet.")
     sources: list[SupplierSource] = Field([], description="SooperFare only: the sources a rule can be limited to.")
     base_fare: bool = Field(False, description="Whether its fares come with a base fare. A percentage rule on the base fare "
-                                               "uses the total fare for a supplier that sends none.")
+                                               "adds nothing for a supplier that sends none.")
 
 
 class FlightSupplierList(BaseModel):
@@ -47,7 +47,7 @@ class FlightPricingRuleInput(BaseModel):
     percent_bp: int | None = Field(None, description="kind percent: hundredths of a percent per passenger (250 = 2.5%), at most "
                                                      "5000 either way; negative takes it off.")
     basis: Basis = Field("total", description="What a percentage is taken from: total (the supplier's total fare) or base (its "
-                                              "base fare, flights only; the total when the supplier sends no base fare). Always total for a fixed amount.")
+                                              "base fare, flights only; the rule adds nothing when the supplier sends no base fare). Always total for a fixed amount.")
     active: bool = True
 
 

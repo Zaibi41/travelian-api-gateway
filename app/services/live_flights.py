@@ -150,7 +150,8 @@ def _whole_rupees_up(minor: Decimal | int) -> int:
 
 def rule_minor(adjust: "int | pricing_rules.Adjust", cost_minor: int, base_minor: int | None = None) -> int:
     """The pricing rule's amount per passenger: a fixed amount as given, or the rules (app.services.flight_pricing_rules)
-    worked out on this supplier price and base fare (None: the supplier sent no base fare, so the total is used)."""
+    worked out on this supplier price and base fare (None: the supplier sent no base fare, so a rule on the base fare
+    doesn't apply; travelian#300)."""
     return adjust.minor(cost_minor, base_minor) if isinstance(adjust, pricing_rules.Adjust) else adjust
 
 
@@ -225,13 +226,29 @@ def selling_by_type(counts: list[tuple[str, int]], cost_each: dict[str, int], ad
     return rows or None
 
 
-def _set_total(view: FareView, rows: list[tuple[str, int, int]] | None, currency: str) -> None:
-    """The fare's total for all travelers (travelian#113), so no page multiplies a per-adult price."""
+def base_split(rows: list[tuple[str, int, int]], base_each: dict[str, int] | None, currency: str) -> tuple[FlightMoney, FlightMoney] | None:
+    """The airline's base fare for all travelers and the rest of the total (taxes and fees), only when the supplier sent
+    a base fare for every type priced (travelian#300). Never estimated: None means show the total only."""
+    if not rows or not base_each or any(kind not in base_each for kind, _, _ in rows):
+        return None
+    base = sum(number * base_each[kind] for kind, number, _ in rows)
+    total = sum(number * each for _, number, each in rows)
+    if not 0 < base <= total:
+        return None
+    return FlightMoney(amount_minor=base, currency=currency), FlightMoney(amount_minor=total - base, currency=currency)
+
+
+def _set_total(view: FareView, rows: list[tuple[str, int, int]] | None, currency: str, base_each: dict[str, int] | None = None) -> None:
+    """The fare's total for all travelers (travelian#113), so no page multiplies a per-adult price, and its base fare /
+    taxes split when the supplier sent the base fare (travelian#300)."""
     if not rows:
         return
     view.total_price = FlightMoney(amount_minor=sum(number * each for _, number, each in rows), currency=currency)
     view.passenger_prices = [PassengerPrice(type=kind, count=number, selling_each=FlightMoney(amount_minor=each, currency=currency))  # type: ignore[arg-type]
                              for kind, number, each in rows]
+    split = base_split(rows, base_each, currency)
+    if split:
+        view.base_total, view.taxes_total = split
 
 
 def southair_cost_each(fare: normalize.Fare, currency: str) -> dict[str, int]:
@@ -472,8 +489,9 @@ def _sf_fare_view(fare_id: str, fare: sf_normalize.Fare, viewer: BackOfficeUser,
         selling = sell(each, adjust, fare.adult_base_each_minor)
         if selling is not None:
             view.selling_price = FlightMoney(amount_minor=selling + sf_search_share(adults), currency=fare.currency)
-            _set_total(view, selling_by_type(counts, sooperfare_cost_each(fare, counts), sf_search_share(adults), adjust,
-                                             sooperfare_base_each(fare, counts)), fare.currency)
+            bases = sooperfare_base_each(fare, counts)
+            _set_total(view, selling_by_type(counts, sooperfare_cost_each(fare, counts), sf_search_share(adults), adjust, bases),
+                       fare.currency, bases)
         if viewer.visibility.cost_and_margin:
             view.supplier_cost = FlightMoney(amount_minor=each, currency=fare.currency)
     if viewer.visibility.supplier_names:
@@ -564,7 +582,7 @@ def _combinations(flights: list[sf_normalize.Flight]) -> list[list[sf_normalize.
 
 
 def summed_base(bases: list[int | None]) -> int | None:
-    """The fares' base fares added up; None when any is unknown (a rule on the base fare then uses the total)."""
+    """The fares' base fares added up; None when any is unknown (a rule on the base fare then doesn't apply)."""
     return None if not bases or any(base is None for base in bases) else sum(bases)  # type: ignore[misc]
 
 
@@ -609,7 +627,7 @@ def _itinerary_fare(refs: list[FareRef], fares: list[sf_normalize.Fare], fare_id
         if all(kinds <= set(costs) for costs in per_leg):
             summed = {kind: sum(costs[kind] for costs in per_leg) for kind in kinds}
             bases = {kind: sum(base[kind] for base in bases_per_leg) for kind in kinds if all(kind in base for base in bases_per_leg)}
-            _set_total(view, selling_by_type(counts, summed, share, adjust, bases), currency)  # type: ignore[arg-type]
+            _set_total(view, selling_by_type(counts, summed, share, adjust, bases), currency, bases)  # type: ignore[arg-type]
         # Each flight's part of the price, so a page can show a fare per direction (LHE-KHI on its own).
         adults = _leg_parts(view.selling_price.amount_minor, [_with_percent_markup(fare.adult_each_minor or 0) for fare in fares[1:]])
         totals = None
@@ -1413,6 +1431,8 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         old_total=FlightMoney(amount_minor=old_total, currency=currency) if old_total is not None else None,
         passengers=[PassengerPrice(type=kind, count=number, selling_each=FlightMoney(amount_minor=selling, currency=currency)) for kind, number, _, selling in passengers],
         price_changed=price_changed, booking_enabled=can_book(viewer, provider) and not restricted,
+        **dict(zip(("base_total", "taxes_total"), base_split([(kind, number, selling) for kind, number, _, selling in passengers],
+                                                            base_each, currency) or ())),
         booking_mode="request" if restricted or provider == HITIT or (provider == KYTE and not can_book(viewer, KYTE)) else "hold",
     )
     old_each = (sell(sum(to_minor(r.adult_total.value) for r in wanted), adjust,  # type: ignore[union-attr]
