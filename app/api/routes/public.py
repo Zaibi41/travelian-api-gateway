@@ -14,8 +14,14 @@ from fastapi import APIRouter, Header, Path, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.api.routes.site import Branding
 from app.schemas.flights import FlightSearchRequest
+from app.schemas.hotels import DestinationSuggestRequest, HotelSearchRequest
+from app.services.hotel_bookings import HotelBookRequest, HotelPriceCheckRequest
 from app.schemas.live_flights import RequiredDocument
+from app.core.config import settings
+from app.db import payment_tests
+from app.core.field_visibility import super_admin_or_none
 from app.services import public_booking as service
 
 router = APIRouter(prefix="/public", tags=["public website"])
@@ -58,7 +64,10 @@ async def search_groups(body: PublicGroupSearch, request: Request):
     """Group fares with selling prices only. Leave all of origin, destination and date out for everything."""
     try:
         service.check_rate(service.SEARCH_LIMIT, _ip(request))
-        return await service.search(body.origin, body.destination, body.departure_date, body.adults, body.children, body.infants)
+        # PAYMENT_TEST_LISTING: a signed-in Super Admin also sees the Rs 10 test fare. Everyone else: unchanged.
+        payment_test = settings.payment_test_listing and await super_admin_or_none(request) is not None
+        return await service.search(body.origin, body.destination, body.departure_date, body.adults, body.children, body.infants,
+                                    payment_test=payment_test)
     except service.PublicError as error:
         return _error(error)
 
@@ -131,6 +140,11 @@ async def book_group(body: service.PublicGroupBookingRequest, request: Request):
     """Book as a guest. With live booking on, seats are held at the supplier; otherwise a request is saved for staff."""
     try:
         service.check_rate(service.BOOK_LIMIT, _ip(request))
+        if body.ticket_id == payment_tests.LISTING_TICKET_ID:
+            viewer = await super_admin_or_none(request) if settings.payment_test_listing else None
+            if viewer is None:
+                raise service.PublicError(409, "This fare is no longer available. Search again.", "fare_changed")
+            return await service.book_payment_test(body, viewer.user_id)
         return await service.book_group(body)
     except service.PublicError as error:
         return _error(error)
@@ -154,7 +168,7 @@ async def request_flight(body: service.PublicFlightRequest, request: Request):
 
 class FlightPaymentQuery(BaseModel):
     search_id: str = Field(min_length=8, max_length=64)
-    fare_ids: list[str] = Field(min_length=1, max_length=2)
+    fare_ids: list[str] = Field(min_length=1, max_length=4)
 
 
 @router.post("/flights/payment-options", response_model=service.FlightPaymentOptions,
@@ -215,7 +229,7 @@ async def booking_by_link(token: Annotated[str, Path(min_length=8, max_length=10
 @router.get("/bookings/{reference}", response_model=service.PublicBookingView, response_model_exclude_none=True)
 async def get_booking(reference: str, token: Token, request: Request):
     try:
-        service.check_rate(service.PAY_LIMIT, _ip(request))
+        service.check_rate(service.VIEW_LIMIT, _ip(request))
         return await service.open_booking(reference, token)
     except service.PublicError as error:
         return _error(error)
@@ -244,14 +258,20 @@ async def payment_qr(request: Request, account_id: Annotated[str, Path(max_lengt
 
 class SiteConfig(BaseModel):
     umrah_enabled: bool = Field(description="Show Umrah anywhere on the site (D39). Off: every Umrah entry point and URL is hidden.")
+    branding: Branding | None = None
 
 
-@router.get("/site-config", response_model=SiteConfig)
+@router.get("/site-config", response_model=SiteConfig, response_model_exclude_none=True)
 async def site_config() -> SiteConfig:
     """Switches the website reads at load time, so they change with a server setting and no rebuild."""
+    from app.api.routes import site
     from app.core.config import settings
 
-    return SiteConfig(umrah_enabled=settings.umrah_enabled)
+    try:
+        current = await run_in_threadpool(site.branding)
+    except Exception:  # noqa: BLE001 - branding is optional: the website then shows its built-in logo and contact details
+        current = None
+    return SiteConfig(umrah_enabled=settings.umrah_enabled, branding=current)
 
 
 @router.post("/bookings/{reference}/payments/jazzcash", include_in_schema=False)
@@ -331,7 +351,8 @@ async def payfast_notify(request: Request):
 
 class ReturnResult(BaseModel):
     reference: str | None = None
-    result: str = Field(description="paid, failed, already_paid, already_failed, amount_mismatch, unknown_basket or not_verified.")
+    result: str = Field(description="paid, failed, already_paid, already_failed, amount_mismatch, unknown_basket, not_verified, "
+                                    "or not_paid (Bank Alfalah: the order isn't paid, yet).")
 
 
 @router.post("/payments/payfast/return", response_model=ReturnResult)
@@ -342,6 +363,38 @@ async def payfast_return(request: Request):
     except service.PublicError as error:
         return _error(error)
     outcome = await service.payfast_result(await _params(request), source="return")
+    if outcome is None:
+        return ReturnResult(result="not_verified")
+    return ReturnResult(reference=outcome.reference or None, result=outcome.status)
+
+
+@router.post("/bookings/{reference}/payments/alfalah", response_model=service.CheckoutView)
+async def start_alfalah(reference: str, token: Token, request: Request):
+    """The Bank Alfalah (Alfa Payment Gateway) checkout form for the amount due. The browser posts `fields` to `action`."""
+    try:
+        service.check_rate(service.PAY_LIMIT, _ip(request))
+        return await service.start_alfalah_payment(reference, token)
+    except service.PublicError as error:
+        return _error(error)
+
+
+@router.api_route("/payments/alfalah/notify", methods=["GET", "POST"], include_in_schema=False)
+async def alfalah_notify(request: Request):
+    """Bank Alfalah's listener call (url=…/OrderStatus/{merchant}/{store}/{order}). Only the order id is taken from it; the
+    gateway then asks APG itself for that order's status."""
+    outcome = await service.alfalah_result(await _params(request), source="notification")
+    return JSONResponse({"status": "ok" if outcome else "ignored"})
+
+
+@router.post("/payments/alfalah/return", response_model=ReturnResult)
+async def alfalah_return(request: Request):
+    """The website forwards what APG sent the customer back with (the order id "O", in the query or the path). The gateway
+    asks APG for that order's status; nothing the browser sends is trusted as a payment."""
+    try:
+        service.check_rate(service.PAY_LIMIT, _ip(request))
+    except service.PublicError as error:
+        return _error(error)
+    outcome = await service.alfalah_result(await _params(request), source="return")
     if outcome is None:
         return ReturnResult(result="not_verified")
     return ReturnResult(reference=outcome.reference or None, result=outcome.status)
@@ -358,3 +411,218 @@ async def card_fee_quote(body: CardFeeQuery):
     charged is worked out again by the gateway from the booking when payment starts (travelian#74)."""
     view = await run_in_threadpool(service.card_fee_for, body.amount_minor, body.product, "PKR")
     return view if view is not None else Response(status_code=204)
+
+
+# ---------- Contact page (gateway#114) ----------
+
+_PHONE = r"^\+?[0-9][0-9 ()-]{6,19}$"
+
+
+class ContactMessage(BaseModel):
+    """A message from the Contact page. Name and message are required, and an email or a mobile number to reply to.
+    `website` is a hidden field people never fill in: when it has a value the message is treated as spam (accepted, not kept)."""
+
+    name: str = Field(min_length=2, max_length=80)
+    email: str | None = Field(None, max_length=120, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+    phone: str | None = Field(None, max_length=20, pattern=_PHONE)
+    message: str = Field(min_length=10, max_length=2000)
+    website: str | None = Field(None, max_length=200, description="Leave empty (spam trap).")
+
+    @field_validator("name", "message", "email", "phone", "website", mode="before")
+    @classmethod
+    def strip(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+
+class ContactReceived(BaseModel):
+    message: str
+
+
+@router.post("/contact", response_model=ContactReceived, status_code=202,
+             responses={422: {"description": "Missing or invalid fields."}, 429: {"description": "Too many messages."},
+                        503: {"description": "It couldn't be sent; nothing was saved."}})
+async def contact(body: ContactMessage, request: Request):
+    """gateway#114: send a message to the Travelian team (stored in the admin under Notifications and emailed to the team
+    when email is set up). At most 5 per hour from one address. Never logs the message."""
+    from app.services import notifications
+
+    if not body.email and not body.phone:
+        return JSONResponse({"detail": "Add an email address or a mobile number so we can reply.", "code": "contact_required"}, status_code=422)
+    try:
+        service.check_rate(service.CONTACT_LIMIT, _ip(request))
+    except service.PublicError as error:
+        return _error(error)
+    if not body.website:  # a filled spam trap is answered the same way, and nothing is kept
+        try:
+            await notifications.contact_message(name=body.name, email=body.email, phone=body.phone, message=body.message)
+        except Exception:  # noqa: BLE001 - stored nowhere: the sender is told to try again or use WhatsApp
+            return JSONResponse({"detail": "Your message couldn't be sent right now. Please try again, or message us on WhatsApp.",
+                                 "code": "not_sent"}, status_code=503)
+    return ContactReceived(message="Thanks, your message has been sent. Our team will reply within working hours (Mon–Sat, 9 AM – 6 PM PKT).")
+
+
+# ---------- hotels (gateway#97) ----------
+
+class PublicHotelLookup(BaseModel):
+    search_id: str = Field(min_length=8, max_length=64)
+    hotel_id: str = Field(min_length=8, max_length=64)
+
+
+def _hotel_error(error) -> JSONResponse:
+    return JSONResponse({"detail": error.message, "code": error.code}, status_code=error.status)
+
+
+def _rupee_only(view):
+    """The website sells hotels in Rs only: rates still in another currency (no USD rate in Settings) are left out."""
+    for hotel in view.hotels:
+        hotel.rates = [rate for rate in hotel.rates if rate.bookable]
+    view.hotels = [hotel for hotel in view.hotels if hotel.rates]
+    return view
+
+
+@router.post("/hotels/destinations", responses={429: {"description": "Too many searches."}})
+async def hotel_destinations(body: DestinationSuggestRequest, request: Request):
+    """Cities, regions and hotels matching the text, for the website's Destination field."""
+    from fastapi import HTTPException
+
+    from app.services import hotel_search
+
+    try:
+        service.check_rate(service.SEARCH_LIMIT, _ip(request))
+        return await hotel_search.suggest(body.query)
+    except service.PublicError as error:
+        return _error(error)
+    except HTTPException as error:
+        return JSONResponse({"detail": error.detail, "code": "unavailable"}, status_code=error.status_code)
+
+
+@router.post("/hotels/search", responses={429: {"description": "Too many searches."}})
+async def search_hotels(body: HotelSearchRequest, request: Request):
+    """Hotels with their rooms in Rs, cheapest first. Never the supplier's name, cost or IDs. Room IDs stay valid for
+    15 minutes (search again after)."""
+    from fastapi import HTTPException
+
+    from app.services import hotel_search
+
+    try:
+        service.check_rate(service.SEARCH_LIMIT, _ip(request))
+        view = await hotel_search.search(body, service.WEBSITE_SEARCH_VIEWER)
+    except service.PublicError as error:
+        return _error(error)
+    except HTTPException as error:
+        return JSONResponse({"detail": error.detail, "code": "invalid_destination"}, status_code=error.status_code)
+    return _rupee_only(view).model_dump(mode="json", exclude_none=True, exclude={"providers"})
+
+
+@router.post("/hotels/hotel", responses={404: {"description": "The search expired."}})
+async def hotel_rooms(body: PublicHotelLookup, request: Request):
+    """One hotel from a website search, with its rooms (the hotel page)."""
+    from app.services import hotel_search
+
+    try:
+        service.check_rate(service.SEARCH_LIMIT, _ip(request))
+    except service.PublicError as error:
+        return _error(error)
+    session = hotel_search.get_session(body.search_id, service.WEBSITE_SEARCH_VIEWER.user_id)
+    hotel = session.views.get(body.hotel_id) if session else None
+    rates = [rate for rate in (hotel.rates if hotel else []) if rate.bookable]
+    if hotel is None or not rates:
+        return _error(service.PublicError(404, "This search has expired. Search again.", "search_expired"))
+    return {**hotel.model_copy(update={"rates": rates}).model_dump(mode="json", exclude_none=True, exclude={"source"}),
+            "check_in": session.request.check_in.isoformat(), "check_out": session.request.check_out.isoformat(),
+            "rooms": [{"adults": r.adults, "children_ages": list(r.children_ages)} for r in session.request.rooms],
+            "expires_at": hotel_search.datetime.fromtimestamp(session.expires_at, hotel_search.timezone.utc).isoformat()}
+
+
+@router.post("/hotels/price-check", responses={404: {"description": "Search expired."}, 409: {"description": "Room gone."}})
+async def hotel_price_check(body: HotelPriceCheckRequest, request: Request):
+    """The room's final price before the guest's details (the hotel's own price check). Valid for 30 minutes."""
+    from app.services import hotel_bookings
+
+    try:
+        service.check_rate(service.SEARCH_LIMIT, _ip(request))
+        view = await hotel_bookings.price_check(body, service.WEBSITE_SEARCH_VIEWER)
+    except service.PublicError as error:
+        return _error(error)
+    except hotel_bookings.HotelBookingError as error:
+        return _hotel_error(error)
+    return view.model_dump(mode="json", exclude_none=True, exclude={"supplier_cost", "booking_enabled"}) | {
+        "pay_online": hotel_bookings.public_card_on(view.quote_id) and service.card_allowed(None) and await service.payfast_on()}
+
+
+@router.post("/hotels/bookings", response_model=service.PublicBookingCreated, status_code=201,
+             responses={404: {"description": "Price check expired."}, 409: {"description": "Price changed."},
+                        422: {"description": "Check the details."}, 429: {"description": "Too many bookings."}})
+async def book_hotel(body: HotelBookRequest, request: Request):
+    """Book as a guest. With online payment on, the booking waits for the card payment and the stay is booked only after
+    it is verified; otherwise a request is saved and Travelian's team confirms the room and payment."""
+    from app.db import public_bookings
+    from app.services import hotel_bookings
+
+    try:
+        service.check_rate(service.BOOK_LIMIT, _ip(request))
+        card = service.card_allowed(None) and await service.payfast_on()
+        reference, _status = await hotel_bookings.website_book(body, service.WEBSITE_SEARCH_VIEWER, card)
+    except service.PublicError as error:
+        return _error(error)
+    except hotel_bookings.HotelBookingError as error:
+        return _hotel_error(error)
+    token, token_hash = public_bookings.new_token()
+    await run_in_threadpool(public_bookings.mark_website_reference, reference, token_hash)
+    return service.PublicBookingCreated(reference=reference, access_token=token, booking=await service.booking_view(reference))
+
+
+@router.get("/bookings/{reference}/itinerary.pdf", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}, 404: {"description": "Not a flight or group booking."},
+                       503: {"description": "Booking details are not available."}})
+async def itinerary(reference: str, token: Token, request: Request):
+    """The guest's flight or group booking as the admin's itinerary PDF (app/services/itinerary_pdf.py), with the selling
+    price only. The airline PNR and ticket numbers only once issued (group: the final PNR once ticketed), as on the
+    booking page; never a supplier name, cost or supplier PNR."""
+    import re
+
+    from app.db import booking_people, bookings as booking_store, payment_tests
+    from app.services import itinerary_pdf
+
+    try:
+        service.check_rate(service.VIEW_LIMIT, _ip(request))
+        view = await service.open_booking(reference, token)
+        booking = await run_in_threadpool(booking_store.read_booking, reference)
+        if booking is None or booking.product not in ("flight", "group") or booking.provider == payment_tests.PROVIDER:
+            raise service.PublicError(404, "Booking not found.", "not_found")
+        people = await run_in_threadpool(booking_people.read, reference)
+    except service.PublicError as error:
+        return _error(error)
+    except booking_store.BookingsUnavailable:
+        return _error(service.PublicError(503, "Booking details are not available right now.", "unavailable"))
+    issued = view.status == "issued"
+    pnr = (booking.final_pnr if booking.product == "group" else (booking.final_pnr or booking.pnr)) if issued else None
+    document = itinerary_pdf.document_for(booking, people, pnr=pnr, ticket_numbers=issued)
+    content = await run_in_threadpool(itinerary_pdf.render, document, service._now())
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", reference)
+    return Response(content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-itinerary.pdf"', "Cache-Control": "no-store"})
+
+
+@router.get("/bookings/{reference}/hotel-voucher", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}, 404: {"description": "Not a confirmed hotel booking."}})
+async def hotel_voucher(reference: str, token: Token, request: Request):
+    """The hotel voucher of the guest's confirmed booking."""
+    import re
+
+    from app.services import hotel_bookings
+
+    try:
+        service.check_rate(service.VIEW_LIMIT, _ip(request))
+        view = await service.open_booking(reference, token)
+        if view.product != "hotel":
+            raise service.PublicError(404, "Booking not found.", "not_found")
+        document = await hotel_bookings.voucher(reference)
+    except service.PublicError as error:
+        return _error(error)
+    except hotel_bookings.HotelBookingError as error:
+        return _hotel_error(error)
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", reference)
+    return Response(document.content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-hotel-voucher.pdf"', "Cache-Control": "no-store"})
+

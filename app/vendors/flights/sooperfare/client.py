@@ -12,6 +12,7 @@ for the request formats, and responses read live from the gateway's static IP on
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -67,14 +68,18 @@ TRAVELER_TYPES = (("adult", "adults"), ("child", "children"), ("infant", "infant
 
 
 def search_body(*, origin: str, destination: str, departure: date, return_date: date | None, adults: int, children: int,
-                infants: int, cabin: str, provider: str | None = None) -> dict[str, Any]:
+                infants: int, cabin: str, provider: str | None = None, trip: list[tuple[str, str, date]] | None = None) -> dict[str, Any]:
+    """trip: multi-city, every flight (origin, destination, date) in order; SooperFare's trip_type "multi_city" (read live
+    8 December 2026: each option then holds one flight per leg, in order)."""
     legs = [{"from": origin, "to": destination, "date": departure.isoformat(), "return": None}]
-    if return_date:
+    if trip:
+        legs = [{"from": a, "to": b, "date": day.isoformat(), "return": None} for a, b, day in trip]
+    elif return_date:
         legs.append({"from": destination, "to": origin, "date": return_date.isoformat(), "return": None})
     counts = {"adults": adults, "children": children, "infants": infants}
     body: dict[str, Any] = {
         "flexible_dates": False,
-        "trip_type": "return" if return_date else "one_way",
+        "trip_type": "multi_city" if trip else "return" if return_date else "one_way",
         "cabin_class": cabin,
         "legs": legs,
         "travelers": [{"type": kind, "qty": counts[key]} for kind, key in TRAVELER_TYPES],
@@ -142,6 +147,36 @@ class SooperfareClient:
             raise SooperfareError("refused", message or "The flight supplier refused the request.", status=response.status_code)
         return data
 
+    async def raw(self, method: str, path: str, body: Any, *, query: dict[str, str] | None = None,
+                  headers: dict[str, str] | None = None, retry_login: bool = True) -> tuple[int, Any]:
+        """Raw supplier console: send one call as given and return SooperFare's status and body unchanged.
+
+        Unlike _send, a refusal ("status": false or 4xx) is returned, not raised. Only transport failures raise.
+        A 401 renews the login and retries once, unless retry_login is False (calls that change bookings).
+        """
+        sent = {"Accept": "application/json", "Content-Type": "application/json", **(headers or {}),
+                "X-SF-Authorization": await self._token()}
+        client, own = await self._client()
+        try:
+            response = await client.request(method, self._base + path, params=query or None,
+                                            content=None if body is None else json.dumps(body), headers=sent)
+        except httpx.TimeoutException:
+            raise SooperfareError("timeout", "The flight supplier took too long to answer.") from None
+        except httpx.HTTPError as error:
+            logger.warning("SooperFare request failed", extra={"path": path, "error_type": type(error).__name__})
+            raise SooperfareError("unreachable") from None
+        finally:
+            if own:
+                await client.aclose()
+        if response.status_code == 401 and retry_login:
+            global _session
+            _session = None
+            return await self.raw(method, path, body, query=query, headers=headers, retry_login=False)
+        try:
+            return response.status_code, response.json()
+        except ValueError:
+            return response.status_code, {"non_json_body": response.text[:20000]}
+
     # ---------- read-only ----------
 
     async def availability(self, **search: Any) -> list[str]:
@@ -151,6 +186,10 @@ class SooperfareClient:
 
     async def search(self, *, provider: str, **search: Any) -> dict[str, Any]:
         return await self._send("POST", "/v1/airline/search", search_body(provider=provider, **search))
+
+    async def fares(self, search_ref_id: str, leg_ref_id: str) -> dict[str, Any]:
+        """Fares On Request: the fares of one option whose search answer says fares_on_request."""
+        return await self._send("POST", "/v1/airline/fares", {"ref_id": search_ref_id, "legs": [{"ref_id": leg_ref_id}]})
 
     async def quote(self, search_ref_id: str, selections: list[tuple[str, str, str]]) -> dict[str, Any]:
         """selections: (leg ref_id, flight ref_id, fare ref_id), one per flight (outbound, then return)."""

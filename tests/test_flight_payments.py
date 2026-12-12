@@ -42,7 +42,7 @@ def payfast_on():
 
 @pytest.fixture(autouse=True)
 def fresh_limits():
-    for limiter in (public_booking.SEARCH_LIMIT, public_booking.BOOK_LIMIT, public_booking.PAY_LIMIT, public_booking.CALENDAR_LIMIT):
+    for limiter in (public_booking.SEARCH_LIMIT, public_booking.BOOK_LIMIT, public_booking.PAY_LIMIT, public_booking.VIEW_LIMIT, public_booking.CALENDAR_LIMIT):
         limiter._hits.clear()
 
 
@@ -127,13 +127,17 @@ def test_only_payfast_result_reaches_automatic_issuance():
     callers = []
     for path in pathlib.Path("app").rglob("*.py"):
         text = path.read_text()
-        if "after_verified_card_payment" in text and path.name != "flight_payments.py":
+        if "after_verified_card_payment" in text and path.name not in ("flight_payments.py", "hotel_bookings.py"):  # where they are defined
             callers.append(str(path))
     assert callers == ["app/services/public_booking.py"]
     source = inspect.getsource(public_booking.payfast_result)
     assert "payfast.verify(params)" in source and source.index("payfast.verify(params)") < source.index("start_after_verified_card_payment")
     assert "after_verified_card_payment" not in inspect.getsource(public_booking.request_flight)
     assert "after_verified_card_payment" not in inspect.getsource(public_booking._hold_flight)
+    # Hotels (gateway#97): the stay is booked only from a verified PayFast / Bank Alfalah result too.
+    alfalah = inspect.getsource(public_booking.alfalah_result)
+    assert "alfalah.order_status(order_id)" in alfalah and alfalah.index("alfalah.order_status(order_id)") < alfalah.index("hotel_bookings.start_after")
+    assert source.index("payfast.verify(params)") < source.index("hotel_bookings.start_after")
 
 
 # ---------- after a verified card payment ----------
@@ -191,6 +195,15 @@ def test_sooperfare_is_never_issued_from_travelian_even_with_its_flag_on():
     assert result == "needs_staff"
     issue.assert_not_awaited()
     assert [kind for kind, _ in alerts] == ["needs_staff"] and "never automatically" in alerts[0][1]
+
+
+def test_sandbox_money_is_never_sent_for_ticketing():
+    """A booking paid on the Bank Alfalah sandbox (test money) goes to staff, never to the supplier, even with ticketing on."""
+    target = issuance_store.Target(**{**_target().__dict__, "test_money": True})
+    result, issue, alerts = _after(target)
+    assert result == "needs_staff"
+    issue.assert_not_awaited()
+    assert [kind for kind, _ in alerts] == ["needs_staff"] and "sandbox" in alerts[0][1]
 
 
 def test_payment_after_the_hold_ended_is_never_sent_for_ticketing():
@@ -260,8 +273,11 @@ def test_paid_flight_shows_in_progress_when_the_gateway_issues_and_pending_when_
 def test_card_payment_is_offered_only_on_a_live_hold_with_time_left(payfast_on):
     now = datetime.now(timezone.utc)
     assert public_booking.flight_can_pay(_row(), now)
+    # The supplier's expiry, as it is: payable with any time left (owner, 12 Dec 2026: no margin of Travelian's).
+    assert public_booking.flight_can_pay(_row(hold_expires_at=now + timedelta(minutes=10)), now)
+    assert public_booking.flight_can_pay(_row(hold_expires_at=now + timedelta(seconds=30)), now)
     for row in (_row(booking_status="requested", pnr=None), _row(payment_status="paid"), _row(issuance_status="processing"),
-                _row(hold_expires_at=now + timedelta(minutes=10)), _row(hold_expires_at=None), _row(product="group")):
+                _row(hold_expires_at=now), _row(hold_expires_at=now - timedelta(seconds=1)), _row(hold_expires_at=None), _row(product="group")):
         assert not public_booking.flight_can_pay(row, now), row
     with patch.object(settings, "payfast_merchant_id", None):
         assert not public_booking.flight_can_pay(_row(), now)
@@ -377,8 +393,9 @@ def test_payment_options_offer_card_for_sooperfare_fares():
         with patch.object(settings, "public_flight_booking_enabled", False):
             off = client.post("/v1/public/flights/payment-options", json={"search_id": results["search_id"], "fare_ids": [fare_id]})
         expired = client.post("/v1/public/flights/payment-options", json={"search_id": "no-such-search", "fare_ids": [fare_id]})
-    assert options.json() == {"held": True, "card": True, "bank_transfer": True, "jazzcash": False}
-    assert off.json() == {"held": False, "card": False, "bank_transfer": False, "jazzcash": False}
+    # alfalah: Bank Alfalah card (not configured here).
+    assert options.json() == {"held": True, "card": True, "alfalah": False, "bank_transfer": True, "jazzcash": False}
+    assert off.json() == {"held": False, "card": False, "alfalah": False, "bank_transfer": False, "jazzcash": False}
     assert expired.status_code == 404
     assert "sooperfare" not in options.text.lower()
 

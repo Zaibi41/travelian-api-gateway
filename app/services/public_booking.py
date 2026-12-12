@@ -26,15 +26,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.field_visibility import NONE, BackOfficeUser
-from app.db import booking_people, group_holds as store, public_bookings
+from app.db import booking_people, group_holds as store, payment_tests, public_bookings
 from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupHoldRequest
 from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
-from app.services import group_holds, notifications
-from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory
+from app.services import group_holds, notifications, suppliers
+from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_customers
 from app.services.group_ticketing_view import Party, inventory_view
 from app.services import customer_emails
-from app.vendors.payments import payfast
+from app.vendors.payments import alfalah, payfast
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +73,12 @@ SEARCH_LIMIT = RateLimiter(30, 60)  # searches per IP per minute
 # time), so a page asking again while dates fill in doesn't use up the live-search allowance.
 CALENDAR_LIMIT = RateLimiter(120, 60)  # calendar reads per IP per minute
 BOOK_LIMIT = RateLimiter(5, 3600)  # bookings per IP per hour
-PAY_LIMIT = RateLimiter(20, 3600)  # payment starts and views per IP per hour
+PAY_LIMIT = RateLimiter(20, 3600)  # payment starts and returns per IP per hour
+# Reading a booking (its page, My Bookings' refresh of every saved booking, itinerary, voucher) has its own allowance, so
+# viewing bookings never uses up the payment starts (12 Dec 2026: My Bookings' reads blocked a Bank Alfalah payment).
+VIEW_LIMIT = RateLimiter(120, 3600)  # booking views per IP per hour
 QR_LIMIT = RateLimiter(30, 3600)  # QR downloads per IP per hour
+CONTACT_LIMIT = RateLimiter(5, 3600)  # gateway#114: Contact page messages per IP per hour
 DOCUMENTS_LIMIT = RateLimiter(20, 3600)  # checkout document checks per IP per hour (each new selection asks the supplier once)
 
 
@@ -98,7 +102,7 @@ async def cached_inventory() -> list[GroupInventory]:
         if _cache and _cache[0] > time.monotonic():
             return _cache[1]
         try:
-            groups = await fetch_all_group_inventory()
+            groups = for_customers(await fetch_all_group_inventory())
         except GroupInventoryUnavailable:
             raise PublicError(503, "Group fares can't be loaded right now. Please try again shortly.", "unavailable") from None
         _cache = (time.monotonic() + ttl, groups) if ttl else None
@@ -109,17 +113,77 @@ async def cached_inventory() -> list[GroupInventory]:
 STAFF_ONLY_TICKET_FIELDS = {"stock", "can_hold", "hold_unavailable_reason"}
 
 
-async def search(origin: str | None, destination: str | None, departure_date, adults: int, children: int = 0, infants: int = 0) -> dict:
+def payment_test_group(origin: str | None, destination: str | None, departure_date) -> dict:
+    """The Rs 10 test fare (PAYMENT_TEST_LISTING) on the searched route and date, for a Super Admin. One seat, one adult."""
+    from datetime import timedelta
+
+    start, end = origin or "LHE", destination or ("JED" if origin != "JED" else "LHE")
+    day = (departure_date or (_now().date() + timedelta(days=7))).isoformat()
+    leg = {"direction": "outbound", "flight_number": "TEST10", "origin": start, "destination": end, "departure_date": day,
+           "departure_time": "10:00", "arrival_date": day, "arrival_time": "12:00"}
+    ticket = {
+        "id": payment_tests.LISTING_TICKET_ID, "sector": f"{start} - {end}", "airline": "TEST", "flight_number": "TEST10",
+        "departure_date": day, "departure_time": "10:00", "remaining": 1, "legs": [leg],
+        "selling_price": {"amount_minor": payment_tests.AMOUNT_MINOR, "currency": "PKR"},
+        "fare_terms": {"version": "payment-test-v1", "refund": "Non-refundable",
+                       "notice": "Payment test (Super Admin only): real money is charged and nothing is booked or issued.",
+                       "acknowledgement": "This is a Travelian payment test. Real money is charged; nothing is booked or issued."},
+    }
+    return {"id": "payment-test", "sector": ticket["sector"], "airline": "TEST", "tickets": [ticket]}
+
+
+async def search(origin: str | None, destination: str | None, departure_date, adults: int, children: int = 0, infants: int = 0, *,
+                 payment_test: bool = False) -> dict:
+    """payment_test: add the Rs 10 test fare (the route has checked PAYMENT_TEST_LISTING and that the caller is a Super Admin)."""
+    view = await _search(origin, destination, departure_date, adults, children, infants)
+    if payment_test and adults == 1 and not children and not infants:
+        view = {**view, "data": [payment_test_group(origin, destination, departure_date), *view.get("data", [])]}
+    return view
+
+
+async def _search(origin: str | None, destination: str | None, departure_date, adults: int, children: int = 0, infants: int = 0) -> dict:
     groups = await cached_inventory()
     if origin or destination or departure_date:
         groups = filter_group_inventory(groups, origin=origin, destination=destination, departure_date=departure_date, adults=adults,
                                         children=children, infants=infants)
     party = Party(adults=adults, children=children, infants=infants)
-    view = inventory_view(groups, NONE, party).model_dump(mode="json", exclude_none=True)
+    view = inventory_view(groups, NONE, party=party).model_dump(mode="json", exclude_none=True)
     for group in view.get("data", []):
         for ticket in group.get("tickets", []):
             for field in STAFF_ONLY_TICKET_FIELDS:
                 ticket.pop(field, None)
+    return lowest_fare_per_flight(view)
+
+
+def _flight_identity(ticket: dict) -> tuple | None:
+    """The same flights (travelian#228): every leg's direction, flight number, airports, date and time. Without legs, the
+    ticket's flight number, date and sector. None when there's too little to tell two tickets apart (never merged)."""
+    legs = ticket.get("legs") or []
+    if legs:
+        key = tuple((leg.get("direction"), str(leg.get("flight_number") or "").replace(" ", "").upper(), leg.get("origin"),
+                     leg.get("destination"), leg.get("departure_date"), leg.get("departure_time")) for leg in legs)
+        return key if all(part[1] and part[2] and part[3] and part[4] for part in key) else None
+    number = str(ticket.get("flight_number") or "").replace(" ", "").upper()
+    if number and ticket.get("departure_date") and ticket.get("sector"):
+        return ("ticket", number, ticket.get("departure_date"), ticket.get("departure_time"), str(ticket["sector"]).upper())
+    return None
+
+
+def lowest_fare_per_flight(view: dict) -> dict:
+    """travelian#228: a group flight offered by more than one supplier is shown once, with its lowest selling price."""
+    best: dict[tuple, tuple[int, int]] = {}  # identity -> (price, id of the ticket kept)
+    for group in view.get("data", []):
+        for ticket in group.get("tickets", []):
+            identity, price = _flight_identity(ticket), (ticket.get("selling_price") or {}).get("amount_minor")
+            if identity is None or not isinstance(price, int):
+                continue
+            if identity not in best or price < best[identity][0]:
+                best[identity] = (price, id(ticket))
+    kept = {ticket_id for _, ticket_id in best.values()}
+    for group in view.get("data", []):
+        group["tickets"] = [t for t in group.get("tickets", []) if _flight_identity(t) is None
+                            or not isinstance((t.get("selling_price") or {}).get("amount_minor"), int) or id(t) in kept]
+    view["data"] = [group for group in view.get("data", []) if group.get("tickets")]
     return view
 
 
@@ -137,7 +201,8 @@ async def search_flights(request) -> object:
     from app.services import live_flights
 
     key = (request.origin, request.destination, request.departure_date, request.return_date, request.adults,
-           request.children, request.infants, request.cabin)
+           request.children, request.infants, request.cabin,
+           tuple((leg.origin, leg.destination, leg.departure_date) for leg in request.legs) if request.legs else None)
     now = time.monotonic()
     cached = _flight_cache.get(key)
     if cached and cached[0] > now:
@@ -156,6 +221,19 @@ async def search_flights(request) -> object:
             _flight_cache.pop(stale, None)
             _flight_locks.pop(stale, None)
         return view
+
+
+def forget_group_results() -> None:
+    """Integrations changed: the next group search asks the suppliers that are on."""
+    global _cache
+    _cache = None
+
+
+def forget_flight_prices() -> None:
+    """Flight pricing rules changed: drop the cached website searches and the remembered calendar fares, so the next
+    search and calendar show the new prices at once (app.api.routes.flight_pricing)."""
+    _flight_cache.clear()
+    _fares_by_date.clear()
 
 
 # ---------- flight fare calendar (real lowest fares per date, never guessed) ----------
@@ -177,8 +255,9 @@ def _slots() -> asyncio.Semaphore:
 
 def _remember_lowest(request, view) -> None:
     """Keep the lowest selling price per adult of a completed one-way, adults-only search for its date."""
-    if request.return_date or request.children or request.infants or getattr(view, "status", None) != "complete":
-        return
+    if (request.return_date or request.legs or request.children or request.infants
+            or getattr(view, "status", None) != "complete"):
+        return  # multi-city prices are for the whole trip, not the first flight's date
     prices = [fare.selling_price for journey in view.journeys if journey.direction == "outbound"
               for flight in journey.flights for fare in flight.fares if fare.selling_price]
     key = (request.origin, request.destination, request.cabin, request.adults, request.departure_date)
@@ -274,8 +353,37 @@ class PublicLeg(BaseModel):
     arrival_time: str | None = None
 
 
+class PublicHotelGuest(BaseModel):
+    first_name: str
+    last_name: str
+
+
+class PublicHotelRoom(BaseModel):
+    adults: int
+    children_ages: list[int] = []
+    guests: list[PublicHotelGuest] = []
+
+
+class PublicHotelStay(BaseModel):
+    hotel_name: str
+    star_rating: int | None = None
+    city: str | None = None
+    address: str | None = None
+    check_in: date
+    check_out: date
+    nights: int
+    room_type: str
+    board: str
+    cancellation: str
+    free_cancellation_until: datetime | None = None
+    rooms: list[PublicHotelRoom]
+    voucher_available: bool = Field(False, description="The voucher can be downloaded (GET /v1/public/bookings/{reference}/hotel-voucher).")
+
+
 class PublicBookingView(BaseModel):
     reference: str
+    product: str | None = Field(None, description="flight, group or hotel.")
+    hotel: PublicHotelStay | None = Field(None, description="Hotel bookings: the stay.")
     status: Literal["requested", "held", "confirmed", "issued", "expired", "released", "processing", "unknown", "not_recorded",
                     "paid_not_ticketed"] = Field(description="paid_not_ticketed: paid, and Travelian's team will contact the customer.")
     payment_status: Literal["unpaid", "part_paid", "paid"]
@@ -330,6 +438,8 @@ class BankAccountView(BaseModel):
 
 class PaymentMethodsView(BaseModel):
     card: bool = Field(description="Card / 1Link through PayFast: on production PayFast, or UAT with PAYFAST_ALLOW_UAT (testing).")
+    alfalah: bool = Field(False, description="Card, Alfa Wallet or Alfalah account on Bank Alfalah's page (Alfa Payment Gateway): on production APG, or the sandbox "
+                                             "with ALFALAH_ALLOW_SANDBOX (test money).")
     bank_transfer: bool = Field(description="Only when an active bank account with a full account number exists.")
     jazzcash: bool = Field(description="Only with JAZZCASH_ENABLED and an active JazzCash account with a full account number.")
     flights: bool = Field(False, description="Website flight fares can be held and paid here (card, bank transfer, JazzCash as above). "
@@ -397,6 +507,15 @@ def jazzcash_accounts() -> list[BankAccountView]:
             for a in payment_accounts.list_accounts() if a.method == "jazzcash" and a.account_number]
 
 
+async def payfast_on() -> bool:
+    """PayFast may take a new payment: allowed by its own settings and not turned off in Integrations > Payments."""
+    return payfast.payments_allowed() and await suppliers.enabled("payfast")
+
+
+async def alfalah_on() -> bool:
+    return alfalah.payments_allowed() and await suppliers.enabled("alfalah")
+
+
 async def payment_methods() -> PaymentMethodsView:
     """What checkout may offer. Each method only when it can really be paid: card only on production PayFast; bank transfer
     and JazzCash only with an active receiving account that has the full account number (Accounts & Ledgers)."""
@@ -408,8 +527,21 @@ async def payment_methods() -> PaymentMethodsView:
         logo = (await run_in_threadpool(site_assets)).get("site_logo")
     except Exception:  # noqa: BLE001 - the logo is optional
         logo = None
-    return PaymentMethodsView(card=payfast.payments_allowed(), bank_transfer=any(a.account_number for a in accounts), jazzcash=bool(wallets),
+    return PaymentMethodsView(card=await payfast_on(), alfalah=await alfalah_on(), bank_transfer=any(a.account_number for a in accounts), jazzcash=bool(wallets),
                               flights=settings.public_flight_booking_enabled, bank_accounts=accounts, jazzcash_accounts=wallets, logo_url=logo)
+
+
+async def book_payment_test(request: PublicGroupBookingRequest, actor_user_id: str) -> PublicBookingCreated:
+    """The Rs 10 test fare booked from the listing: a payment test booking (app.db.payment_tests), paid through the normal
+    checkout with any online method it offers. Nothing is held, booked or issued at a supplier."""
+    if request.adults != 1:
+        raise PublicError(409, "The payment test is for one adult.", "fare_changed")
+    if request.payment_method != "card":
+        raise PublicError(409, "The payment test is for online payments. Choose an online payment method.", "method_unavailable")
+    token, token_hash = public_bookings.new_token()
+    contact = {"name": f"{request.contact.first_name or ''} {request.contact.last_name or ''}".strip() or None}
+    reference = await run_in_threadpool(payment_tests.create, "group", actor_user_id, token_hash, contact=contact)
+    return PublicBookingCreated(reference=reference, access_token=token, booking=await booking_view(reference))
 
 
 async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated:
@@ -427,7 +559,7 @@ async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated
     except group_holds.GroupHoldError as error:
         raise PublicError(error.status, error.message, error.code) from None
     token, token_hash = public_bookings.new_token()
-    booking = await run_in_threadpool(store.load, view.reference)
+    booking = await run_in_threadpool(store.load, view.booking_id)
     await run_in_threadpool(public_bookings.mark_website, booking.id, token_hash)
     # D43: bank transfer and JazzCash never confirm anything themselves. The booking stays held and staff are told (in the
     # admin and by email) to check the money arrived, record it, and only then issue.
@@ -435,14 +567,14 @@ async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated
         lead = request.passengers[0]
         method = "bank transfer" if request.payment_method == "bank_transfer" else "JazzCash"
         await notifications.booking_event(
-            "bank_transfer_hold", reference=view.reference, passenger=f"{lead.title or ''} {lead.first_name} {lead.last_name}".strip(),
+            "bank_transfer_hold", reference=view.booking_id, passenger=f"{lead.title or ''} {lead.first_name} {lead.last_name}".strip(),
             route=booking.itinerary[0].get("sector") if booking.itinerary and isinstance(booking.itinerary[0], dict) else None,
             fare_minor=booking.total_minor, currency=booking.currency, pnr=booking.pnr, hold_expires_at=booking.hold_expires_at,
             note=f"Customer chose {method}. Check the {method} payment has arrived, record it in the Payments tab, then issue. "
                  "Nothing is issued automatically. The hold keeps the supplier's own expiry (D29).")
     if live:
-        await customer_emails.send(view.reference, HOLD_EMAIL.get(request.payment_method or "card", "booking_held"))
-    return PublicBookingCreated(reference=view.reference, access_token=token, booking=await booking_view(view.reference))
+        await customer_emails.send(view.booking_id, HOLD_EMAIL.get(request.payment_method or "card", "booking_held"))
+    return PublicBookingCreated(reference=view.booking_id, access_token=token, booking=await booking_view(view.booking_id))
 
 
 class PublicFlightRequest(BaseModel):
@@ -454,7 +586,8 @@ class PublicFlightRequest(BaseModel):
     held until staff verify the money and issue by hand, D49)."""
 
     search_id: str = Field(min_length=8, max_length=64, description="From POST /v1/public/flights/search.")
-    fare_ids: list[str] = Field(min_length=1, max_length=2, description="The chosen fare, and its return fare for a round trip.")
+    fare_ids: list[str] = Field(min_length=1, max_length=4, description="The chosen fare, and its return fare for a round trip; "
+                                                                        "multi-city: the itinerary fare's fare_ids, in order.")
     contact: HoldContact = Field(description="Name, phone (code and number) and email: all required.")
     passengers: list[HoldPassenger] = Field(min_length=1, max_length=9)
     payment_method: Literal["card", "bank_transfer", "jazzcash", "book_only"] = Field(
@@ -482,15 +615,16 @@ def _flight_hold_allowed(quote) -> bool:
 
 
 def card_allowed(provider: str | None) -> bool:
-    """Card (and 1Link, both PayFast) for every flight supplier, only while PayFast is on production (or UAT with
-    PAYFAST_ALLOW_UAT, for testing). Where the gateway
+    """Online payment (card / 1Link through PayFast, or card / Alfa Wallet / Alfalah account through Bank Alfalah) for every flight supplier, only while one
+    of them may take payments (production, or its test mode switched on). Where the gateway
     can't issue a supplier's tickets yet (SooperFare), a paid booking goes to staff with a red alert."""
-    return payfast.payments_allowed()
+    return (payfast.payments_allowed() and suppliers.on_now("payfast")) or (alfalah.payments_allowed() and suppliers.on_now("alfalah"))
 
 
 class FlightPaymentOptions(BaseModel):
     held: bool = Field(description="The fare will be held at the airline and paid here. False: it is sent as a request (no payment).")
-    card: bool
+    card: bool = Field(description="Card / 1Link through PayFast.")
+    alfalah: bool = Field(False, description="Card, Alfa Wallet or Alfalah account through Bank Alfalah (Alfa Payment Gateway).")
     bank_transfer: bool
     jazzcash: bool
 
@@ -512,7 +646,9 @@ async def flight_payment_options(search_id: str, fare_ids: list[str]) -> FlightP
     if not held:
         return FlightPaymentOptions(held=False, card=False, bank_transfer=False, jazzcash=False)
     methods = await payment_methods()
-    return FlightPaymentOptions(held=True, card=card_allowed(provider), bank_transfer=methods.bank_transfer, jazzcash=methods.jazzcash)
+    online = card_allowed(provider)
+    return FlightPaymentOptions(held=True, card=online and await payfast_on(), alfalah=online and await alfalah_on(),
+                                bank_transfer=methods.bank_transfer, jazzcash=methods.jazzcash)
 
 
 #: A hold failure the guest can act on is shown as is; anything else (supplier errors, a hold that couldn't be verified or
@@ -586,14 +722,13 @@ HOLD_EMAIL = {"card": "booking_held", "book_only": "book_only_held", "bank_trans
 
 #: A website flight hold can be paid online only while this much of the hold is left: time for the PayFast checkout
 #: plus the ticketing margin, so a paid booking can still be issued before the airline releases it.
-FLIGHT_CHECKOUT_SECONDS = 15 * 60
 
 
 def flight_can_pay(row: dict, now: datetime) -> bool:
     expires = row["hold_expires_at"]
     return (row["product"] == "flight" and row["booking_status"] == "held" and row["payment_status"] != "paid"
             and row["issuance_status"] == "not_issued" and bool(row["pnr"]) and card_allowed(row.get("provider_id")) and expires is not None
-            and (expires - now).total_seconds() > FLIGHT_CHECKOUT_SECONDS + settings.ticketing_deadline_margin_seconds)
+            and expires > now)  # payable until the supplier's own hold expiry, with no margin of Travelian's
 
 
 def flight_paid_status(row: dict) -> str:
@@ -608,6 +743,21 @@ def flight_paid_status(row: dict) -> str:
     if row["issuance_status"] in ("processing", "unknown"):
         return "processing"
     return "processing" if row["pnr"] and issuance.ticketing_on(row.get("provider_id")) else "confirmed"
+
+
+def _payment_test_view(row: dict) -> PublicBookingView:
+    """A Rs 10 payment test (app.db.payment_tests): payable until paid or 24 hours old; nothing behind it at a supplier."""
+    now = _now()
+    paid = row["payment_status"] == "paid"
+    expired = not paid and row["hold_expires_at"] is not None and row["hold_expires_at"] <= now
+    status = "confirmed" if paid else "expired" if expired else "held"
+    return PublicBookingView(
+        reference=row["reference"], status=status, payment_status=row["payment_status"], live=True,  # type: ignore[arg-type]
+        can_pay=status == "held" and row["payment_status"] == "unpaid", product=row["product"],
+        total=PublicMoney(amount_minor=row["total_minor"], currency=row["currency"]),
+        paid=PublicMoney(amount_minor=row["paid_minor"], currency=row["currency"]),
+        hold_expires_at=row["hold_expires_at"] if status == "held" else None, route="Payment test",
+    )
 
 
 async def _other_view(row: dict) -> PublicBookingView:
@@ -639,6 +789,51 @@ async def _other_view(row: dict) -> PublicBookingView:
     )
 
 
+HOTEL_CHECKOUT_SECONDS = 2 * 60
+
+
+def hotel_can_pay(row: dict, now: datetime) -> bool:
+    from app.services import hotel_bookings
+
+    expires = row["hold_expires_at"]
+    return (row["booking_status"] == "pending_payment" and row["payment_status"] != "paid" and row["issuance_status"] == "not_issued"
+            and hotel_bookings.public_card_on() and card_allowed(None) and expires is not None
+            and (row.get("provider_id") != "hotelbeds" or hotel_bookings.writes_enabled("hotelbeds"))
+            and (expires - now).total_seconds() > HOTEL_CHECKOUT_SECONDS)
+
+
+async def _hotel_view(row: dict) -> PublicBookingView:
+    """The guest's view of a website hotel booking: the stay and guests; never the supplier, its order or its price."""
+    from app.db import hotel_bookings as hotel_store
+
+    now = _now()
+    stored = await run_in_threadpool(hotel_store.read, row["reference"])
+    status = lookup_status(row, now)
+    if row["booking_status"] == "paid_not_ticketed":
+        view_status = "paid_not_ticketed"
+    elif status == "issued":
+        view_status = "issued"
+    elif status == "paid":
+        view_status = "processing"
+    else:
+        view_status = {"requested": "requested", "expired": "expired", "cancelled": "released"}.get(status, "held")
+    stay = stored.stay if stored else None
+    hotel = None
+    if stay is not None:
+        hotel = PublicHotelStay(hotel_name=stay.hotel_name, star_rating=stay.star_rating, city=stay.city, address=stay.address,
+                                check_in=stay.check_in, check_out=stay.check_out, nights=stay.nights, room_type=stay.room_name, board=stay.board,
+                                cancellation=stay.cancellation, free_cancellation_until=stay.free_cancellation_until,
+                                rooms=[PublicHotelRoom(**room) for room in stay.rooms], voucher_available=view_status == "issued")
+    return PublicBookingView(
+        reference=row["reference"], product="hotel", hotel=hotel, status=view_status, payment_status=row["payment_status"],  # type: ignore[arg-type]
+        live=row["booking_status"] != "requested", can_pay=view_status == "held" and hotel_can_pay(row, now),
+        total=PublicMoney(amount_minor=row["total_minor"], currency=row["currency"]),
+        paid=PublicMoney(amount_minor=row["paid_minor"], currency=row["currency"]),
+        hold_expires_at=row["hold_expires_at"] if view_status == "held" else None,
+        travelers=[f"{g['first_name']} {g['last_name']}" for room in (stay.rooms if stay else []) for g in room.get("guests", [])],
+    )
+
+
 async def booking_view(reference: str) -> PublicBookingView:
     view, product = await _booking_view(reference)
     return await run_in_threadpool(with_payment_details, view, product)
@@ -667,6 +862,10 @@ def with_payment_details(view: PublicBookingView, product: str) -> PublicBooking
 
 async def _booking_view(reference: str) -> tuple[PublicBookingView, str]:
     row = await run_in_threadpool(public_bookings.summary, reference)
+    if row is not None and row["provider_id"] == payment_tests.PROVIDER:
+        return _payment_test_view(row), row["product"]
+    if row is not None and row["product"] == "hotel":
+        return await _hotel_view(row), "hotel"
     if row is not None and row["product"] != "group":
         return await _other_view(row), row["product"]
     now = _now()
@@ -679,7 +878,7 @@ async def _booking_view(reference: str) -> tuple[PublicBookingView, str]:
     first = booking.itinerary[0] if booking.itinerary and isinstance(booking.itinerary[0], dict) else {}
     travelers = [f"{t.title} {t.first_name} {t.last_name}".strip() for t in (people.travelers if people else [])]
     tickets = [t.ticket_number for t in (people.travelers if people else []) if t.ticket_number] if status == "issued" else []
-    can_pay = (status == "held" and booking.payment_status != "paid" and payfast.payments_allowed()
+    can_pay = (status == "held" and booking.payment_status != "paid" and card_allowed(None)
                and not booking.price_change.get("accepted") is False and booking.booking_status == "held")
     return PublicBookingView(
         reference=booking.reference, status=status, payment_status=booking.payment_status,  # type: ignore[arg-type]
@@ -793,12 +992,13 @@ class CheckoutView(BaseModel):
 
 async def start_payment(reference: str, token: str) -> CheckoutView:
     view = await open_booking(reference, token)
-    if not payfast.payments_allowed():  # UAT PayFast only with PAYFAST_ALLOW_UAT (test money)
+    if not await payfast_on():  # UAT PayFast only with PAYFAST_ALLOW_UAT (test money)
         raise PublicError(503, "Online payment isn't available right now.", "payments_off")
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now." if view.live else
                           "This is a booking request. Travelian will confirm the fare before payment.", "not_payable")
-    await group_holds.refresh_for_payment(reference)  # a supplier cancellation blocks the payment
+    if not await run_in_threadpool(payment_tests.is_test, reference):
+        await group_holds.refresh_for_payment(reference)  # a supplier cancellation blocks the payment
     view = await booking_view(reference)
     if not view.can_pay:
         raise PublicError(409, "This booking can't be paid online now.", "not_payable")
@@ -814,7 +1014,9 @@ async def start_payment(reference: str, token: str) -> CheckoutView:
     try:
         payfast_token = await payfast.access_token(basket_id, charge, "PKR")
     except payfast.PayFastError as error:
+        suppliers.record("payfast", False, "unavailable")
         raise PublicError(503, error.message, "payments_unavailable") from None
+    suppliers.record("payfast", True)
     await run_in_threadpool(lambda: public_bookings.create_attempt(reference, basket_id, charge, "PKR", card_fee_minor=fee))
     return_url = f"{settings.public_site_url}/my-bookings?ref={quote(reference)}"
     form = payfast.checkout_form(
@@ -840,6 +1042,8 @@ async def payfast_result(params: dict[str, str], source: str) -> public_bookings
         transaction_id=result.transaction_id, amount_minor=result.amount_minor, message=result.message, source=source, now=_now(),
     )
     logger.info("PayFast result applied", extra={"source": source, "outcome": outcome.status, "reference": outcome.reference})
+    if outcome.supplier == payment_tests.PROVIDER:
+        return outcome  # a Rs 10 payment test: recorded as paid, nothing booked or issued
     if outcome.status == "paid" and outcome.payment_status == "paid":
         # D48: the only way into automatic flight issuance. Reached only here: a result verified with the secured key, for
         # the amount asked, recorded once (a repeat is 'already_paid'), that made the booking fully paid.
@@ -847,4 +1051,132 @@ async def payfast_result(params: dict[str, str], source: str) -> public_bookings
 
         if outcome.product == "flight":
             flight_payments.start_after_verified_card_payment(outcome.reference)
+    if outcome.status == "paid" and outcome.payment_status == "paid" and outcome.product == "hotel":
+        from app.services import hotel_bookings
+
+        hotel_bookings.start_after_verified_card_payment(outcome.reference)  # the stay is booked only now
     return outcome
+
+
+# ---------- pay: Bank Alfalah (Alfa Payment Gateway) ----------
+
+def alfalah_return_url() -> str:
+    """Where APG sends the customer back: the website's own page, which hands the order id to the gateway."""
+    return f"{settings.public_site_url}/payment/alfalah"
+
+
+async def start_alfalah_payment(reference: str, token: str) -> CheckoutView:
+    """The APG checkout form for the amount due (plus the card fee). The browser posts `fields` to `action`."""
+    view = await open_booking(reference, token)
+    if not await alfalah_on():  # sandbox APG only with ALFALAH_ALLOW_SANDBOX (test money)
+        raise PublicError(503, "Online payment isn't available right now.", "payments_off")
+    if not view.can_pay:
+        raise PublicError(409, "This booking can't be paid online now." if view.live else
+                          "This is a booking request. Travelian will confirm the fare before payment.", "not_payable")
+    if not await run_in_threadpool(payment_tests.is_test, reference):
+        await group_holds.refresh_for_payment(reference)  # a supplier cancellation blocks the payment
+    view = await booking_view(reference)
+    if not view.can_pay:
+        raise PublicError(409, "This booking can't be paid online now.", "not_payable")
+    due = view.total.amount_minor - view.paid.amount_minor
+    if due <= 0 or view.total.currency != "PKR":
+        raise PublicError(409, "Nothing is due on this booking.", "not_payable")
+    # travelian#74: the card fee is added here, by the gateway, and APG is charged and verified against the total.
+    fee = view.card_fee.fee.amount_minor if view.card_fee else 0
+    charge = due + fee
+    order_id = alfalah.new_order_id(reference)
+    return_url = alfalah_return_url()
+    try:
+        auth_token = await alfalah.handshake(order_id, return_url)
+        form = alfalah.checkout_form(auth_token=auth_token, order_id=order_id, amount_minor=charge, return_url=return_url)
+    except alfalah.AlfalahError as error:
+        suppliers.record("alfalah", False, "unavailable")
+        raise PublicError(503, error.message, "payments_unavailable") from None
+    suppliers.record("alfalah", True)
+    await run_in_threadpool(lambda: public_bookings.create_attempt(reference, order_id, charge, "PKR", card_fee_minor=fee,
+                                                                   provider="alfalah", test_money=alfalah.sandbox()))
+    return CheckoutView(action=form.action, fields=form.fields, sandbox=alfalah.sandbox())
+
+
+async def alfalah_result(params: dict[str, str], source: str) -> public_bookings.Outcome | None:
+    """Apply a Bank Alfalah result. The return and the listener call only name the order: the gateway asks APG itself for
+    its status and records only "Paid" for this merchant and order, for the amount asked. None when nothing could be
+    verified (no order id, APG unreachable, or not yet paid): nothing is changed, the customer can come back later."""
+    if not alfalah.configured():
+        return None
+    order_id = alfalah.order_id_from(params)
+    if order_id is None:
+        return None
+    result = await alfalah.order_status(order_id)
+    if result is None:
+        logger.warning("Bank Alfalah status could not be verified", extra={"source": source})
+        return None
+    if result.closed:
+        # Failed or Dropped (Merchant Portal Manual): this order won't be paid. The attempt is closed with APG's status;
+        # the customer can pay again (a new order). A later verified "Paid" for it is still recorded.
+        logger.info("Bank Alfalah order closed", extra={"source": source, "status": result.status[:40]})
+        return await run_in_threadpool(
+            lambda: public_bookings.record_result(order_id, paid=False, err_code=result.status.strip().lower()[:8],
+                                                  transaction_id=result.transaction_id, amount_minor=result.amount_minor,
+                                                  message=result.message, source=source, now=_now(), provider="alfalah",
+                                                  test_money=alfalah.sandbox()))
+    if not result.paid:
+        # Initiated (in process) or a status not in the manual: the attempt stays open; a later return, listener call or
+        # the re-check (recheck_alfalah_orders) records it. The customer sees that the payment wasn't completed.
+        logger.info("Bank Alfalah order not paid", extra={"source": source, "status": result.status[:40]})
+        attempt = await run_in_threadpool(public_bookings.attempt_by_basket, order_id)
+        return public_bookings.Outcome(attempt.reference if attempt else "", "not_paid")
+    outcome = await run_in_threadpool(
+        lambda: public_bookings.record_result(order_id, paid=True, err_code="00", transaction_id=result.transaction_id,
+                                              amount_minor=result.amount_minor, message=result.message, source=source, now=_now(),
+                                              provider="alfalah", test_money=alfalah.sandbox(), paid_reopens_failed=True))
+    logger.info("Bank Alfalah result applied", extra={"source": source, "outcome": outcome.status, "reference": outcome.reference})
+    if outcome.supplier == payment_tests.PROVIDER:
+        return outcome  # a Rs 10 payment test: recorded as paid, nothing booked or issued
+    if outcome.status == "paid" and outcome.payment_status == "paid" and alfalah.production():
+        # D48: automatic flight issuing only after a verified payment of real money (never on the APG sandbox).
+        from app.services import flight_payments
+
+        if outcome.product == "flight":
+            flight_payments.start_after_verified_card_payment(outcome.reference)
+    if outcome.status == "paid" and outcome.payment_status == "paid" and alfalah.production() and outcome.product == "hotel":
+        from app.services import hotel_bookings
+
+        hotel_bookings.start_after_verified_card_payment(outcome.reference)
+    return outcome
+
+
+async def recheck_alfalah_orders() -> str | None:
+    """Bank Alfalah orders still open: ask APG again, the same way as a return or listener call (alfalah_result), so a
+    payment whose result never reached us is still recorded and a failed or dropped one is closed. Returns a summary."""
+    if not alfalah.configured():
+        return "Bank Alfalah isn't set up"
+    orders = await run_in_threadpool(lambda: public_bookings.open_attempts(
+        "alfalah", now=_now(), min_age_seconds=settings.alfalah_recheck_min_age_seconds,
+        max_age_seconds=settings.alfalah_recheck_max_age_seconds, limit=settings.alfalah_recheck_batch))
+    if not orders:
+        return "No open orders"
+    counts: dict[str, int] = {}
+    for order_id in orders:
+        outcome = await alfalah_result({"o": order_id}, source="recheck")
+        key = outcome.status if outcome else "not_verified"
+        counts[key] = counts.get(key, 0) + 1
+    return ", ".join(f"{count} {status.replace('_', ' ')}" for status, count in sorted(counts.items()))
+
+
+async def run_alfalah_recheck_forever(stop: asyncio.Event) -> None:
+    """Re-check open Bank Alfalah orders every ALFALAH_RECHECK_INTERVAL_SECONDS until `stop` is set (Logs > Jobs)."""
+    from app.services import jobs
+
+    while not stop.is_set():
+        try:
+            await jobs.finished("alfalah_recheck", True, await recheck_alfalah_orders())
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - the job must outlive one bad pass
+            await jobs.finished("alfalah_recheck", False, jobs.message_of(error))
+            logger.warning("Bank Alfalah re-check pass failed", exc_info=True)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=settings.alfalah_recheck_interval_seconds)
+        except asyncio.TimeoutError:
+            continue

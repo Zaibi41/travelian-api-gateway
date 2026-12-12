@@ -34,6 +34,8 @@ class Extras:
     refunds_paid: list[int] = field(default_factory=list)
     card_payments_without_fee: int = 0
     paid_minor: int = 0
+    shortfall_minor: int = 0
+    billable_minor: int | None = None
 
 
 def load_extras(references: Iterable[str]) -> dict[str, Extras]:
@@ -61,6 +63,17 @@ def load_extras(references: Iterable[str]) -> dict[str, Extras]:
                 "SELECT b.reference, r.amount_minor FROM refunds r JOIN bookings b ON b.id = r.booking_id"
                 " WHERE b.reference = ANY(:r) AND r.status = 'paid'"), {"r": refs}).all():
             out[ref].refunds_paid.append(amount)
+        from app.db import online_attempts
+
+        if online_attempts.has_finance_ops(connection):
+            for ref, amount in connection.execute(text(
+                    "SELECT b.reference, s.amount_minor FROM booking_payment_shortfalls s JOIN bookings b ON b.id = s.booking_id"
+                    " WHERE b.reference = ANY(:r)"), {"r": refs}).all():
+                out[ref].shortfall_minor = amount
+            for ref, amount in connection.execute(text(
+                    "SELECT b.reference, g.billable_minor FROM booking_supplier_billing g JOIN bookings b ON b.id = g.booking_id"
+                    " WHERE b.reference = ANY(:r)"), {"r": refs}).all():
+                out[ref].billable_minor = amount
     return out
 
 
@@ -69,7 +82,8 @@ def profit_for(row: BookingRow, extras: Extras) -> Profit:
         selling_minor=row.total_minor or 0, stored_cost_minor=row.supplier_cost_minor,
         cost_known=row.cost_known and not (row.import_source is not None and row.supplier_cost_minor == row.total_minor),
         fees_charged_minor=extras.card_fees, supplier_charges_minor=extras.charges, payment_fees_minor=extras.fees,
-        refunds_paid_minor=extras.refunds_paid, card_payments_without_fee=extras.card_payments_without_fee))
+        refunds_paid_minor=extras.refunds_paid, card_payments_without_fee=extras.card_payments_without_fee, shortfall_minor=extras.shortfall_minor,
+        billable_minor=extras.billable_minor))
 
 
 def profits(rows: Iterable[BookingRow]) -> dict[str, Profit]:
@@ -135,6 +149,12 @@ def sales_in(rows: Iterable[BookingRow], start: date | None, end: date | None, p
     return out
 
 
+def for_channel(rows: Iterable[BookingRow], channel: str | None, agency_id: str | None) -> list[BookingRow]:
+    """b2b: an agency's bookings; b2c: the others; agency_id: one agency's."""
+    return [row for row in rows if (channel is None or (row.agency_id is not None) == (channel == "b2b"))
+            and (agency_id is None or row.agency_id == agency_id)]
+
+
 def by_period(sales: list[BookingRow], profit_map: dict[str, Profit], granularity: str) -> list[tuple[date, Totals]]:
     groups: dict[date, Totals] = defaultdict(Totals)
     for row in sales:
@@ -154,27 +174,33 @@ def receivables(rows: Iterable[BookingRow], paid: dict[str, int]) -> list[tuple[
     return sorted(out, key=lambda item: -item[1])
 
 
-def supplier_spend(start: datetime | None, end: datetime | None) -> list[tuple[date, str, int, int]]:
-    """(day, provider, ticket charges, top-ups) per PKT day."""
+def supplier_spend(start: datetime | None, end: datetime | None, only: set[str] | None = None) -> list[tuple[date, str, int, int]]:
+    """(day, provider, ticket charges, top-ups) per PKT day. `only`: these bookings' charges, and no top-ups."""
     where, params = "", {}
+    charges = ""
+    if only is not None:
+        charges, params["only"] = " WHERE booking_id IN (SELECT id FROM bookings WHERE reference = ANY(:only))", sorted(only)
     if start:
         where += " AND at >= :start"
         params["start"] = start
     if end:
         where += " AND at < :end"
         params["end"] = end
+    top_ups = "" if only is not None else ("UNION ALL SELECT occurred_at, provider_id, 0, amount_minor FROM supplier_wallet_entries"
+                                           " WHERE kind = 'top_up'")
     with agencies.application_engine().begin() as connection:
         return [tuple(r) for r in connection.execute(text(f"""
             SELECT (at AT TIME ZONE 'Asia/Karachi')::date AS day, provider, SUM(charge)::bigint, SUM(top_up)::bigint FROM (
-              SELECT recorded_at AS at, COALESCE(provider_id, 'unknown') AS provider, amount_minor AS charge, 0 AS top_up FROM supplier_charges
-              UNION ALL
-              SELECT occurred_at, provider_id, 0, amount_minor FROM supplier_wallet_entries WHERE kind = 'top_up'
+              SELECT recorded_at AS at, COALESCE(provider_id, 'unknown') AS provider, amount_minor AS charge, 0 AS top_up FROM supplier_charges{charges}
+              {top_ups}
             ) s WHERE true {where} GROUP BY 1, 2 ORDER BY 1, 2"""), params).all()]
 
 
-def payments_by_method(start: datetime | None, end: datetime | None) -> list[tuple[str, str, int, int, int]]:
-    """(method, account, count, amount, card fees) of money received in the range."""
+def payments_by_method(start: datetime | None, end: datetime | None, only: set[str] | None = None) -> list[tuple[str, str, int, int, int]]:
+    """(method, account, count, amount, card fees) of money received in the range (`only`: for these bookings)."""
     where, params = "", {}
+    if only is not None:
+        where, params["only"] = " AND p.booking_id IN (SELECT id FROM bookings WHERE reference = ANY(:only))", sorted(only)
     if start:
         where += " AND p.received_at >= :start"
         params["start"] = start

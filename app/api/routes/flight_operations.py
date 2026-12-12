@@ -2,7 +2,8 @@
 
 Group departures without final PNR: paid group bookings with no final PNR whose first flight leaves within the next
 48 hours, soonest first. Group bookings awaiting final PNR (the Dashboard tracker, travelian#13): every paid group
-booking with no final PNR that hasn't left yet, soonest first. No supplier names or supplier PNRs.
+booking with no final PNR that hasn't left yet, plus group Ticket Sale Entries awaiting their final PNR (travelian#298),
+soonest first. Supplier names only for viewers allowed to see them; never supplier PNRs.
 """
 
 from datetime import datetime, timedelta
@@ -13,9 +14,12 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.api.routes.admin_dashboard import Viewer, _now, _read_bookings
 from app.core.config import settings
+from app.core.field_visibility import FINANCE
+from app.db import finance_ops, payment_tests
 from app.db.bookings import BookingRow
 from app.schemas.flight_operations import (GroupAwaitingFinalPnr, GroupAwaitingFinalPnrItem, GroupDeparture,
                                            GroupDeparturesWithoutFinalPnr)
+from app.schemas.group_ticketing import PROVIDER_NAMES
 from app.services.admin_bookings import customer_or_agency, route_of
 
 router = APIRouter(prefix="/admin/flight-operations", tags=["flight operations"],
@@ -62,21 +66,32 @@ async def group_departures(viewer: Viewer):
     return group_departures_without_final_pnr(rows, _now())
 
 
-def group_bookings_awaiting_final_pnr(rows: list[BookingRow], now: datetime, hours: int = WINDOW_HOURS) -> GroupAwaitingFinalPnr:
-    """Every paid group booking still waiting for its final PNR. One that has already left is not tracked any more;
-    one with no flight recorded is kept (last), so it isn't lost."""
+def group_bookings_awaiting_final_pnr(rows: list[BookingRow], now: datetime, hours: int = WINDOW_HOURS,
+                                      sales: list[finance_ops.AwaitingFinalPnr] | None = None, *,
+                                      supplier_names: bool = False) -> GroupAwaitingFinalPnr:
+    """Every paid group booking, and every group Ticket Sale Entry, still waiting for its final PNR. One that has already left
+    is not tracked any more; one with no flight recorded is kept (last), so it isn't lost. Rs 10 payment tests are never
+    bookings to track. supplier_name only for viewers who may see supplier names (the gateway decides)."""
+    soon = now + timedelta(hours=hours)
     items = []
     for booking in rows:
-        if not _awaiting(booking):
+        if not _awaiting(booking) or booking.provider == payment_tests.PROVIDER:
             continue
         leaves = departure_at(booking)
         if leaves is not None and leaves < now:
             continue
         first = (booking.itinerary or [{}])[0]
         items.append(GroupAwaitingFinalPnrItem(
-            booking_id=booking.booking_id, departure_at=leaves, departs_soon=leaves is not None and leaves <= now + timedelta(hours=hours),
+            booking_id=booking.booking_id, departure_at=leaves, departs_soon=leaves is not None and leaves <= soon,
             route=route_of(booking.itinerary), airline_name=first.get("airline_name"), flight_number=first.get("flight_number"),
-            customer_or_agency=customer_or_agency(booking)))
+            customer_or_agency=customer_or_agency(booking),
+            supplier_name=PROVIDER_NAMES.get(booking.provider or "", booking.provider) if supplier_names else None))
+    for sale in sales or []:
+        items.append(GroupAwaitingFinalPnrItem(
+            booking_id=f"TSE-{sale.number}", kind="ticket_sale", ticket_sale_number=sale.number, departure_at=sale.departure_at,
+            departs_soon=sale.departure_at is not None and sale.departure_at <= soon, route=sale.route, airline_name=sale.airline,
+            flight_number=sale.flight_number, customer_or_agency=f"{sale.customer} ({sale.agency})" if sale.agency else sale.customer,
+            supplier_name=sale.supplier_name if supplier_names else None))
     items.sort(key=lambda item: (item.departure_at is None, item.departure_at or now, item.booking_id))
     return GroupAwaitingFinalPnr(window_hours=hours, total=len(items), departs_soon=sum(item.departs_soon for item in items), items=items)
 
@@ -85,4 +100,8 @@ def group_bookings_awaiting_final_pnr(rows: list[BookingRow], now: datetime, hou
 async def group_awaiting_final_pnr(viewer: Viewer):
     """Every paid group booking still waiting for the supplier's final PNR (not yet departed), soonest first."""
     rows = await run_in_threadpool(_read_bookings)
-    return group_bookings_awaiting_final_pnr(rows, _now())
+    now = _now()
+    # Ticket Sale Entries: staff without Finance see only the ones they submitted, as on Ticket Sale Entry.
+    own = None if viewer.can(FINANCE) else viewer.user_id
+    sales = await run_in_threadpool(finance_ops.awaiting_final_pnr, now, own)
+    return group_bookings_awaiting_final_pnr(rows, now, sales=sales, supplier_names=viewer.visibility.supplier_names)

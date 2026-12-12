@@ -16,20 +16,21 @@ import logging
 import re
 from datetime import timedelta
 
-from fastapi import APIRouter, HTTPException, Path, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routes.admin_dashboard import Viewer, _now, _read_bookings
 from app.core.config import settings
-from app.core.field_visibility import ISSUE_TICKETS, RECORD_PAYMENTS
-from app.db import booking_payments, booking_people, booking_pricing
+from app.core.field_visibility import ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser, require_super_admin
+from app.db import booking_corrections, booking_notes, booking_payments, booking_people, booking_pricing
 from app.db import issuance as issuance_store
 from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
-from app.services import group_terms
 from app.services import issuance as issuance_service
 from app.vendors.flights.southair import normalize as southair_normalize
 from app.vendors.flights.southair.client import SouthairError, configured_client
+from app.schemas.admin_bookings import HotelStayView
+from app.schemas.admin_bookings import AddBookingNote, BookingNote, BookingNotes, CorrectionResult, CustomerNameCorrection, TravelerCorrection
 from app.schemas.admin_bookings import (
     BookingDetail, BookingList, BookingMoney, ResendEmailResult, CustomerEmailChange, CustomerEmailChanged, CustomerContactChange, CustomerContactChanged, BookingPayment, BookingStatus, Card, DateType, IssuanceAttempt, IssuanceChecklist, IssuanceRequest, ReholdBody, ReholdResult, SupplierBookingView,
     IssuanceResolveRequest, IssuanceResult, IssuanceStatus, PaymentStatus, Product, RecordPaymentRequest, RecordPaymentResponse,
@@ -100,6 +101,7 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
         people = None  # the tabs stay "not available" rather than failing the whole page
     detail = service.build_detail(booking, viewer.visibility, people, today=_now().date(), can_record_payments=viewer.can(RECORD_PAYMENTS),
                                   can_issue_tickets=viewer.can(ISSUE_TICKETS))
+    detail.can_correct = viewer.role == "super_admin"
     try:
         supplier = await run_in_threadpool(sooperfare_bookings.view, booking.booking_id, viewer.visibility.supplier_names)
     except Exception:  # noqa: BLE001 - the SooperFare block is information only; the booking still shows
@@ -109,7 +111,71 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
         supplier["can_cancel"] = supplier["can_cancel"] and viewer.can(ISSUE_TICKETS)
         supplier["can_rehold"] = supplier["can_rehold"] and viewer.can(ISSUE_TICKETS)
         detail.supplier_booking = SupplierBookingView(**supplier)
+    if booking.product == "hotel":
+        detail.hotel_stay = await _hotel_stay(booking.booking_id, viewer)
     return detail
+
+
+async def _hotel_stay(reference: str, viewer):
+    from app.db import hotel_bookings as hotel_store
+    from app.schemas.admin_bookings import HotelStayView
+    from app.services import hotel_bookings
+
+    try:
+        stored = await run_in_threadpool(hotel_store.read, reference)
+    except Exception:  # noqa: BLE001 - the rest of the booking still shows
+        logger.warning("Hotel stay not read")
+        return None
+    if stored is None:
+        return None
+    stay = stored.stay
+    state = hotel_bookings._view_status(stored)
+    view = HotelStayView(hotel_name=stay.hotel_name, star_rating=stay.star_rating, city=stay.city, country_code=stay.country_code,
+                         address=stay.address, check_in=stay.check_in, check_out=stay.check_out, nights=stay.nights, room_type=stay.room_name,
+                         board=stay.board, cancellation=stay.cancellation, free_cancellation_until=stay.free_cancellation_until,
+                         rooms=stay.rooms, state=state, voucher_available=state == "confirmed", can_check_status=state == "processing")
+    if viewer.visibility.cost_and_margin:
+        view.supplier_amount = f"{stay.supplier_currency} {stay.supplier_amount:,.2f}"
+        view.exchange_rate = str(stay.exchange_rate) if stay.exchange_rate is not None else None
+    return view
+
+
+async def _hotel_booking(viewer, booking_id: str):
+    bookings = await run_in_threadpool(_read_bookings)
+    booking = service.find_booking(bookings, booking_id)
+    if booking is None or not service.visible_to(booking, viewer.visibility) or booking.product != "hotel":
+        raise HTTPException(404, "Hotel booking not found.")
+    return booking
+
+
+@router.get("/{booking_id}/hotel-voucher", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}, "description": "The hotel voucher from the hotel supplier."},
+                       404: {"description": "Not a confirmed hotel booking."}, 502: {"description": "The supplier didn't send it."}})
+async def hotel_voucher(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+    """The voucher of a confirmed hotel booking, fetched from the hotel supplier when asked (not stored)."""
+    from app.services import hotel_bookings
+
+    booking = await _hotel_booking(viewer, booking_id)
+    try:
+        document = await hotel_bookings.voucher(booking.booking_id)
+    except hotel_bookings.HotelBookingError as error:
+        raise HTTPException(error.status, error.message) from None
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
+    return Response(document.content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-hotel-voucher.pdf"', "Cache-Control": "no-store"})
+
+
+@router.post("/{booking_id}/hotel-check", response_model=HotelStayView, response_model_exclude_none=True, responses={404: {"description": "Not a hotel booking."}})
+async def hotel_check(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+    """Ask the hotel supplier again about a booking it is still confirming. Returns the booking's hotel stay."""
+    from app.services import hotel_bookings
+
+    booking = await _hotel_booking(viewer, booking_id)
+    try:
+        await hotel_bookings.check_status(booking.booking_id, viewer.user_id)
+    except hotel_bookings.HotelBookingError as error:
+        raise HTTPException(error.status, error.message) from None
+    return await _hotel_stay(booking.booking_id, viewer)
 
 
 @router.post("/{booking_id}/supplier-cancel", response_model=SupplierBookingView,
@@ -199,12 +265,6 @@ async def itinerary_pdf(viewer: Viewer, booking_id: Annotated[str, Path(max_leng
         people = await run_in_threadpool(booking_people.read, booking_id)
     except SQLAlchemyError:
         raise HTTPException(503, "Booking details are not available.") from None
-    travelers = []
-    for traveler in (people.travelers if people else []):
-        passport = traveler.document_number if traveler.id_type == "PSPT" else None
-        travelers.append(itinerary_pdf_service.Traveler(traveler.passenger_type, traveler.title, traveler.first_name, traveler.last_name,
-                                                        passport, traveler.selling_minor, traveler.ticket_number))
-    customer = f"{people.customer.first_name} {people.customer.last_name}".strip() if people and people.customer else booking.customer_name
     paid = sum(payment.amount_minor for payment in people.payments) if people else 0
     pnr = service.visible_pnr(booking, viewer.visibility)
     if booking.product == "group":
@@ -212,16 +272,7 @@ async def itinerary_pdf(viewer: Viewer, booking_id: Annotated[str, Path(max_leng
         if ticketing_status(booking.status, booking.ticket_status, booking.final_pnr, paid >= (booking.total_minor or 0)) != "ticketed":
             raise HTTPException(409, ITINERARY_NOT_YET)
         pnr = booking.final_pnr
-    document = itinerary_pdf_service.Itinerary(
-        reference=booking.booking_id, product=booking.product, pnr=pnr,
-        booking_status=booking.status, issuance_status=booking.ticket_status, payment_status=booking.payment_status,
-        created_at=booking.created_at, hold_expires_at=booking.hold_expires_at, currency=booking.currency, total_minor=booking.total_minor,
-        paid_minor=paid, travelers=travelers, segments=[segment for segment in (booking.itinerary or []) if isinstance(segment, dict)],
-        customer=customer, show_fare=fare, card_fee_minor=sum(getattr(payment, "card_fee_minor", 0) for payment in people.payments) if people else 0,
-    )
-    if group_terms.acknowledgement(getattr(people, "events", None)) is not None:
-        # The booking carries the stored group fare terms: the tag next to the fare and the full line in the terms box.
-        document.fare_note, document.terms = group_terms.TAG, [group_terms.TERM]
+    document = itinerary_pdf_service.document_for(booking, people, pnr=pnr, show_fare=fare)
     content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     suffix = "" if fare else "-no-fare"
@@ -393,8 +444,9 @@ async def issuance_checklist(viewer: Viewer, booking_id: Annotated[str, Path(max
     issuable = status in issuance_store.ISSUABLE and not blockers
     money = lambda minor: BookingMoney(amount_minor=minor, currency=target.currency)  # noqa: E731
     checklist = IssuanceChecklist(
-        issuance_status=status, blockers=blockers, full_payment_recorded=target.paid_minor >= target.total_minor,
-        amount_paid=money(target.paid_minor), amount_due=money(max(target.total_minor - target.paid_minor, 0)),
+        # D57: a difference accepted with a reason counts as paid; the amount due leaves it out.
+        issuance_status=status, blockers=blockers, full_payment_recorded=target.paid_minor + target.shortfall_minor >= target.total_minor,
+        amount_paid=money(target.paid_minor), amount_due=money(max(target.total_minor - target.paid_minor - target.shortfall_minor, 0)),
         hold_expires_at=target.hold_expires_at, ticketing_enabled=issuance_service.ticketing_on(target.provider, target.product),
         # One reason at a time (gateway#44): while a flight's hold is gone, the hold is the reason, not the ticketing switch.
         ticketing_note=None if target.product == "flight" and issuance_store.hold_blocker(target, _now(), settings.ticketing_deadline_margin_seconds)
@@ -420,6 +472,9 @@ async def issuance_checklist(viewer: Viewer, booking_id: Annotated[str, Path(max
         logger.warning("Supplier balance warning couldn't be worked out", exc_info=True)
     if viewer.visibility.cost_and_margin and target.supplier_cost_minor is not None:
         checklist.supplier_amount = money(target.supplier_cost_minor)
+        billable = await run_in_threadpool(_billable_minor, target.id)
+        if billable is not None:  # issue #202: the supplier billable amount is the one figure for what the supplier charges
+            checklist.supplier_amount = money(billable)
         checklist.margin = money(target.total_minor - target.supplier_cost_minor)
         try:
             # Southair's balance only for a Southair booking: it says nothing about another supplier's account.
@@ -469,3 +524,98 @@ async def resolve_issuance(viewer: Viewer, request: IssuanceResolveRequest, book
     if len(tickets) != len(request.ticket_numbers):
         raise HTTPException(422, "Give one ticket number per traveler.")
     return await _ticket_email(await _run(issuance_service.resolve(booking_id, viewer, request.outcome, request.reason.strip(), tickets)), booking_id)
+
+
+def _billable_minor(booking_id: str) -> int | None:
+    """Issue #202: the booking's supplier billable amount, or None (not set, before migration 0037, or unreadable)."""
+    from fastapi import HTTPException
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.db import agencies, finance_ops, online_attempts
+
+    try:
+        with agencies.application_engine().begin() as connection:
+            if not online_attempts.has_finance_ops(connection):
+                return None
+            found = finance_ops.billing(booking_id, connection)
+    except (HTTPException, SQLAlchemyError):
+        return None
+    return found.billable_minor if found else None
+
+
+# ---------- Super Admin corrections (travelian#225) ----------
+
+SuperAdmin = Annotated[BackOfficeUser, Depends(require_super_admin)]
+CORRECTION_RESPONSES = {403: {"description": "Super Admin only."}, 404: {"description": "No such booking or traveler."},
+                        409: {"description": "Nothing changed, or no customer record."}, 422: {"description": "Invalid value or no reason."}}
+
+
+def _corrected(result: booking_corrections.Corrected) -> CorrectionResult:
+    message = "Corrected and logged."
+    if result.sent_to_airline:
+        message += " This booking was already sent to the airline: correct it with the airline too."
+    return CorrectionResult(fields=result.fields, sent_to_airline=result.sent_to_airline, message=message)
+
+
+@router.put("/{booking_id}/travelers/{position}", response_model=CorrectionResult, responses=CORRECTION_RESPONSES)
+async def correct_traveler(viewer: SuperAdmin, body: TravelerCorrection, booking_id: Annotated[str, Path(max_length=64)],
+                           position: Annotated[int, Path(ge=0, le=20)]):
+    """Correct a traveler's title, name, date of birth or document on this booking. Super Admin only; needs a reason;
+    logged on the booking (fields and reason, never values). Prices, payments and tickets are not changed."""
+    changes = body.model_dump(exclude={"reason"}, exclude_none=True)
+    try:
+        result = await run_in_threadpool(booking_corrections.correct_traveler, booking_id, position, changes, body.reason, viewer.user_id)
+    except booking_corrections.CorrectionRefused as error:
+        raise HTTPException(error.status, error.message) from None
+    return _corrected(result)
+
+
+@router.put("/{booking_id}/customer-name", response_model=CorrectionResult, responses=CORRECTION_RESPONSES)
+async def correct_customer_name(viewer: SuperAdmin, body: CustomerNameCorrection, booking_id: Annotated[str, Path(max_length=64)]):
+    """Correct the customer's name on this booking. Super Admin only; needs a reason; logged."""
+    changes = body.model_dump(exclude={"reason"}, exclude_none=True)
+    try:
+        result = await run_in_threadpool(booking_corrections.correct_customer, booking_id, changes, body.reason, viewer.user_id)
+    except booking_corrections.CorrectionRefused as error:
+        raise HTTPException(error.status, error.message) from None
+    return _corrected(result)
+
+
+# ---------- notes (gateway#89) ----------
+
+NOTE_RESPONSES = {403: {"description": "Back office only."}, 404: {"description": "No such booking."}, 422: {"description": "Empty or too long."}}
+
+
+def _note_view(note: booking_notes.Note) -> BookingNote:
+    return BookingNote(id=note.id, body=note.body, created_at=note.created_at, created_by_user_id=note.created_by_user_id,
+                       created_by_role=note.created_by_role)
+
+
+async def _visible_booking(viewer, booking_id: str):
+    bookings = await run_in_threadpool(_read_bookings)
+    booking = service.find_booking(bookings, booking_id)
+    if booking is None or not service.visible_to(booking, viewer.visibility):
+        raise HTTPException(404, "Booking not found.")
+    return booking
+
+
+@router.get("/{booking_id}/notes", response_model=BookingNotes, response_model_exclude_none=True, responses=NOTE_RESPONSES)
+async def list_booking_notes(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+    """Staff notes on this booking, newest first. Back office only."""
+    booking = await _visible_booking(viewer, booking_id)
+    try:
+        notes = await run_in_threadpool(booking_notes.list_notes, booking.booking_id)
+    except booking_notes.NoteRefused as error:
+        raise HTTPException(error.status, error.message) from None
+    return BookingNotes(notes=[_note_view(n) for n in notes])
+
+
+@router.post("/{booking_id}/notes", response_model=BookingNote, response_model_exclude_none=True, status_code=201, responses=NOTE_RESPONSES)
+async def add_booking_note(viewer: Viewer, body: AddBookingNote, booking_id: Annotated[str, Path(max_length=64)]):
+    """Add a note (up to 1,000 characters). Back office only; also logged on the Audit tab as "Note added" (without the text)."""
+    booking = await _visible_booking(viewer, booking_id)
+    try:
+        note = await run_in_threadpool(booking_notes.add_note, booking.booking_id, body.body, viewer.user_id)
+    except booking_notes.NoteRefused as error:
+        raise HTTPException(error.status, error.message) from None
+    return _note_view(note)

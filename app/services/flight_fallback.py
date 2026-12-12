@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 ACTION = "Booked and payment received. Confirm with supplier, issue the ticket, and share it with the customer."
 LOST_ACTION = "Booked and payment received, but the airline hold is lost. Refund the customer or rebook a new fare, and contact them."
 THIRTY_MINUTES = timedelta(minutes=30)
-SUPPLIER_NAMES = {"southair": "Southair", "sooperfare": "SooperFare"}
+SUPPLIER_NAMES = {"southair": "Southair", "sooperfare": "SooperFare", "kyte": "Kyte"}
 
 
 def _now() -> datetime:
@@ -55,6 +55,8 @@ async def hold_status(target: store.Target, now: datetime, client_factory=None, 
                 return "unclear", "SooperFare's booking list doesn't show this booking"
             status = str(record.get("reservation_status") or "")
             return ("active", "SooperFare shows it active") if status == "active" else ("lost", f"SooperFare shows it '{status or 'unknown'}'")
+        if provider == "kyte":
+            return "unclear", "Kyte bookings aren't checked automatically"
         from app.vendors.flights.southair import normalize
         from app.vendors.flights.southair.client import configured_client
 
@@ -88,7 +90,7 @@ def _search_for(row: dict, people) -> "object":
 
 
 def _same(saved: dict, offered: dict | None) -> bool:
-    return isinstance(offered, dict) and all(saved.get(key) == offered.get(key) for key in ("direction", "flight_number", "departure_local", "fare_name"))
+    return isinstance(offered, dict) and all(saved.get(key) == offered.get(key) for key in ("direction", "leg", "flight_number", "departure_local", "fare_name"))
 
 
 def _booking_row(reference: str) -> dict:

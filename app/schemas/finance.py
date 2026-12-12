@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from app.schemas.booking_common import BookingMoney
 
-RefundMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast"]
+RefundMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah"]
 RefundStatus = Literal["requested", "approved", "paid", "rejected"]
 
 
@@ -29,11 +29,22 @@ class AuditEntryView(BaseModel):
     before: Any = None
     after: Any = None
     reason: str | None = None
+    actor_name: str | None = None
+    subject: str | None = Field(None, description="What it is about, in words: a ticket sale's number, passenger and amount, a user, an agency.")
+    subject_supplier: str | None = Field(None, description="Only with the supplier names permission.")
+    pnr: str | None = Field(None, description="The ticket sale's PNR.")
+
+
+class AuditPerson(BaseModel):
+    id: str
+    name: str
 
 
 class AuditLogPage(BaseModel):
     entries: list[AuditEntryView]
     total: int
+    names: dict[str, str] = Field(default_factory=dict, description="Names for the ids inside before / after.")
+    people: list[AuditPerson] = Field(default_factory=list, description="Everyone with an entry, for the Who filter.")
 
 
 class SupplierChargeView(BaseModel):
@@ -114,9 +125,10 @@ class ProfitView(BaseModel):
     selling: BookingMoney
     fees_charged: BookingMoney = Field(description="Fees the customer paid on top of the fare (card fee).")
     supplier_charge: BookingMoney | None = Field(None, description="Null when not known.")
-    supplier_charge_basis: Literal["recorded", "quoted", "not_known"]
+    supplier_charge_basis: Literal["billable", "recorded", "quoted", "not_known"]
     payment_fees: BookingMoney
     refunds: BookingMoney
+    shortfall: BookingMoney | None = Field(None, description="D57: accepted payment difference (less received than the total).")
     profit: BookingMoney | None = Field(None, description="Null = 'Profit: not known' (no real supplier cost).")
     missing: list[Literal["payment_fees"]] = Field(default_factory=list, description="Parts not recorded yet; shown as 'Not recorded'.")
 
@@ -131,7 +143,7 @@ class BookingFinanceView(BaseModel):
 
 
 PaymentStatus = Literal["awaiting_check", "confirmed", "rejected"]
-PaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast"]
+PaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah"]
 
 
 class FinancePaymentRow(BaseModel):
@@ -328,10 +340,15 @@ class BookingProfitRow(BaseModel):
     customer: str | None = None
     sales: BookingMoney
     supplier_charge: BookingMoney | None = None
-    supplier_charge_basis: Literal["recorded", "quoted", "not_known"]
+    supplier_charge_basis: Literal["billable", "recorded", "quoted", "not_known"]
     payment_fees: BookingMoney
     refunds: BookingMoney
     profit: BookingMoney | None = None
+
+
+class ReportAgency(BaseModel):
+    id: str
+    name: str
 
 
 class FinanceReport(BaseModel):
@@ -347,6 +364,7 @@ class FinanceReport(BaseModel):
     refunds_due_count: int
     supplier_spend: list[SupplierSpendRow] | None = Field(None, description="Cost and margin permission only.")
     payments_by_method: list[MethodRow]
+    agencies: list[ReportAgency] = Field(default_factory=list, description="Agencies with bookings, for the Agency filter.")
 
 
 class StatementPreviewRequest(BaseModel):

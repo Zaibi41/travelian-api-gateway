@@ -6,6 +6,8 @@ service decides what reaches the caller. Field names follow live sandbox answers
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -49,6 +51,26 @@ class HotelContent:
     city: str | None
     country_code: str | None
     address: str | None
+    images: tuple[str, ...] = ()
+
+
+#: Hotel photos: RateHawk's image server only, at most this many per hotel, at this size (RateHawk's own sizes).
+IMAGE_PREFIX = "https://cdn.worldota.net/t/{size}/content/"
+MAX_IMAGES = 10
+IMAGE_SIZE = "640x400"
+
+
+def images(raw: dict) -> tuple[str, ...]:
+    """The hotel's photo URLs, main photo first: `images_ext` (Content API v1), else the older `images` list. Anything
+    not on RateHawk's image server is dropped, so no other address reaches a browser."""
+    found = [item.get("url") for item in raw.get("images_ext") or [] if isinstance(item, dict)] or list(raw.get("images") or [])
+    out = []
+    for url in found:
+        if isinstance(url, str) and url.startswith(IMAGE_PREFIX) and re.fullmatch(r"[A-Za-z0-9/._{}-]+", url[len("https://"):]):
+            out.append(url.replace("{size}", IMAGE_SIZE))
+        if len(out) == MAX_IMAGES:
+            break
+    return tuple(out)
 
 
 def _decimal(value) -> Decimal | None:
@@ -125,7 +147,7 @@ def content(raw: dict) -> HotelContent | None:
     return HotelContent(
         hid=hid, name=name, star_rating=stars if isinstance(stars, int) and stars > 0 else None,
         city=region.get("name"), country_code=region.get("country_code"),
-        address=raw.get("address"),
+        address=raw.get("address"), images=images(raw),
     )
 
 

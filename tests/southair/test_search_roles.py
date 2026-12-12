@@ -84,7 +84,8 @@ def test_provider_names_only_with_the_supplier_names_permission(monkeypatch, lab
 
 
 @pytest.mark.parametrize("outcome", list(OUTCOMES))
-@pytest.mark.parametrize("label", ["customer", "admin", "sub_agency"])
+# "admin" is a back-office role since migration 0042 (full visibility); "sub_agency" is still unknown.
+@pytest.mark.parametrize("label", ["customer", "sub_agency"])
 def test_customer_and_unknown_roles_are_refused(monkeypatch, label, outcome):
     response = search(monkeypatch, label, outcome)
     assert response.status_code == 403 and response.json() == {"detail": "Search access denied."}

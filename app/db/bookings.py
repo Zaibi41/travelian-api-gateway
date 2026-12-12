@@ -65,6 +65,32 @@ def _error_type(error: Exception) -> str:
     return f"{type(error).__name__}/{type(original).__name__}" if original is not None else type(error).__name__
 
 
+def read_booking(reference: str) -> BookingRow | None:
+    """One booking, as list_dashboard_bookings() reads it (the website's itinerary PDF)."""
+    try:
+        with agencies.application_engine().begin() as connection:
+            row = connection.execute(text(_SELECT.text + " AND b.reference = :ref"), {"ref": reference}).mappings().first()
+    except HTTPException:
+        raise BookingsUnavailable() from None
+    except SQLAlchemyError as error:
+        logger.warning("Booking read failed: %s", _error_type(error))
+        raise BookingsUnavailable() from None
+    return _row(row) if row is not None else None
+
+
+def _row(row) -> BookingRow:
+    return BookingRow(
+        booking_id=row["reference"], pnr=row["pnr"], product=row["product"], provider=row["provider_id"],
+        status=row["booking_status"], payment_status=row["payment_status"], ticket_status=row["issuance_status"],
+        created_at=row["created_at"], hold_expires_at=row["hold_expires_at"], currency=row["currency"],
+        total_minor=row["total_minor"], supplier_cost_minor=row["supplier_cost_minor"],
+        import_source=row["import_source"], agency_id=row["agency_id"],
+        agency_name=row["agency_name"], updated_at=row["updated_at"], customer_name=row["customer_name"],
+        itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, final_pnr=row.get("final_pnr") or None,
+        cost_known=row.get("cost_known", True) is not False,
+    )
+
+
 def list_dashboard_bookings() -> list[BookingRow]:
     try:
         # agencies.application_engine is resolved at call time (tests patch it).
@@ -76,20 +102,38 @@ def list_dashboard_bookings() -> list[BookingRow]:
     except SQLAlchemyError as error:
         logger.warning("Bookings read failed: %s", _error_type(error))
         raise BookingsUnavailable() from None
-    return [
-        BookingRow(
-            booking_id=row["reference"], pnr=row["pnr"], product=row["product"], provider=row["provider_id"],
-            status=row["booking_status"], payment_status=row["payment_status"], ticket_status=row["issuance_status"],
-            created_at=row["created_at"], hold_expires_at=row["hold_expires_at"], currency=row["currency"],
-            total_minor=row["total_minor"], supplier_cost_minor=row["supplier_cost_minor"],
-            import_source=row["import_source"], agency_id=row["agency_id"],
-            agency_name=row["agency_name"], updated_at=row["updated_at"], customer_name=row["customer_name"],
-            itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, final_pnr=row.get("final_pnr") or None,
-            cost_known=row.get("cost_known", True) is not False,
-        )
-        for row in rows
-    ]
+    return [_row(row) for row in rows]
 
 
 class BookingsUnavailable(Exception):
     """The bookings database could not be read."""
+
+
+@dataclass(frozen=True)
+class ActivityRow:
+    """One booking event for the dashboard's Recent activity (gateway#87): what, when, who, which booking. Never its details."""
+
+    action: str
+    at: datetime
+    booking_id: str
+    product: str
+    actor_user_id: str | None
+    actor_role: str | None
+
+
+def recent_activity(limit: int, include_unrecorded: bool) -> list[ActivityRow]:
+    """The latest booking events across bookings, newest first. A supplier hold Travelian couldn't record
+    ('hold_unrecorded') only reaches viewers with supplier access, as on Bookings."""
+    try:
+        with agencies.application_engine().begin() as connection:
+            rows = connection.execute(text(
+                "SELECT e.action, e.created_at, b.reference, b.product, e.actor_user_id, r.name AS actor_role FROM booking_events e"
+                " JOIN bookings b ON b.id = e.booking_id LEFT JOIN users u ON u.id = e.actor_user_id LEFT JOIN roles r ON r.id = u.role_id"
+                " WHERE b.product IN ('flight', 'group', 'hotel', 'umrah') AND (:all OR b.booking_status <> 'hold_unrecorded')"
+                " ORDER BY e.created_at DESC, e.id DESC LIMIT :limit"), {"limit": limit, "all": include_unrecorded}).mappings().all()
+    except HTTPException:
+        raise BookingsUnavailable() from None
+    except SQLAlchemyError as error:
+        logger.warning("Recent activity read failed: %s", _error_type(error))
+        raise BookingsUnavailable() from None
+    return [ActivityRow(r["action"], r["created_at"], r["reference"], r["product"], r["actor_user_id"], r["actor_role"]) for r in rows]

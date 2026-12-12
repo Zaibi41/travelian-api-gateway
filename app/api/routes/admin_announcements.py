@@ -1,13 +1,14 @@
 """Admin announcements (travelian#92): short messages shown in every staff member's admin top bar.
 
-- GET /admin/announcements: the live ones (active, started, not ended), newest first. Every back-office role.
+- GET /admin/announcements: the live ones for the viewer (active, started, not ended), newest first.
+  Every back-office and agency role.
 - GET /admin/announcements/all: every announcement not deleted, with its status. Super Admin only.
 - POST /admin/announcements: post one. Super Admin only.
 - POST /admin/announcements/{id}/end: take it off the top bar now. Super Admin only.
 - DELETE /admin/announcements/{id}: remove it from the top bar and the list (the record and its audit trail are kept).
   Super Admin only.
 
-Agency and customer roles get 403: announcements are for staff (issue #92 default: not shown).
+Agency users see the ones for agencies or both. Customer roles get 403.
 """
 
 from datetime import datetime
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.core.field_visibility import BackOfficeUser, require_back_office, require_super_admin
+from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser, require_search_viewer, require_super_admin
 from app.db import admin_announcements as store
 
 router = APIRouter(prefix="/admin/announcements", tags=["admin announcements"],
@@ -37,7 +38,11 @@ class AnnouncementList(BaseModel):
     items: list[AnnouncementView]
 
 
+Audience = Literal["staff", "agencies", "both"]
+
+
 class ManagedAnnouncement(AnnouncementView):
+    audience: Audience = Field(description="Who sees it in their top bar.")
     status: Literal["active", "scheduled", "ended"] = Field(
         description="active: in the top bar now; scheduled: its start time is ahead; ended: ended by hand or its end time passed.")
     ended_at: datetime | None = None
@@ -56,6 +61,7 @@ class CreateAnnouncementRequest(BaseModel):
     message: str = Field(max_length=2000, description="Plain text. Extra spaces and line breaks are removed; < and > are refused.")
     starts_at: datetime | None = Field(None, description="Optional; with a time zone. Shown from then on.")
     ends_at: datetime | None = Field(None, description="Optional; with a time zone, in the future and after starts_at.")
+    audience: Audience = "staff"
 
 
 def _view(item: store.Announcement) -> AnnouncementView:
@@ -63,7 +69,8 @@ def _view(item: store.Announcement) -> AnnouncementView:
 
 
 def _managed(item: store.Announcement) -> ManagedAnnouncement:
-    return ManagedAnnouncement(**_view(item).model_dump(), status=item.status, ended_at=item.ended_at)
+    return ManagedAnnouncement(**_view(item).model_dump(), status=item.status, ended_at=item.ended_at,
+                               audience=item.audience)  # type: ignore[arg-type]
 
 
 def _refused(error: store.AnnouncementError) -> HTTPException:
@@ -71,9 +78,10 @@ def _refused(error: store.AnnouncementError) -> HTTPException:
 
 
 @router.get("", response_model=AnnouncementList)
-async def list_announcements(viewer: Annotated[BackOfficeUser, Depends(require_back_office)]) -> AnnouncementList:
-    """What the admin top bar shows, newest first. Empty list when there are none."""
-    items = await run_in_threadpool(store.list_live)
+async def list_announcements(viewer: Annotated[BackOfficeUser, Depends(require_search_viewer)]) -> AnnouncementList:
+    """What the viewer's top bar shows, newest first: staff see those for staff or both, agency users those for agencies or
+    both. Empty list when there are none. Customers get 403."""
+    items = await run_in_threadpool(store.list_live, viewer.role not in BACK_OFFICE_ROLES)
     return AnnouncementList(items=[_view(item) for item in items])
 
 
@@ -92,7 +100,21 @@ async def create_announcement(body: CreateAnnouncementRequest,
     """Post an announcement. All staff see it in the top bar within a minute (the page checks every minute)."""
     try:
         item = await run_in_threadpool(lambda: store.create(body.message, viewer.user_id, viewer.role,
-                                                            starts_at=body.starts_at, ends_at=body.ends_at))
+                                                            starts_at=body.starts_at, ends_at=body.ends_at, audience=body.audience))
+    except store.AnnouncementError as error:
+        raise _refused(error) from None
+    return _managed(item)
+
+
+@router.put("/{announcement_id}", response_model=ManagedAnnouncement, responses={
+    404: {"description": "No announcement with that id."}, 409: {"description": "It has ended."}, 422: {"description": "As when posting."},
+})
+async def edit_announcement(announcement_id: str, body: CreateAnnouncementRequest,
+                            viewer: Annotated[BackOfficeUser, Depends(require_super_admin)]) -> ManagedAnnouncement:
+    """Change the text, times or audience of one that hasn't ended."""
+    try:
+        item = await run_in_threadpool(lambda: store.update(announcement_id, body.message, viewer.user_id, viewer.role,
+                                                            starts_at=body.starts_at, ends_at=body.ends_at, audience=body.audience))
     except store.AnnouncementError as error:
         raise _refused(error) from None
     return _managed(item)

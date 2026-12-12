@@ -2,6 +2,8 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
+from typing import Literal
+
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -42,6 +44,15 @@ class Settings(BaseSettings):
     # Al Haider holds (create/booking): off until Al Haider confirms that an unpaid booking expires by itself.
     # agency_info comes from the token's own profile (GET /api/user), not from settings.
     group_al_haider_hold_enabled: bool = False
+    # Al Ayyan (Group Ticketing): API key (X-Api-Token) and the agent login. Customers see its fares only with
+    # AL_AYYAN_PUBLIC_ENABLED=true. AL_AYYAN_TEST_SYSTEM=true while AL_AYYAN_BASE_URL is Al Ayyan's test system: its seats
+    # aren't real, so a hold takes no payment. Going live: the live URL, key and login, then AL_AYYAN_TEST_SYSTEM=false.
+    al_ayyan_public_enabled: bool = False
+    al_ayyan_test_system: bool = False
+    al_ayyan_base_url: str | None = None
+    al_ayyan_api_token: SecretStr | None = None
+    al_ayyan_username: str | None = None
+    al_ayyan_password: SecretStr | None = None
     skypass_endpoint: str | None = None
     skypass_client_id: SecretStr | None = None
     skypass_client_secret: SecretStr | None = None
@@ -52,6 +63,9 @@ class Settings(BaseSettings):
     notify_email_enabled: bool = False
     notify_emails: str = ""
     notify_email_from: str = "Travelian <noreply@travelian.pk>"
+    # A supplier or payment API that has failed every call for this many minutes is emailed to NOTIFY_EMAILS once,
+    # and again when it answers. 0 turns the email off.
+    supplier_failing_alert_minutes: int = 5
     # gateway#59: SNS topic ARNs (comma-separated) allowed to post SES bounces and complaints to /v1/webhooks/ses.
     # Empty (default): every message is refused.
     ses_sns_topic_arns: str = ""
@@ -93,6 +107,29 @@ class Settings(BaseSettings):
     # Hold (booking) and ticketing are separate switches, both off by default.
     southair_booking_enabled: bool = False
     southair_ticketing_enabled: bool = False
+    # Kyte (gokyte.com: easyJet, Ryanair, Wizz Air, Transavia, Jet2, IndiGo, Volotea, AJet, ...). Calls only from the IP Kyte
+    # whitelists (the production server). Off until KYTE_API_KEY is set (SSM flights/kyte/api-key or .env). Fares are
+    # requests (staff confirm) until KYTE_BOOKING_ENABLED is wired to Kyte's booking.
+    kyte_base_url: str = Field("https://api.sandbox.gokyte.com", pattern=r"^https://[^/]+$")
+    kyte_api_key: SecretStr | None = None
+    kyte_timeout_seconds: float = Field(25.0, gt=0, le=60)
+    # Website searches include Kyte only with this on (default: back-office searches only, e.g. while on the sandbox).
+    kyte_public_enabled: bool = False
+    # Staff can book Kyte fares. Sandbox (KYTE_BASE_URL above): test bookings, paid with Kyte's test cards; no real seat.
+    # Going live: KYTE_BASE_URL and KYTE_API_KEY from Kyte, KYTE_LIVE_BOOKING_ENABLED=true and KYTE_PAYMENT_METHOD, the method
+    # Kyte set up for Travelian (agencyWallet: a wallet at the airline; agencyCash: BSP). No card is ever sent on live.
+    kyte_live_booking_enabled: bool = False
+    kyte_payment_method: Literal["", "agencyWallet", "agencyCash"] = ""
+    kyte_booking_enabled: bool = False
+    # Hitit Crane NDC 20.1 (PIA). HITIT_BASE_URL is the CraneNDCService endpoint (UAT or live, from Hitit); username and
+    # password from Hitit (SSM / .env). Off until all three are set. Back-office searches only unless HITIT_PUBLIC_ENABLED.
+    hitit_base_url: str | None = Field(None, pattern=r"^https://")
+    hitit_username: str | None = None
+    hitit_password: SecretStr | None = None
+    # The AgencyID sent in each request's Party block; the username when empty.
+    hitit_agency_id: str | None = None
+    hitit_timeout_seconds: float = Field(30.0, gt=0, le=90)
+    hitit_public_enabled: bool = False
     # SooperFare (airline aggregator: Airblue, AirSial, PIA, Fly Jinnah, ...). Calls go out from the static IP it whitelists.
     sooperfare_base_url: str | None = None
     sooperfare_username: str | None = None
@@ -104,6 +141,9 @@ class Settings(BaseSettings):
     # Off until the owner approves the first real confirm: POST /v1/booking/confirm issues the ticket and charges
     # Travelian's SooperFare balance. Off: only the exact request is shown (supplier-confirm with preview).
     sooperfare_confirm_enabled: bool = False
+    # Raw supplier console (Super Admin): calls that change a booking at SooperFare (reservation, submit extras,
+    # confirm = issue and charge, cancel, void). Off by default; reads always work.
+    sooperfare_raw_write_enabled: bool = False
     # Issuing stops this many seconds before the hold's time limit.
     ticketing_deadline_margin_seconds: int = Field(120, ge=0, le=3600)
     # Flight selling price = supplier fare + percent + fixed amount per passenger (D23).
@@ -139,12 +179,37 @@ class Settings(BaseSettings):
     ratehawk_language: str = Field("en", pattern=r"^[a-z]{2}$")
     # Calls that change supplier state (booking finish, cancel, order groups, profiles): off by default.
     ratehawk_write_enabled: bool = False
+    # Hotel booking (gateway#97). The server's public IP, sent with each booking (RateHawk asks for the user's IP);
+    # unset: 127.0.0.1. The email RateHawk gets when a booking has no customer email.
+    ratehawk_user_ip: str | None = Field(None, max_length=45)
+    ratehawk_contact_email: str | None = Field(None, max_length=254)
+    # Hotelbeds (APItude Hotel Booking API 1.0 + Content API 1.0, hotels). Api-key + X-Signature (SHA-256 of key, secret and
+    # the Unix time), server only. The host (test or live) comes from here: the booking API is {endpoint}/hotel-api/1.0, content
+    # {endpoint}/hotel-content-api/1.0. Without all three, Hotelbeds is left out of hotel search.
+    hotelbeds_endpoint: str | None = None
+    hotelbeds_api_key: SecretStr | None = None
+    hotelbeds_secret: SecretStr | None = None
+    hotelbeds_timeout_seconds: float = Field(30.0, gt=0, le=120)
+    # Hotelbeds asks for at least 60 seconds on booking confirmation.
+    hotelbeds_booking_timeout_seconds: float = Field(60.0, ge=60, le=180)
+    hotelbeds_language: str = Field("ENG", pattern=r"^[A-Z]{3}$")
+    # sourceMarket: prices returned may only be shown in this market.
+    hotelbeds_source_market: str = Field("PK", pattern=r"^[A-Z]{2}$")
+    # Booking and cancelling at Hotelbeds (real stays on the live host): off by default.
+    hotelbeds_write_enabled: bool = False
+    # Website hotel booking with card payment: off = website hotel bookings are requests staff follow up.
+    # Turn on only with RateHawk's production key (sandbox bookings are not real stays).
+    public_hotel_booking_enabled: bool = False
     # Hotel selling price = supplier price + this percent. Unset (or empty) counts as 0.
     hotel_markup_percent: Decimal | None = Field(None, ge=0, le=100)
     # Exact portal origins allowed by CORS, e.g. ["http://localhost:8080"].
     cors_allowed_origins: list[str] = []
     # Public website booking (guests, no login). Off until turned on per product.
     public_group_booking_enabled: bool = False
+    # PAYMENT_TEST_LISTING: a Rs 10 test fare in the website's Group Ticketing results, for a signed-in Super Admin only.
+    # Booked through the normal checkout, so every payment gateway checkout offers can be tried with real money; it is a
+    # payment test booking (app.db.payment_tests), never sent to a supplier. Off: nobody sees it and it can't be booked.
+    payment_test_listing: bool = False
     # Website flights: off -> a request for staff (no supplier call, no payment). On -> the fare is held at the supplier
     # (SOUTHAIR_/SOOPERFARE_BOOKING_ENABLED per provider) and paid by card (PayFast, auto-issued when ticketing is on,
     # D48), bank transfer or JazzCash (staff verify and issue, D49). Restricted airlines always stay requests (D32).
@@ -170,6 +235,25 @@ class Settings(BaseSettings):
     payfast_merchant_name: str = "Travelian"
     payfast_base_url: str = Field("https://ipguat.apps.net.pk", pattern=r"^https://[^/]+$")
     payfast_timeout_seconds: float = Field(20, gt=0, le=60)
+    # Bank Alfalah — Alfa Payment Gateway (card, Alfa Wallet or Alfalah account on APG's own page). Sandbox host: https://sandbox.bankalfalah.com,
+    # production: https://payments.bankalfalah.com. On the sandbox (test money) it is offered only with ALFALAH_ALLOW_SANDBOX,
+    # and a sandbox payment never starts automatic issuing (staff review it). Credentials and keys: Parameter Store.
+    alfalah_allow_sandbox: bool = False
+    alfalah_merchant_id: SecretStr | None = None
+    alfalah_store_id: SecretStr | None = None
+    alfalah_merchant_hash: SecretStr | None = None
+    alfalah_merchant_username: SecretStr | None = None
+    alfalah_merchant_password: SecretStr | None = None
+    alfalah_key1: SecretStr | None = None
+    alfalah_key2: SecretStr | None = None
+    alfalah_base_url: str = Field("https://sandbox.bankalfalah.com", pattern=r"^https://[^/]+$")
+    alfalah_timeout_seconds: float = Field(20, gt=0, le=60)
+    # Orders still open (no result reached us) are asked about again every interval, from MIN_AGE (the customer is
+    # still on APG's page) until MAX_AGE after they started; at most BATCH orders per pass.
+    alfalah_recheck_interval_seconds: float = Field(300, ge=30, le=3600)
+    alfalah_recheck_min_age_seconds: float = Field(600, ge=60, le=86_400)
+    alfalah_recheck_max_age_seconds: float = Field(172_800, ge=3600, le=1_209_600)
+    alfalah_recheck_batch: int = Field(50, ge=1, le=500)
     model_config = SettingsConfigDict(
         env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore"
     )

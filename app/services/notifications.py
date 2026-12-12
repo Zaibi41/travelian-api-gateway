@@ -20,11 +20,13 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.db import agencies
+from app.services import notification_settings
 
 logger = logging.getLogger(__name__)
 
 KINDS = {"hold_created", "booking_requested", "restricted_request", "bank_transfer_hold", "paid_issuance_pending", "auto_issued",
-         "auto_issue_failed", "paid_not_ticketed", "book_only_hold", *("paid_not_issued", "paid_not_issued_30m", "paid_hold_lost")}
+         "auto_issue_failed", "paid_not_ticketed", "book_only_hold", *("paid_not_issued", "paid_not_issued_30m", "paid_hold_lost"),
+         "contact_message"}
 
 #: Red alerts: a customer paid by card and has no ticket. Shown as urgent in the admin (Notifications > Booking alerts).
 URGENT_KINDS = frozenset({"paid_not_issued", "paid_not_issued_30m", "paid_hold_lost", "low_supplier_balance"})
@@ -55,12 +57,18 @@ def _mark_emailed(notification_id: str) -> None:
 
 
 def recipients() -> list[str]:
-    return [address.strip() for address in settings.notify_emails.split(",") if "@" in address]
+    """System > Settings, or NOTIFY_EMAILS until it is saved there."""
+    return list(notification_settings.current()["emails"])
+
+
+def email_on() -> bool:
+    """The server's master switch, and not turned off in System > Settings."""
+    return settings.notify_email_enabled and bool(notification_settings.current()["email_enabled"])
 
 
 def email_configured() -> bool:
     """Email alerts are switched on and have someone to go to (SES itself is only known when a send is tried)."""
-    return bool(settings.notify_email_enabled and recipients())
+    return bool(email_on() and recipients())
 
 
 def _message(subject: str, body: str, html: str | None) -> dict:
@@ -71,7 +79,7 @@ def _message(subject: str, body: str, html: str | None) -> dict:
 
 
 def _send_email(subject: str, body: str, html: str | None = None) -> bool:
-    if not settings.notify_email_enabled or not recipients():
+    if not email_on() or not recipients():
         return False
     try:
         import boto3
@@ -99,6 +107,7 @@ async def booking_event(kind: str, *, reference: str, passenger: str | None, rou
         "paid_not_ticketed": "Paid, not ticketed: refund or rebook",
         "payment_slip_uploaded": "Payment slip uploaded: check and confirm",
         "possible_double_booking": "Possible double booking: check before taking payment",
+        "supplier_price_higher": "Booked at a higher supplier price: check the cost",
     }
     title = f"{titles.get(kind, 'Booking')}: {reference}"
     details = {"reference": reference, "passenger": passenger, "route": route, "fare": _money(fare_minor, currency),
@@ -128,6 +137,8 @@ def _send_email_reporting(subject: str, body: str, html: str | None = None) -> t
     """Send through SES; (sent, why not). Every skip or refusal is logged in words, so a missing SES setup is visible."""
     if not settings.notify_email_enabled:
         return False, "skipped: NOTIFY_EMAIL_ENABLED is off"
+    if not email_on():
+        return False, "skipped: email is off in System > Settings"
     if not recipients():
         return False, "skipped: no NOTIFY_EMAILS recipients"
     try:
@@ -182,3 +193,20 @@ def recent(limit: int = 50) -> list[dict[str, Any]]:
             {"l": max(1, min(limit, 200))},
         ).mappings().all()
     return [dict(row) for row in rows]
+
+
+async def contact_message(*, name: str, email: str | None, phone: str | None, message: str) -> None:
+    """gateway#114: a message from the website's Contact page. Recorded in the admin (Notifications) first, then emailed to
+    the team as plain text when SES is set up. Raises only when it can't be recorded (the sender is told to try again);
+    the text is never logged."""
+    one_line = " ".join(name.split())[:80]
+    title = f"Website message from {one_line}"
+    details = {"name": one_line, "email": email, "phone": phone, "message": message}
+    notification_id = await run_in_threadpool(_record, "contact_message", None, title, details)
+    body = "\n".join([title, "", f"Name: {one_line}", f"Email: {email or '—'}", f"Mobile: {phone or '—'}", "", message, "",
+                      "Reply to the customer directly; this message is also in the admin under Notifications."])
+    if await run_in_threadpool(_send_email, title, body, None):
+        try:
+            await run_in_threadpool(_mark_emailed, notification_id)
+        except Exception:  # noqa: BLE001
+            pass

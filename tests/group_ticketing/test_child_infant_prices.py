@@ -57,7 +57,7 @@ def test_skypass_prices_children_and_infants_and_the_party_total():
 
 def test_markup_applies_to_each_type_and_cost_only_with_permission():
     with patch.object(settings, "group_ticketing_markup_percent", Decimal("5")):
-        ticket = routes.ticket_view(skypass().tickets[0], ALL, routes.Party(adults=1, children=1))
+        ticket = routes.ticket_view(skypass().tickets[0], ALL, party=routes.Party(adults=1, children=1))
     assert ticket.child_selling_price.amount_minor == 6_300_000  # 60,000 + 5%
     assert ticket.party_total.amount_minor == 9_450_000 + 6_300_000
     assert ticket.child_supplier_cost.amount_minor == 6_000_000

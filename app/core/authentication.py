@@ -186,3 +186,59 @@ async def require_authenticated_user(
         get_verifier(issuer, client_id, settings.cognito_agency_claim).verify,
         credentials.credentials,
     )
+
+
+class IdTokenProfile(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    email: str | None = None
+    name: str | None = None
+    username: str | None = None
+
+
+def _text_claim(claims: dict, key: str, limit: int) -> str | None:
+    value = claims.get(key)
+    if not isinstance(value, str):
+        return None
+    value = " ".join(value.split())
+    return value[:limit] or None
+
+
+def verify_id_token(user: AuthenticatedUser, token: str) -> IdTokenProfile:
+    """The signed-in user's name, email and Cognito username from their Cognito ID token.
+
+    The ID token must be signed by the configured pool, issued to the configured app client (aud), unexpired, and for
+    the same user (sub) as the access token that authenticated the request. Only these three claims are kept.
+    """
+    if len(token) > 16384:
+        raise unauthorized()
+    verifier = get_verifier(user.issuer, user.client_id, settings.cognito_agency_claim)
+    try:
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str) or not header["kid"]:
+            raise unauthorized()
+        with verifier.lock:
+            key = verifier.keys.get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            issuer=user.issuer,
+            audience=user.client_id,
+            options={"require": ["exp", "iat", "iss", "sub", "aud", "token_use"]},
+        )
+    except (PyJWKClientConnectionError, PyJWKSetError, InvalidKeyError, JSONDecodeError):
+        raise HTTPException(status_code=503, detail="Identity verification is temporarily unavailable.") from None
+    except (InvalidTokenError, PyJWKClientError, PyJWKError, ValueError, TypeError, KeyError):
+        raise unauthorized() from None
+    if claims.get("token_use") != "id" or claims.get("sub") != user.subject:
+        raise unauthorized()
+    email = _text_claim(claims, "email", 320)
+    # Only an address Cognito has verified is kept: the admin adds people to an agency by email, so an unverified one
+    # (anyone can type someone else's) must never match. Federated sign-ins send the flag as the text "true".
+    verified = claims.get("email_verified")
+    if email and ("@" not in email or " " in email or not (verified is True or verified == "true")):
+        email = None
+    name = _text_claim(claims, "name", 200) or " ".join(
+        part for part in (_text_claim(claims, "given_name", 100), _text_claim(claims, "family_name", 100)) if part
+    ) or None
+    return IdTokenProfile(email=email.lower() if email else None, name=name, username=_text_claim(claims, "cognito:username", 128))

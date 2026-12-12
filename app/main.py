@@ -26,6 +26,9 @@ async def lifespan(app: FastAPI):
     app.state.ready = True
     # Group holds: expire past their time limit and give the seats back at the supplier.
     stop = asyncio.Event()
+    from app.services import error_log, journey_reminders
+
+    error_log.start()  # Logs > Errors
     job = asyncio.create_task(run_group_hold_expiry(stop))
     # Card-paid website flights not issued (or stuck mid-issue after a restart): one retry, or staff alerted.
     recovery = asyncio.create_task(run_flight_issuance_recovery(stop))
@@ -33,12 +36,18 @@ async def lifespan(app: FastAPI):
     from app.services.supplier_wallets import run_forever as run_supplier_balance_checks
 
     balances = asyncio.create_task(run_supplier_balance_checks(stop))
+    # Safe journey reminders (System > Settings; off until switched on there).
+    reminders = asyncio.create_task(journey_reminders.run_forever(stop))
+    # Bank Alfalah orders whose result never reached us: asked again, so a payment is recorded and a failed one closed.
+    from app.services.public_booking import run_alfalah_recheck_forever
+
+    alfalah_recheck = asyncio.create_task(run_alfalah_recheck_forever(stop))
     try:
         yield
     finally:
         app.state.ready = False
         stop.set()
-        for task in (job, recovery, balances):
+        for task in (job, recovery, balances, reminders, alfalah_recheck):
             task.cancel()
             try:
                 await task

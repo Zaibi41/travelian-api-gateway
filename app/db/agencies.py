@@ -141,7 +141,7 @@ def change(user, body, action, agency_id=None):
             )
             connection.execute(
                 text(
-                    "UPDATE users SET role_id=2,revision=revision+1,updated_at=now() WHERE role_id=1 AND id=(SELECT user_id FROM agency_cognito_assignments WHERE agency_id=:id)"
+                    "UPDATE users SET role_id=2,revision=revision+1,updated_at=now() WHERE role_id=1 AND id IN (SELECT user_id FROM agency_cognito_assignments WHERE agency_id=:id)"
                 ),
                 {"id": record.agency_id},
             )

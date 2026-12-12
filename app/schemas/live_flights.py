@@ -28,6 +28,8 @@ class FareView(BaseModel):
                                                    "'7 kg + 1 pc', or 'Baggage: check with airline'.")
     baggage_detail: str | None = Field(None, description="In full words, e.g. '7 kg hand carry + 20 kg checked'.")
     refund: str | None = None
+    refundable: bool | None = Field(None, description="Whether the supplier says this fare can be refunded (fees may apply). "
+                                                      "Omitted when it doesn't say; `refund` holds the rule's own words.")
     time_limit: str | None = Field(None, description="Supplier's hold time text, e.g. '1 hours for domestic'.")
     selling_price: FlightMoney | None = Field(None, description="Per adult. Omitted when no markup is configured or the supplier sent no total.")
     total_price: FlightMoney | None = Field(None, description="Selling total of this fare for every traveler searched (adults, "
@@ -35,6 +37,11 @@ class FareView(BaseModel):
                                             "when the supplier didn't price every type searched.")
     passenger_prices: list["PassengerPrice"] | None = Field(None, description="The total's breakdown per passenger type "
                                                              "(count and selling price each). Sent with total_price.")
+    base_total: FlightMoney | None = Field(None, description="The airline's base fare for every traveler searched, as the "
+                                           "supplier sent it. Omitted when the supplier sent no base fare for any type searched: "
+                                           "then show the total only, never an estimated split.")
+    taxes_total: FlightMoney | None = Field(None, description="Taxes and fees for every traveler searched: total_price less "
+                                            "base_total. Sent with base_total.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
     supplier_cost: FlightMoney | None = Field(None, description="Per adult. Only with the cost and margin permission.")
     booking_mode: Literal["hold", "request"] = Field("hold", description="request: a restricted airline (D32). No supplier hold "
@@ -44,6 +51,12 @@ class FareView(BaseModel):
 class SegmentView(BaseModel):
     """One flight of a connection, in order. Airports are IATA codes; times are each airport's local time."""
     flight_number: str | None = None
+    airline_code: str | None = Field(None, description="IATA code of the airline this flight is sold under (its flight "
+                                                       "number). Can differ from the connection's airline_code.")
+    airline_name: str | None = None
+    operating_code: str | None = Field(None, description="IATA code of the airline that actually flies it (a codeshare). "
+                                                         "Only sent when it differs from airline_code.")
+    operating_name: str | None = None
     origin: str
     destination: str
     departure_local: str | None = Field(None, description="Local time at origin, YYYY-MM-DDTHH:MM.")
@@ -75,6 +88,48 @@ class JourneyView(BaseModel):
     flights: list[FlightView]
 
 
+class ItineraryLegFare(BaseModel):
+    """The fare on one flight of an itinerary."""
+    name: str
+    baggage: str | None = None
+    baggage_detail: str | None = None
+    refund: str | None = None
+    refundable: bool | None = None
+    selling_price: FlightMoney | None = Field(None, description="This flight's part of the fare's selling_price, per adult: a "
+                                              "later flight is its own supplier price with the percentage markup; the first "
+                                              "flight carries the rest (fixed markup, pricing rule, platform fee), so the parts "
+                                              "add up to selling_price exactly. Omitted when the fare has no price.")
+    total_price: FlightMoney | None = Field(None, description="This flight's part of total_price (every traveler searched), "
+                                            "split the same way. Omitted when the fare has no total_price.")
+
+
+class ItineraryFareView(BaseModel):
+    """One price for the whole multi-city trip: a fare on every flight, booked together."""
+    id: str = Field(description="Opaque.")
+    fare_ids: list[str] = Field(description="One fare ID per flight, in order: send them all to reprice and to book. A flight's fare "
+                                            "has the same ID in every combination of its itinerary, so a page can offer a fare per "
+                                            "flight and find the combination (and its price) the user chose.")
+    name: str = Field(description="The fare name, e.g. 'Value'; 'Value + Flexi' when the flights' fares differ.")
+    legs: list[ItineraryLegFare] = Field(description="Each flight's fare, in order (baggage and refund rules per flight).")
+    refundable: bool | None = Field(None, description="True only when every flight's fare can be refunded; omitted when a fare doesn't say.")
+    selling_price: FlightMoney | None = Field(None, description="Per adult, all flights.")
+    total_price: FlightMoney | None = Field(None, description="Selling total for every traveler searched, all flights.")
+    passenger_prices: list["PassengerPrice"] | None = None
+    base_total: FlightMoney | None = Field(None, description="The airline's base fare for every traveler searched, all flights. "
+                                           "Omitted when the supplier sent none for any flight or type: show the total only.")
+    taxes_total: FlightMoney | None = Field(None, description="total_price less base_total. Sent with base_total.")
+    supplier: str | None = Field(None, description="Only with the supplier names permission.")
+    supplier_cost: FlightMoney | None = Field(None, description="Per adult, all flights. Only with the cost and margin permission.")
+    booking_mode: Literal["hold", "request"] = "hold"
+
+
+class ItineraryView(BaseModel):
+    """Multi-city: flights the supplier sells together (one per searched flight, in order) and their prices."""
+    id: str = Field(description="Opaque.")
+    flights: list[FlightView] = Field(description="One per searched flight, in order. Their own `fares` are empty: prices are in `fares` here.")
+    fares: list[ItineraryFareView] = Field(description="Every allowed combination of one fare per flight, cheapest first.")
+
+
 class ProviderStatus(BaseModel):
     name: str
     status: Literal["responded", "failed", "not_configured"]
@@ -85,13 +140,15 @@ class FlightSearchView(BaseModel):
     expires_at: datetime
     status: Literal["complete", "unavailable"]
     notice: str | None = Field(None, description='D24: "Some results may be missing" only when a provider fails and other results are returned; never with status "unavailable". No provider names.')
-    journeys: list[JourneyView]
+    journeys: list[JourneyView] = Field(description="One-way and round trip. Empty for a multi-city search.")
+    itineraries: list[ItineraryView] | None = Field(None, description="Multi-city only: every bookable combination, cheapest first.")
     providers: list[ProviderStatus] | None = Field(None, description="Only with the supplier names permission.")
 
 
 class RepriceRequest(BaseModel):
     search_id: str = Field(min_length=8, max_length=64)
-    fare_ids: list[str] = Field(min_length=1, max_length=2, description="Outbound fare, then the return fare for a round trip.")
+    fare_ids: list[str] = Field(min_length=1, max_length=4, description="Outbound fare, then the return fare for a round trip; "
+                                                                        "multi-city: the itinerary fare's fare_ids, in order.")
 
 
 class PassengerPrice(BaseModel):
@@ -115,6 +172,9 @@ class RepriceView(BaseModel):
     price_changed: bool = Field(description="True when the revalidated total differs from the search result. A hold then needs accept_price_change.")
     old_total: FlightMoney | None = Field(None, description="Selling total at the search prices. Omitted when the search had no price for every passenger type.")
     new_total: FlightMoney = Field(description="The verified selling total now (same as selling_total).")
+    base_total: FlightMoney | None = Field(None, description="The airline's base fare for every traveler, from the supplier's "
+                                           "confirmation. Omitted when it sent none for any type: show the total only.")
+    taxes_total: FlightMoney | None = Field(None, description="selling_total less base_total. Sent with base_total.")
     booking_enabled: bool = Field(description="Whether this gateway may place a hold for this user.")
     booking_mode: Literal["hold", "request"] = Field("hold", description="request: restricted airline (D32): send a request to book, never a hold.")
     supplier_total: FlightMoney | None = Field(None, description="Only with the cost and margin permission.")
@@ -150,6 +210,7 @@ class HoldPassenger(BaseModel):
     document_number: str | None = Field(None, pattern=r"^[A-Za-z0-9]{1,15}$")
     document_country: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     document_expiry: date | None = None
+    document_issue_date: date | None = Field(None, description="Passport issue date: only for the fares that need it (needs_passport_issue_date).")
     nationality: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     travels_with: int | None = Field(None, ge=0, le=8, description="Infants only: the adult it travels with, counted among adults from 0 (Adult 1 = 0). Default: infant n with adult n.")
     traveler_id: str | None = Field(None, min_length=8, max_length=36, description="A saved person; identity fields are then loaded by the gateway.")
@@ -217,7 +278,7 @@ class HoldRequest(BaseModel):
 
 class HoldView(BaseModel):
     booking_id: str = Field(description="Travelian reference, e.g. TRV-AB12CD.")
-    pnr: str
+    pnr: str | None = Field(None, description="The airline's PNR. Absent while the supplier gives none (Kyte, until the booking is paid).")
     time_limit: datetime | None = Field(None, description="The hold expires then unless ticketed. There is no cancel call.")
     selling_total: FlightMoney
     supplier_cost: FlightMoney | None = Field(None, description="The airline's cost total. Only with the cost and margin permission.")
@@ -228,3 +289,6 @@ class HoldView(BaseModel):
 
 
 FareView.model_rebuild()  # passenger_prices refers to PassengerPrice, defined further down
+ItineraryFareView.model_rebuild()
+ItineraryView.model_rebuild()
+FlightSearchView.model_rebuild()

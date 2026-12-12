@@ -16,7 +16,7 @@ class DestinationSuggestRequest(BaseModel):
 
 class DestinationView(BaseModel):
     kind: Literal["region", "hotel"]
-    id: int = Field(description="Pass back as destination_id with this kind.")
+    id: int | None = Field(None, description="Pass back as destination_id with this kind. None: a city known by name only (search with the name).")
     name: str
     region_type: str | None = Field(None, description="For regions, e.g. City, Airport.")
     country_code: str | None = None
@@ -54,8 +54,10 @@ class HotelSearchRequest(BaseModel):
             raise ValueError(f"A stay can be at most {MAX_NIGHTS} nights.")
         if self.check_in < date.today():
             raise ValueError("Check-in can't be in the past.")
-        if (self.destination_id is None) != (self.destination_kind is None):
-            raise ValueError("Send destination_kind and destination_id together.")
+        if self.destination_id is not None and self.destination_kind is None:
+            raise ValueError("Send destination_kind with destination_id.")
+        if self.destination_kind == "hotel" and self.destination_id is None:
+            raise ValueError("Send destination_id with a hotel.")
         return self
 
 
@@ -74,6 +76,7 @@ class HotelRateView(BaseModel):
     cancellation: Literal["free_until", "non_refundable", "charges_apply"]
     free_cancellation_until: datetime | None = Field(None, description="Supplier time (UTC), when cancellation is free until then.")
     supplier_cost: HotelMoney | None = Field(None, description="Whole stay. Only with the cost and margin permission.")
+    bookable: bool = Field(True, description="False while the rate is in a currency other than Rs (set the USD rate in Settings).")
 
 
 class HotelView(BaseModel):
@@ -83,6 +86,7 @@ class HotelView(BaseModel):
     city: str | None = None
     country_code: str | None = None
     address: str | None = None
+    images: list[str] = Field(default_factory=list, description="Photo URLs (640x400), main photo first; at most 10. Empty when the supplier has none.")
     source: str | None = Field(None, description="D25: provider name or 'Hotel Inventory'. Only with the supplier names permission.")
     rates: list[HotelRateView] = Field(description="Cheapest first.")
 

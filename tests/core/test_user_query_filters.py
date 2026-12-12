@@ -45,10 +45,10 @@ def test_numeric_role_query_is_parsed_and_forwarded(role, monkeypatch):
     response, store = request(monkeypatch, role)
     assert response.status_code == 200
     assert response.json() == []
-    store.assert_called_once_with(20, 0, role, True)
+    store.assert_called_once_with(20, 0, role, True, None, None)
 
 
-@pytest.mark.parametrize("role", ["0", "4", "-1", "abc", "2.5", ""])
+@pytest.mark.parametrize("role", ["0", "7", "-1", "abc", "2.5", ""])
 def test_invalid_role_query_never_reaches_store(role, monkeypatch):
     response, store = request(monkeypatch, role)
     assert response.status_code == 422

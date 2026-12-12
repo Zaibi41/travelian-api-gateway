@@ -202,3 +202,104 @@ def test_contact_change_online_only_on_open_unpaid_website_bookings(database):
             assert (error.status, error.code) == (409, "closed")
         staff = booking_contact.change(reference, email=None, phone_code="+92", phone="3007654321", actor_user_id=None, website=False)
         assert staff.contact.phone == "3007654321"
+
+
+def test_alfalah_payment_recorded_once_and_flagged_as_sandbox_money(database):
+    """Migration 0036: a Bank Alfalah attempt records method 'alfalah' once; a PayFast result can't settle it (nor the reverse)."""
+    connection, _, _ = database
+    booking_id, reference = _booking(connection)
+    public_bookings.create_attempt(reference, "TRVGABCDEF12345678", 1399700, "PKR", provider="alfalah")
+    wrong_provider = public_bookings.record_result("TRVGABCDEF12345678", paid=True, err_code="000", transaction_id="T1",
+                                                   amount_minor=1399700, message=None, source="return", now=NOW)
+    first = public_bookings.record_result("TRVGABCDEF12345678", paid=True, err_code="00", transaction_id="1263781929",
+                                          amount_minor=1399700, message=None, source="return", now=NOW, provider="alfalah", test_money=True)
+    again = public_bookings.record_result("TRVGABCDEF12345678", paid=True, err_code="00", transaction_id="1263781929",
+                                          amount_minor=1399700, message=None, source="notification", now=NOW, provider="alfalah")
+    assert wrong_provider.status == "unknown_basket"
+    assert (first.status, first.payment_status, again.status) == ("paid", "paid", "already_paid")
+    assert _payments(connection, booking_id) == [("alfalah", 1399700, "Bank Alfalah", "1263781929")]
+    assert public_bookings.attempt_by_basket("TRVGABCDEF12345678").reference == reference
+    review = connection.scalar(sa.text("SELECT details -> 'needs_review' FROM booking_events WHERE booking_id = :b AND action = 'payment_recorded'"),
+                               {"b": booking_id})
+    assert "sandbox_test_money" in review
+
+
+def test_sandbox_paid_flight_is_never_picked_for_automatic_issuing(database):
+    """flight_recovery retries stuck card-paid flights; a booking paid with test money (APG sandbox) is never one of them."""
+    from app.db import flight_recovery, issuance
+
+    connection, _, _ = database
+    booking_id, reference = _booking(connection)
+    connection.execute(sa.text("UPDATE bookings SET product = 'flight', updated_at = :t WHERE id = :b"), {"t": NOW - timedelta(hours=1), "b": booking_id})
+    public_bookings.create_attempt(reference, "TRVGSANDBOX1234", 1399700, "PKR", provider="alfalah", test_money=True)
+    public_bookings.record_result("TRVGSANDBOX1234", paid=True, err_code="00", transaction_id="1", amount_minor=1399700, message=None,
+                                 source="return", now=NOW, provider="alfalah")
+    connection.execute(sa.text("UPDATE bookings SET updated_at = :t WHERE id = :b"), {"t": NOW - timedelta(hours=1), "b": booking_id})
+    assert reference not in [ref for ref, *_ in flight_recovery.stuck_card_payments(NOW)]
+    assert issuance.load(reference).test_money is True
+
+
+def test_payfast_works_before_migration_0036(database, monkeypatch):
+    """Migrations run by hand after a deploy: with the new release on the old schema, a PayFast payment, the issuance check
+    and the recovery job work as before (no provider / test_money columns yet)."""
+    from alembic import command
+
+    from app.db import flight_recovery, issuance, online_attempts
+
+    connection, _, config = database
+    command.downgrade(config, "0035_document_issue_date")
+    monkeypatch.setattr(online_attempts, "_has_columns", False)
+    monkeypatch.setattr(online_attempts, "_has_finance_ops", False)  # cached by earlier tests; 0037 is gone after the downgrade
+    booking_id, reference = _booking(connection)
+    connection.execute(sa.text("UPDATE bookings SET product = 'flight' WHERE id = :b"), {"b": booking_id})
+    public_bookings.create_attempt(reference, "B-OLD-SCHEMA", 1399700, "PKR")
+    paid = public_bookings.record_result("B-OLD-SCHEMA", paid=True, err_code="000", transaction_id="T1", amount_minor=1399700,
+                                         message=None, source="notification", now=NOW)
+    assert (paid.status, paid.payment_status) == ("paid", "paid")
+    assert _payments(connection, booking_id) == [("payfast", 1399700, "PayFast", "T1")]
+    assert issuance.load(reference).test_money is False
+    connection.execute(sa.text("UPDATE bookings SET updated_at = :t WHERE id = :b"), {"t": NOW - timedelta(hours=1), "b": booking_id})
+    assert reference in [ref for ref, *_ in flight_recovery.stuck_card_payments(NOW)]
+    assert online_attempts.has_alfalah_columns(connection) is False
+
+
+def test_alfalah_dropped_then_paid_is_still_recorded_and_payfast_never_reopens(database):
+    """A Failed / Dropped order is closed; Bank Alfalah's own later "Paid" for it is still recorded (with an event).
+    PayFast keeps its rule: a failed attempt is never paid later."""
+    connection, _, _ = database
+    booking_id, reference = _booking(connection)
+    public_bookings.create_attempt(reference, "TRVGDROPPED0001", 1399700, "PKR", provider="alfalah")
+    dropped = public_bookings.record_result("TRVGDROPPED0001", paid=False, err_code="dropped", transaction_id=None, amount_minor=None,
+                                            message=None, source="recheck", now=NOW, provider="alfalah")
+    assert dropped.status == "failed" and _payments(connection, booking_id) == []
+    assert connection.scalar(sa.text("SELECT err_code FROM payfast_attempts WHERE basket_id = 'TRVGDROPPED0001'")) == "dropped"
+    paid = public_bookings.record_result("TRVGDROPPED0001", paid=True, err_code="00", transaction_id="99", amount_minor=1399700,
+                                         message=None, source="recheck", now=NOW, provider="alfalah", paid_reopens_failed=True)
+    assert (paid.status, paid.payment_status) == ("paid", "paid")
+    assert _payments(connection, booking_id) == [("alfalah", 1399700, "Bank Alfalah", "99")]
+    assert connection.scalar(sa.text("SELECT count(*) FROM booking_events WHERE booking_id = :b AND action = 'online_payment_reopened'"),
+                             {"b": booking_id}) == 1
+
+    other_id, other = _booking(connection)
+    public_bookings.create_attempt(other, "B-PF-FAILED", 1399700, "PKR")
+    public_bookings.record_result("B-PF-FAILED", paid=False, err_code="002", transaction_id=None, amount_minor=None, message=None,
+                                  source="return", now=NOW)
+    later = public_bookings.record_result("B-PF-FAILED", paid=True, err_code="000", transaction_id="T9", amount_minor=1399700,
+                                          message=None, source="return", now=NOW)
+    assert later.status == "already_failed" and _payments(connection, other_id) == []
+
+
+def test_open_alfalah_attempts_by_age(database):
+    connection, _, _ = database
+    _, reference = _booking(connection)
+    for basket, minutes in (("TRVGNEW00000001", 2), ("TRVGMID00000001", 60), ("TRVGOLD00000001", 60 * 24 * 3)):
+        public_bookings.create_attempt(reference, basket, 1399700, "PKR", provider="alfalah")
+        connection.execute(sa.text("UPDATE payfast_attempts SET created_at = :at WHERE basket_id = :b"),
+                           {"at": NOW - timedelta(minutes=minutes), "b": basket})
+    public_bookings.create_attempt(reference, "B-PAYFAST-OPEN", 1399700, "PKR")
+    connection.execute(sa.text("UPDATE payfast_attempts SET created_at = :at WHERE basket_id = 'B-PAYFAST-OPEN'"), {"at": NOW - timedelta(hours=1)})
+    public_bookings.create_attempt(reference, "TRVGPAID0000001", 1399700, "PKR", provider="alfalah")
+    connection.execute(sa.text("UPDATE payfast_attempts SET created_at = :at, status = 'paid' WHERE basket_id = 'TRVGPAID0000001'"),
+                       {"at": NOW - timedelta(hours=1)})
+    found = public_bookings.open_attempts("alfalah", now=NOW, min_age_seconds=600, max_age_seconds=172_800, limit=50)
+    assert found == ["TRVGMID00000001"]  # not the new one (still on APG's page), the 3-day-old one, PayFast's or a paid one

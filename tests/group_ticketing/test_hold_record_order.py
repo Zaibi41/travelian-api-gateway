@@ -106,6 +106,30 @@ def test_record_is_written_before_the_supplier_is_called(fakes):
     assert pending["provider"] == "skypass" and pending["selling_total_minor"] == 160_000_00 and pending["customer"] is not None
 
 
+@pytest.mark.parametrize("supplier, stored", [
+    ("RX12239ISB088-RX1223968SDL5-RX12239YG7Y5L-RX12239B24DII.", "RX12239ISB088-RX1223968SDL5-RX12239YG7Y5L-RX12239B24DII"),  # 12 Dec 2026
+    (" 4FMUAF - 4KOCE5 ", "4FMUAF - 4KOCE5"),
+    ("4FGYK2-4B4VYB", "4FGYK2-4B4VYB"),
+    ("AB12*CD", None),          # still not storable: saved without a PNR, never lost
+    ("...", None), (None, None),
+])
+def test_the_supplier_pnr_is_stored_without_stray_punctuation(supplier, stored):
+    assert group_holds.storable_pnr(supplier) == stored
+
+
+def test_a_pnr_with_a_trailing_full_stop_is_saved_cleaned(fakes):
+    """Skypass sent "RX12239ISB088-...-RX12239B24DII." (Riyadh Air, 12 Dec 2026): the hold is saved with the PNR
+    cleaned; the supplier's exact text stays in the booking's source record."""
+    raw = "RX12239ISB088-RX1223968SDL5-RX12239YG7Y5L-RX12239B24DII."
+    provider = Provider()
+    provider.hold = AsyncMock(return_value=HeldSeats(raw, "14090:31368", GroupMoney(amount_minor=160_000_00, currency="PKR")))
+    with pytest.raises(GroupHoldError):  # the fake store still refuses; only what is sent to it is checked here
+        hold(provider)
+    confirm = dict(fakes)["confirm_hold"]
+    assert confirm["pnr"] == raw[:-1]
+    assert confirm["supplier_response"]["source"]["supplier_pnr"] == raw
+
+
 def test_save_failure_after_supplier_success_keeps_the_pnr_and_releases_skypass(fakes):
     provider = Provider()
     with pytest.raises(GroupHoldError) as raised:

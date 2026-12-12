@@ -53,7 +53,16 @@ BANNER = {  # state: (background, border, text)
     "issued": ("#e8f6ee", "#1f8a4c", "#14532d"),
     "closed": ("#fdecec", "#c0392b", "#7f1d1d"),
 }
-TRAVELIAN = {"name": "Travelian", "phone": "+92 324 4440014", "email": "travelian.pk@gmail.com", "website": "www.travelian.pk"}
+TRAVELIAN = {"name": "Travelian", "phone": "+92 324 4440014", "email": "info@travelian.pk", "website": "www.travelian.pk"}
+
+
+def _travelian() -> dict[str, str]:
+    """Website > Branding's phone and email when saved, else the PDF's built-in ones (read when a PDF is made)."""
+    from app.services import site_contact
+
+    value = site_contact.saved()
+    return {**TRAVELIAN, "phone": value.phone, "email": value.email} if value else TRAVELIAN
+
 
 #: Airline code -> name, for flights whose data has only the code. Logos come from the website's shared manifest
 #: (app/services/airline_logos, gateway#62); the gateway keeps no logo copies.
@@ -289,7 +298,7 @@ def _booked_by(doc: Itinerary, width: float) -> Table:
     left = [_p(TRAVELIAN["name"], size=10, bold=True, color=NAVY), _line("Booked on", pkt(doc.created_at))]
     if doc.customer:
         left.append(_line("Customer", doc.customer))
-    right = [_p(TRAVELIAN["phone"], size=10, bold=True, color=NAVY), _p(f"{TRAVELIAN['email']}  ·  {TRAVELIAN['website']}", size=9)]
+    right = [_p(_travelian()["phone"], size=10, bold=True, color=NAVY), _p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9)]
     return _card([[left, right]], [width / 2, width / 2], [("LINEAFTER", (0, 0), (0, 0), 0.6, LINE)])
 
 
@@ -327,7 +336,8 @@ def _travelers(doc: Itinerary, width: float) -> Table:
 def _leg(doc: Itinerary, segment: dict, width: float) -> KeepTogether:
     code, airline, flight = airline_of(segment)
     origin, destination = (segment.get("origin") or "").upper(), (segment.get("destination") or "").upper()
-    direction = "Return" if segment.get("direction") == "return" else "Outbound"
+    leg = segment.get("leg")
+    direction = f"Flight {leg}" if isinstance(leg, int) and leg > 0 else "Return" if segment.get("direction") == "return" else "Outbound"
     title = f"{direction}  ·  {city(origin) or origin}  to  {city(destination) or destination}"
     bar = Table([[_p(title, size=10.5, bold=True, color=colors.white)]], colWidths=[width])
     bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), TEAL), ("LEFTPADDING", (0, 0), (-1, -1), 10),
@@ -378,7 +388,7 @@ def render(doc: Itinerary, now: datetime) -> bytes:
         canvas.rect(6 * mm, 6 * mm, page_w - 12 * mm, 11 * mm, fill=1, stroke=0)
         canvas.setFillColor(colors.white)
         canvas.setFont(regular, 8.5)
-        canvas.drawCentredString(page_w / 2, 10.5 * mm, f"{TRAVELIAN['phone']}   ·   {TRAVELIAN['email']}   ·   {TRAVELIAN['website']}")
+        canvas.drawCentredString(page_w / 2, 10.5 * mm, f"{_travelian()['phone']}   ·   {_travelian()['email']}   ·   {TRAVELIAN['website']}")
         canvas.setFillColor(MUTED)
         canvas.setFont(regular, 7)
         canvas.drawString(margin, 19.5 * mm, f"Generated {pkt(now)}. Flight times are local at each airport.")
@@ -428,3 +438,28 @@ def to_png(pdf: bytes, dpi: int = 150) -> bytes:
     out = io.BytesIO()
     sheet.save(out, format="PNG", optimize=True)
     return out.getvalue()
+
+
+def document_for(booking, people, *, pnr: str | None, show_fare: bool = True, ticket_numbers: bool = True) -> Itinerary:
+    """The itinerary of a booking (app.db.bookings.BookingRow) and its people (app.db.booking_people), as the admin prints
+    it. pnr: what the caller may show. ticket_numbers=False leaves them out (the website before the booking is issued)."""
+    from app.services import group_terms
+
+    travelers = []
+    for traveler in (people.travelers if people else []):
+        passport = traveler.document_number if traveler.id_type == "PSPT" else None
+        travelers.append(Traveler(traveler.passenger_type, traveler.title, traveler.first_name, traveler.last_name,
+                                  passport, traveler.selling_minor, traveler.ticket_number if ticket_numbers else None))
+    customer = f"{people.customer.first_name} {people.customer.last_name}".strip() if people and people.customer else booking.customer_name
+    paid = sum(payment.amount_minor for payment in people.payments) if people else 0
+    document = Itinerary(
+        reference=booking.booking_id, product=booking.product, pnr=pnr,
+        booking_status=booking.status, issuance_status=booking.ticket_status, payment_status=booking.payment_status,
+        created_at=booking.created_at, hold_expires_at=booking.hold_expires_at, currency=booking.currency, total_minor=booking.total_minor,
+        paid_minor=paid, travelers=travelers, segments=[segment for segment in (booking.itinerary or []) if isinstance(segment, dict)],
+        customer=customer, show_fare=show_fare, card_fee_minor=sum(getattr(payment, "card_fee_minor", 0) for payment in people.payments) if people else 0,
+    )
+    if group_terms.acknowledgement(getattr(people, "events", None)) is not None:
+        # The booking carries the stored group fare terms: the tag next to the fare and the full line in the terms box.
+        document.fare_note, document.terms = group_terms.TAG, [group_terms.TERM]
+    return document

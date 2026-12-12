@@ -21,9 +21,9 @@ from app.schemas.group_holds import FareTermsView
 Product = Literal["flight", "group", "hotel", "umrah"]
 PaymentMethod = Literal["bank_transfer", "jazzcash", "1link"]
 #: A payment as shown: also PayFast (online, recorded only by the gateway from a verified PayFast result).
-RecordedPaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast"]
+RecordedPaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah"]
 Card = Literal["confirmed", "on_hold", "cancelled", "unpaid", "expiring_soon", "awaiting_issuance", "hold_deadlines", "payment_pending",
-               "paid_not_issued"]
+               "paid_not_issued", "unknown_issuance"]
 DateType = Literal["created"]  # travel date is not stored yet
 DetailSection = Literal["itinerary", "passengers", "payments", "tickets", "servicing", "audit"]
 
@@ -49,6 +49,10 @@ class BookingListCards(BaseModel):
     hold_deadlines: int | None = Field(None, description="Flights and Group Ticketing tabs: open holds not yet expired.")
     payment_pending: int | None = Field(
         None, description="Flights tab only: open holds not fully paid and not past their deadline (the dashboard's Payment pending).",
+    )
+    unknown_issuance: int | None = Field(
+        None, description="Flights tab only (gateway#85): issuing timed out or was unclear, so a ticket may or may not exist; check with the "
+                          "supplier (the dashboard's Unknown issuance).",
     )
 
 
@@ -104,11 +108,44 @@ class BookingFare(BaseModel):
                                                         "was filled in as its total): show cost and profit as n/a. Only with the cost and margin permission.")
 
 
+class RefundCreditOption(BaseModel):
+    """An open Supplier Refund held as credit by this booking's supplier, usable to settle it."""
+
+    id: str
+    number: int
+    remaining: BookingMoney
+    reason: str
+    booking_reference: str | None = None
+
+
 class SupplierPayment(BaseModel):
     """The Supplier payment tab. Only sent with the cost and margin permission."""
 
     amount_due: BookingMoney | None = None
     hold_deadline: datetime | None = None
+    billable_amount: BookingMoney | None = Field(None, description="Issue #202: what the supplier actually bills (editable until settled). "
+                                                                   "The Fare tab and Issue the ticket read this figure.")
+    supplier_id: str | None = None
+    supplier_name: str | None = None
+    settlement_method: Literal["fresh", "refund_credit"] | None = None
+    refund_number: int | None = None
+    credit_used: BookingMoney | None = None
+    settled_at: datetime | None = None
+    note: str | None = None
+    refund_credits: list[RefundCreditOption] = Field(default_factory=list, description="Open refund credits with this supplier.")
+    suppliers: list[dict] = Field(default_factory=list, description="Suppliers to choose from: [{id, name}].")
+    can_edit: bool = Field(False, description="This viewer may set the billable amount and settle (Finance, or record payments).")
+    available: bool = Field(True, description="False before the finance update (migration 0037) is applied.")
+
+
+class PaymentShortfall(BaseModel):
+    """D57: the booking accepted as paid with less received than its total, with the reason."""
+
+    amount: BookingMoney
+    reason_kind: Literal["discount", "goodwill", "channel_rate"]
+    reason: str
+    note: str
+    recorded_at: datetime
 
 
 class BookingCustomer(BaseModel):
@@ -395,6 +432,7 @@ class BookingSegment(BaseModel):
     """One flight of the Itinerary tab, as the supplier described it when the booking was held."""
 
     direction: Literal["outbound", "return"]
+    leg: int | None = Field(None, description="Multi-city: which flight of the trip (1, 2, ...). Omitted for one-way and round trip.")
     origin: str
     destination: str
     airline_code: str | None = None
@@ -409,6 +447,41 @@ class BookingSegment(BaseModel):
     baggage: str | None = Field(None, description="Short, hand carry first: '7 kg', '7+20 kg', or 'Baggage: check with airline'.")
     baggage_detail: str | None = Field(None, description="In full words, e.g. '7 kg hand carry + 20 kg checked'.")
     meal: str | None = None
+
+
+class HotelGuestName(BaseModel):
+    first_name: str
+    last_name: str
+
+
+class HotelStayRoom(BaseModel):
+    adults: int
+    children_ages: list[int] = []
+    guests: list[HotelGuestName]
+
+
+class HotelStayView(BaseModel):
+    """A hotel booking's stay (gateway#97)."""
+    hotel_name: str
+    star_rating: int | None = None
+    city: str | None = None
+    country_code: str | None = None
+    address: str | None = None
+    check_in: date
+    check_out: date
+    nights: int
+    room_type: str
+    board: str
+    cancellation: Literal["free_until", "non_refundable", "charges_apply"]
+    free_cancellation_until: datetime | None = None
+    rooms: list[HotelStayRoom]
+    state: Literal["confirmed", "processing", "failed", "requested", "pending_payment"] = Field(
+        description="confirmed: booked at the hotel (voucher ready); processing: the hotel is confirming it; failed: not booked; "
+                    "requested: a website request, nothing booked; pending_payment: waiting for the customer's card payment.")
+    voucher_available: bool
+    can_check_status: bool = Field(False, description="Ask the hotel supplier again (while processing).")
+    supplier_amount: str | None = Field(None, description='e.g. "USD 96.00". Cost and margin permission only.')
+    exchange_rate: str | None = Field(None, description="The USD to PKR rate used. Cost and margin permission only.")
 
 
 class BookingDetail(BaseModel):
@@ -436,7 +509,12 @@ class BookingDetail(BaseModel):
     chosen_account: str | None = Field(None, description="The receiving account the customer chose at checkout (travelian#76).")
     payment_slips: list[BookingSlip] | None = Field(None, description="Customer payment slips. Omitted when none.")
     amount_paid: BookingMoney | None = Field(None, description="Sum of recorded payments.")
-    amount_due: BookingMoney | None = Field(None, description="Total less recorded payments.")
+    amount_due: BookingMoney | None = Field(None, description="Total less recorded payments (and less an accepted difference, D57).")
+    payment_shortfall: PaymentShortfall | None = Field(None, description="D57: accepted as paid with less received, and why.")
+    can_accept_shortfall: bool = Field(False, description="Part paid, nothing accepted yet, and this viewer may record payments.")
+    sold_through: str | None = Field(None, description="The reseller or channel the booking was sold through (not the customer).")
+    can_edit_sold_through: bool = False
+    can_correct: bool = Field(False, description="Super Admin: may correct travelers and the customer name (travelian#225; the endpoints still check).")
     can_record_payments: bool = Field(False, description="Whether this viewer may record a payment (the endpoint still checks).")
     can_issue_tickets: bool = Field(False, description="Whether this viewer may issue, verify and resolve (the endpoints still check).")
     can_set_selling_price: bool = Field(False, description="Whether this viewer may change the selling price now: on hold, not issued, nothing paid, "
@@ -451,7 +529,58 @@ class BookingDetail(BaseModel):
                                                             "(issue tickets permission, paid in full; the endpoint still checks).")
     customer_email_problems: list[CustomerEmailProblem] | None = Field(None, description="Customer emails not sent: staff contact the customer.")
     supplier_booking: SupplierBookingView | None = Field(None, description="SooperFare bookings, supplier-names permission only.")
+    hotel_stay: HotelStayView | None = Field(None, description="Hotel bookings: the stay, its guests and its state at the hotel supplier.")
     itinerary_available: bool = Field(True, description="The itinerary PDF / PNG can be downloaded. Group bookings: only once Ticketed.")
+
+
+_NAME = r"^[A-Za-z][A-Za-z '\-]{0,63}$"
+
+
+class TravelerCorrection(BaseModel):
+    """Super Admin: correct one traveler on a booking (travelian#225). Leave a field out to keep it. Logged with the reason
+    (which fields, never the values)."""
+
+    title: Literal["MR", "MRS", "MISS", "MASTER"] | None = None
+    first_name: str | None = Field(None, pattern=_NAME)
+    last_name: str | None = Field(None, pattern=_NAME)
+    date_of_birth: date | None = None
+    document_number: str | None = Field(None, pattern=r"^[A-Za-z0-9]{1,15}$")
+    document_country: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+    nationality: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+    document_expiry: date | None = None
+    reason: str = Field(min_length=5, max_length=500, description="Why this is corrected; shown in the booking's audit trail.")
+
+
+class CustomerNameCorrection(BaseModel):
+    """Super Admin: correct the customer's name on a booking (travelian#225). Contact details: customer-contact."""
+
+    first_name: str | None = Field(None, pattern=_NAME)
+    last_name: str | None = Field(None, pattern=_NAME)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class CorrectionResult(BaseModel):
+    fields: list[str] = Field(description="The fields that changed.")
+    sent_to_airline: bool = Field(description="The booking already has a PNR or ticket: correct it with the airline too.")
+    message: str
+
+
+class BookingNote(BaseModel):
+    """gateway#89: a staff note on a booking."""
+
+    id: str
+    body: str
+    created_at: datetime
+    created_by_user_id: str | None = None
+    created_by_role: str | None = None
+
+
+class BookingNotes(BaseModel):
+    notes: list[BookingNote] = Field(description="Newest first.")
+
+
+class AddBookingNote(BaseModel):
+    body: str = Field(min_length=1, max_length=1000, description="The note, up to 1,000 characters.")
 
 
 from app.schemas.finance import ProfitView  # noqa: E402  (forward reference in BookingFare)

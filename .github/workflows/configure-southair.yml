@@ -1,0 +1,188 @@
+name: Configure South Air
+
+# Manual only: Actions → "Configure South Air" → Run workflow.
+# Tests a login to South Air with the given URL and the SOUTHAIR_USERNAME / SOUTHAIR_PASSWORD secrets first; only if that
+# works are they written to the server's shared .env and the API restarted. Nothing changes if the login fails.
+# Credentials travel over scp; they are never printed, never on a command line and never in the repository.
+# The previous .env is kept as .env.bak-<time>.
+#
+# Secrets (Settings → Environments → production), optional: SOUTHAIR_USERNAME, SOUTHAIR_PASSWORD. When not set, the
+# username and password already on the server are kept (only the URL and switches change).
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "South Air API base URL (scheme, host and port only)"
+        required: true
+        default: "https://z8.southair.com.pk:7777"
+        type: string
+      username:
+        description: "South Air username (leave empty to keep the one on the server, or use the SOUTHAIR_USERNAME secret)"
+        required: false
+        default: ""
+        type: string
+      booking:
+        description: "Holds (bookings) through South Air"
+        required: true
+        default: keep
+        type: choice
+        options: [keep, "on", "off"]
+      ticketing:
+        description: "Ticket issuing through South Air"
+        required: true
+        default: keep
+        type: choice
+        options: [keep, "on", "off"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: travelian-production
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    name: Test login, configure and restart
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.LIGHTSAIL_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.LIGHTSAIL_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+
+      - name: Build the settings
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          BOOKING: ${{ inputs.booking }}
+          TICKETING: ${{ inputs.ticketing }}
+          USERNAME_INPUT: ${{ inputs.username }}
+          USERNAME_SECRET: ${{ secrets.SOUTHAIR_USERNAME }}
+          PASSWORD: ${{ secrets.SOUTHAIR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          USERNAME="${USERNAME_INPUT:-$USERNAME_SECRET}"
+          [[ -z "$USERNAME" || "$USERNAME" =~ ^[A-Za-z0-9._@+-]{1,120}$ ]] || { echo "ERROR: the username has characters South Air doesn't use."; exit 1; }
+          # Only South Air's own hosts: the saved password is sent to this URL.
+          [[ "$BASE_URL" =~ ^https://([a-z0-9-]+\.)*southair\.com\.pk(:[0-9]{1,5})?$ ]] || { echo "ERROR: the base URL must be https://<host>.southair.com.pk[:port] with no path."; exit 1; }
+          if [[ -z "$USERNAME" || -z "$PASSWORD" ]]; then echo "No credential secrets set: keeping the username and password on the server."; fi
+          for value in "$USERNAME" "$PASSWORD"; do
+            [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || { echo "ERROR: a secret has a line break."; exit 1; }
+          done
+          umask 077
+          {
+            printf 'SOUTHAIR_BASE_URL=%s\n' "$BASE_URL"
+            [[ -z "$USERNAME" ]] || printf 'SOUTHAIR_USERNAME=%s\n' "$USERNAME"
+            [[ -z "$PASSWORD" ]] || printf 'SOUTHAIR_PASSWORD=%s\n' "$PASSWORD"
+            [[ "$BOOKING" == keep ]] || printf 'SOUTHAIR_BOOKING_ENABLED=%s\n' "$([[ "$BOOKING" == on ]] && echo true || echo false)"
+            [[ "$TICKETING" == keep ]] || printf 'SOUTHAIR_TICKETING_ENABLED=%s\n' "$([[ "$TICKETING" == on ]] && echo true || echo false)"
+          } > "$RUNNER_TEMP/southair.env"
+
+      - name: Test the login, write the settings, restart
+        env:
+          HOST: ${{ vars.LIGHTSAIL_HOST }}
+        run: |
+          set -euo pipefail
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes)
+          scp "${SSH_OPTS[@]}" "$RUNNER_TEMP/southair.env" "deploy@${HOST}:/opt/travelian-api/shared/.southair.incoming"
+          rm -f "$RUNNER_TEMP/southair.env"
+          ssh "${SSH_OPTS[@]}" "deploy@${HOST}" "bash -s" <<'REMOTE'
+          set -Eeuo pipefail
+          APP_DIR="/opt/travelian-api"
+          ENV_FILE="$APP_DIR/shared/.env"
+          INCOMING="$APP_DIR/shared/.southair.incoming"
+          trap 'rm -f "$INCOMING" "${NEW:-}"' EXIT
+          umask 077
+          chmod 600 "$INCOMING"
+          cd "$(readlink -f "$APP_DIR/current")"
+
+          # 1. Log in with the new values (from the server, whose IP South Air allows). Prints no balance or secret.
+          .venv/bin/python - "$ENV_FILE" "$INCOMING" <<'PY'
+          import asyncio, sys
+          from pydantic import SecretStr
+          from app.vendors.flights.southair.client import SouthairClient, SouthairError
+          read = lambda path: dict(line.rstrip("\n").split("=", 1) for line in open(path) if "=" in line and not line.startswith("#"))
+          values = {**read(sys.argv[1]), **read(sys.argv[2])}  # the server's current values, then the new ones
+          missing = [k for k in ("SOUTHAIR_USERNAME", "SOUTHAIR_PASSWORD") if not values.get(k, "").strip()]
+          if missing:
+              print(f"ERROR: {', '.join(missing)} not on the server; add them as GitHub secrets. Nothing was changed.")
+              sys.exit(1)
+          values = {k: v.strip().strip('"').strip("'") for k, v in values.items()}
+          import re
+          if not re.fullmatch(r"https://([a-z0-9-]+\.)*southair\.com\.pk(:\d{1,5})?", values["SOUTHAIR_BASE_URL"]):
+              print("ERROR: the base URL must be a southair.com.pk host. Nothing was changed.")
+              sys.exit(1)
+          client = SouthairClient(values["SOUTHAIR_BASE_URL"], values["SOUTHAIR_USERNAME"], SecretStr(values["SOUTHAIR_PASSWORD"]), 20.0)
+          def explain():
+              """South Air's own answer to the login (status and message only; never the token or password)."""
+              import httpx, json, urllib.request
+              try:
+                  r = httpx.post(values["SOUTHAIR_BASE_URL"].rstrip("/") + "/api/ota/v1/login", timeout=20,
+                                 data={"username": values["SOUTHAIR_USERNAME"], "password": values["SOUTHAIR_PASSWORD"]},
+                                 headers={"Accept": "application/json"})
+                  try:
+                      body = r.json()
+                      message = body.get("message") if isinstance(body, dict) else None
+                  except ValueError:
+                      message = None  # not JSON: never print the raw text
+                  message = str(message or "")[:160]
+                  for secret in (values["SOUTHAIR_PASSWORD"], values["SOUTHAIR_USERNAME"]):
+                      if secret:
+                          message = message.replace(secret, "***")
+                  print(f"  South Air answered the login with HTTP {r.status_code}" + (f": {message!r}" if message else "."))
+              except Exception as error:
+                  print(f"  South Air couldn't be reached from the server: {type(error).__name__}")
+              try:
+                  print("  This server's public address (for South Air's allow-list): "
+                        + urllib.request.urlopen("https://checkip.amazonaws.com", timeout=5).read().decode().strip())
+              except Exception:
+                  pass
+          try:
+              profile = asyncio.run(client.profile())
+          except SouthairError as error:
+              print(f"ERROR: South Air refused the login or didn't answer ({error.error_code}). Nothing was changed.")
+              explain()
+              sys.exit(1)
+          except Exception as error:  # network, TLS
+              print(f"ERROR: South Air couldn't be reached ({type(error).__name__}). Nothing was changed.")
+              explain()
+              sys.exit(1)
+          print("South Air login OK" + (" (balance readable)" if isinstance(profile, dict) and profile else "") + ".")
+          PY
+
+          # 2. Write the settings (previous .env kept) and restart.
+          exec 9>"$APP_DIR/shared/deployment.lock"
+          flock -w 120 9 || { echo "ERROR: a deployment is running; try again in a minute."; exit 1; }
+          cp -p "$ENV_FILE" "$ENV_FILE.bak-$(date -u +%Y%m%d%H%M%S)"
+          ls -1t "$ENV_FILE".bak-* | tail -n +6 | xargs -r rm -f
+          KEYS="$(cut -d= -f1 "$INCOMING" | paste -sd'|')"
+          NEW="$(mktemp "$APP_DIR/shared/.env.new.XXXXXX")"
+          { grep -v -E "^($KEYS)=" "$ENV_FILE" || true; cat "$INCOMING"; } > "$NEW"
+          chmod --reference="$ENV_FILE" "$NEW"
+          mv -f "$NEW" "$ENV_FILE"
+          echo "Updated: $(echo "$KEYS" | tr '|' ' ')"
+          echo "Now: $(grep -E '^SOUTHAIR_(BOOKING|TICKETING)_ENABLED=' "$ENV_FILE" | tr '\n' ' ')"
+
+          sudo -n systemctl restart travelian-api.service
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && { echo "API restarted and healthy."; exit 0; }
+            sleep 2
+          done
+          echo "ERROR: the API didn't come back healthy after the restart. Restore the newest $ENV_FILE.bak-* and restart."
+          exit 1
+          REMOTE

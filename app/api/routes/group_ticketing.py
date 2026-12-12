@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
@@ -9,17 +8,20 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.booking_security import require_booking_authorization
-from app.core.field_visibility import BackOfficeUser, FieldVisibility, require_search_viewer
-from app.services.group_ticketing_view import GroupInventoryView, GroupTicketView, Party, inventory_view, ticket_view
+from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser, FieldVisibility, require_search_viewer
+from app.services.group_ticketing_view import GroupInventoryView, GroupTicketView, Party, inventory_view, supplier_cost, ticket_view
 from app.core.config import settings
 from app.services.group_ticketing import (
     GroupInventoryUnavailable,
     TicketNotFound,
     fetch_all_group_inventory,
+    for_customers,
+    staff_only_vendors,
     filter_group_inventory,
     find_ticket,
 )
 from app.schemas.flights import VendorIssue, VendorResult
+from app.services.flight_pricing_rules import channel_for
 from app.services.vendor_fanout import gather_vendor_calls
 from app.vendors.group_ticketing.dhillu_sahi.auth import DhilluSahiAuthClient, DhilluSahiAuthError
 
@@ -104,13 +106,17 @@ GroupPNR = Annotated[
 
 
 class GroupAvailabilityRequest(BaseModel):
-    pnr: GroupPNR
+    """gateway#107: the group fare's ticket ID (GroupTicketView.id), as for a hold. The gateway looks up the fare's PNR and
+    supplier price itself, so callers without the cost permission can check, and the supplier price never leaves it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ticket_id: UUID
     adult: int | None = Field(default=None, ge=0, le=100)
     child: int | None = Field(default=None, ge=0, le=100)
     passenger_types: list[Literal["adult", "child", "infant"]] | None = Field(
         default=None, min_length=1, max_length=100
     )
-    price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
 
     @model_validator(mode="after")
     def resolve_passenger_counts(self):
@@ -259,38 +265,38 @@ async def request_group_quote(request: GroupQuoteRequest) -> GroupQuoteAcknowled
     )
 
 
-async def inventory_for(visibility: FieldVisibility) -> GroupInventoryView:
+async def inventory_for(visibility: FieldVisibility, channel: str = "b2c", staff: bool = False) -> GroupInventoryView:
     """All group inventory from configured suppliers, as `visibility` may see it."""
     try:
         groups = await fetch_all_group_inventory()
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
-    return inventory_view(groups, visibility)
+    return inventory_view(groups if staff else for_customers(groups), visibility, channel)
 
 
-async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility) -> GroupInventoryView:
+async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility, channel: str = "b2c", staff: bool = False) -> GroupInventoryView:
     """Combined one-way inventory matching the search, as `visibility` may see it."""
     try:
         groups = await fetch_all_group_inventory()
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
     matches = filter_group_inventory(
-        groups, origin=request.origin, destination=request.destination, departure_date=request.departure_date, adults=request.adults,
-        children=request.children, infants=request.infants,
+        groups if staff else for_customers(groups), origin=request.origin, destination=request.destination, departure_date=request.departure_date,
+        adults=request.adults, children=request.children, infants=request.infants,
     )
-    return inventory_view(matches, visibility, Party(adults=request.adults, children=request.children, infants=request.infants))
+    return inventory_view(matches, visibility, channel, Party(adults=request.adults, children=request.children, infants=request.infants))
 
 
 @router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def fetch_group_inventory(viewer: Viewer) -> GroupInventoryView:
     """Fetch and combine all group inventory from configured suppliers."""
-    return await inventory_for(viewer.visibility)
+    return await inventory_for(viewer.visibility, channel_for(viewer.role), viewer.role in BACK_OFFICE_ROLES)
 
 
 @router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def search_group_inventory(request: GroupSearchRequest, viewer: Viewer) -> GroupInventoryView:
     """Search combined one-way inventory; adult count defaults to one."""
-    return await search_for(request, viewer.visibility)
+    return await search_for(request, viewer.visibility, channel_for(viewer.role), viewer.role in BACK_OFFICE_ROLES)
 
 
 @router.get("/tickets/{ticket_id}", response_model=GroupTicketView, response_model_exclude_none=True)
@@ -300,7 +306,9 @@ async def fetch_group_ticket(ticket_id: UUID, viewer: Viewer) -> GroupTicketView
         ticket = await find_ticket(str(ticket_id), fetch_all_group_inventory)
     except TicketNotFound as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message) from exc
-    return ticket_view(ticket, viewer.visibility)
+    if viewer.role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+        raise HTTPException(status_code=404, detail="Ticket is not available in current inventory")
+    return ticket_view(ticket, viewer.visibility, channel_for(viewer.role))
 
 
 @router.post("/check-availability", response_model=GroupAvailabilityResponse, response_model_exclude_unset=True)
@@ -311,8 +319,17 @@ async def check_group_availability(request: GroupAvailabilityRequest, viewer: Vi
             request_id=str(uuid4()), status="unavailable", available=None,
             **_availability_metadata(viewer, [], issues, results),
         )
+    try:
+        ticket = await find_ticket(str(request.ticket_id))
+    except TicketNotFound as error:
+        message = {503: "Group fares can't be checked right now. Try again in a moment.",
+                   409: "This group fare changed. Search again."}.get(error.status, "This group fare is no longer available. Search again.")
+        raise HTTPException(error.status, message) from None
+    cost = supplier_cost(ticket)
+    if ticket.vendor != VENDOR_NAME or not ticket.pnr or cost is None:
+        raise HTTPException(409, "Seat availability can't be checked for this group fare. Hold it to check the seats.")
     values, issues, results = await gather_vendor_calls(
-        [(VENDOR_NAME, lambda: _check_dhillu_sahi_availability(request))],
+        [(VENDOR_NAME, lambda: _check_dhillu_sahi_availability(ticket.pnr, request, cost))],
         empty_response_code="invalid_response",
     )
     succeeded = [result.vendor for result in results if result.status == "success"]
@@ -414,11 +431,12 @@ async def _authenticated_dhillu_sahi_client() -> tuple[DhilluSahiAuthClient, str
     return client, login["token"]
 
 
-async def _check_dhillu_sahi_availability(request: GroupAvailabilityRequest) -> bool:
+async def _check_dhillu_sahi_availability(pnr: str, request: GroupAvailabilityRequest, cost) -> bool:
+    """Supplier PNR and price from the ticket (server side), the counts from the caller."""
+    from app.vendors.group_ticketing.dhillu_sahi.holds import listing_price
+
     client, token = await _authenticated_dhillu_sahi_client()
-    return await client.check_availability(
-        token, pnr=request.pnr, adult=request.adult, child=request.child, price=float(request.price)
-    )
+    return await client.check_availability(token, pnr=pnr, adult=request.adult, child=request.child, price=listing_price(cost))
 
 
 async def _create_dhillu_sahi_booking(request: GroupBookingRequest) -> int:
@@ -449,4 +467,6 @@ async def group_fare_calendar(viewer: Viewer, origin: str, destination: str, adu
         groups = await fetch_all_group_inventory()
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
-    return group_calendar.build(groups, origin, destination, adults, date.today()).model_dump(mode="json", exclude_none=True)
+    if viewer.role not in BACK_OFFICE_ROLES:
+        groups = for_customers(groups)
+    return group_calendar.build(groups, origin, destination, adults, date.today(), channel=channel_for(viewer.role)).model_dump(mode="json", exclude_none=True)

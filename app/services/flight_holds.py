@@ -25,7 +25,7 @@ from app.db import saved_people, supplier_bookings
 from app.schemas.customer_card import ContactError
 from app.schemas.live_flights import IDENTITY_FIELDS, FlightMoney, HoldContact, HoldPassenger, HoldRequest, HoldView
 from app.schemas.saved_people import SaveOutcomeView
-from app.services import duplicate_bookings, live_flights, notifications, restricted_airlines, sooperfare_holds
+from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds
 from app.services.live_flights import RepriceError, get_quote, price_selection, sell
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairError, configured_client
@@ -95,8 +95,9 @@ def _add_months(day: date, months: int) -> date:
 def passport_warnings(request: HoldRequest, search) -> list[str]:
     """Expiry before the last travel date: error (422). Under 6 months' validity on an
     international route: a warning only (the destination's own rules decide)."""
-    last_travel = search.return_date or search.departure_date
-    international = not is_domestic(search.origin, search.destination)
+    legs = search.trip_legs()  # multi-city: every flight
+    last_travel = legs[-1].departure_date
+    international = any(not is_domestic(leg.origin, leg.destination) for leg in legs)
     warnings = []
     for passenger in request.passengers:
         expiry = passenger.document_expiry
@@ -315,7 +316,7 @@ async def no_double_booking(request: HoldRequest, viewer: BackOfficeUser, search
     (who is refused by what: app.services.duplicate_bookings.decide). Returns the possible double bookings let through
     (flag them with duplicate_bookings.flag once saved). Staff passengers stay claimed (in `stack`) until the
     booking is saved, so an identical staff call meanwhile is refused too."""
-    journeys = duplicate_bookings.search_journeys(search.origin, search.destination, search.departure_date, search.return_date)
+    journeys = duplicate_bookings.trip_journeys(search)
     try:
         stack.enter_context(duplicate_bookings.booking(request.passengers, journeys, viewer=viewer))
         return await duplicate_bookings.check(request.passengers, journeys, viewer=viewer, exclude_reference=into)
@@ -323,14 +324,16 @@ async def no_double_booking(request: HoldRequest, viewer: BackOfficeUser, search
         raise HoldError(error.status, error.message, code=error.code) from None
 
 
-async def hold(request: HoldRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None, into: str | None = None) -> HoldView:
+async def hold(request: HoldRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None, into: str | None = None,
+               kyte_factory=None) -> HoldView:
     """into: re-hold the same fare for this existing (paid) booking instead of creating a new one (app.services.flight_payments)."""
     with ExitStack() as stack:
-        return await _hold(request, viewer, client_factory, sooperfare_factory, into, stack)
+        return await _hold(request, viewer, client_factory, sooperfare_factory, into, stack, kyte_factory)
 
 
-async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, sooperfare_factory, into: str | None, stack: ExitStack) -> HoldView:
-    if not (settings.southair_booking_enabled or settings.sooperfare_booking_enabled):
+async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, sooperfare_factory, into: str | None, stack: ExitStack,
+                kyte_factory=None) -> HoldView:
+    if not (settings.southair_booking_enabled or settings.sooperfare_booking_enabled or live_flights.booking_enabled(live_flights.KYTE)):
         raise HoldError(409, "Booking is turned off. Nothing was booked.", code="booking_off")
     if viewer.role not in BACK_OFFICE_ROLES and viewer.role != WEBSITE_ROLE:
         raise HoldError(403, "Only back-office users can place holds.", code="not_allowed")
@@ -341,7 +344,7 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
         # D32: never an automated supplier hold for a restricted airline, however it is asked for.
         raise HoldError(409, "This airline is booked by Travelian's team only. Nothing was held: send a request to book, and our team "
                              "will confirm the fare and payment with the customer.", code="restricted_airline")
-    if not live_flights.booking_enabled(quote.provider):
+    if not live_flights.booking_enabled(quote.provider) or (quote.provider == live_flights.KYTE and not live_flights.can_book(viewer, quote.provider)):
         raise HoldError(409, "Booking is turned off for this fare. Nothing was booked.", code="booking_off")
     if quote.price_changed and not request.accept_price_change:
         raise HoldError(409, f"The price changed to {live_flights.money_text(quote.selling_total_minor, quote.currency)}. "
@@ -368,7 +371,7 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
     if given != counts:
         raise HoldError(422, "The passengers must match the search (adults, children, infants).", code="passengers_mismatch")
     # Ages are taken on the last travel date (the return date of a round trip), as the airlines rule (issue #52).
-    passengers = _supplier_passengers(request, quote.request.return_date or quote.request.departure_date)
+    passengers = _supplier_passengers(request, quote.request.trip_legs()[-1].departure_date)
     warnings = passport_warnings(request, quote.request)
     flags = await no_double_booking(request, viewer, quote.request, stack, into)
     warnings = warnings + duplicate_bookings.warnings_for(flags, viewer)  # staff only; the website's answer never differs
@@ -377,6 +380,14 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
         view = await sooperfare_holds.hold(request, viewer, quote, card=card, owner=owner, links=links, warnings=warnings,
                                            factory=sooperfare_factory, into=into)
         if not into:
+            await duplicate_bookings.flag(view.booking_id, flags, viewer=viewer, actor=actor(viewer), passenger=_lead_name(request))
+        return view
+
+    if quote.provider == live_flights.KYTE:
+        if into:
+            raise HoldError(409, "This booking can't be re-held. Search again.", code="hold_refused")
+        view = await kyte_holds.hold(request, viewer, quote, card=card, owner=owner, links=links, warnings=warnings, factory=kyte_factory)
+        if not kyte_holds.kyte.sandbox():
             await duplicate_bookings.flag(view.booking_id, flags, viewer=viewer, actor=actor(viewer), passenger=_lead_name(request))
         return view
 
@@ -392,15 +403,16 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
     # cost moved, the hold goes ahead while every selling price still covers the new cost (the profit changes);
     # a selling price below the new cost is refused: revalidate and confirm a new total.
     confirmed_selling = {kind: selling for kind, _, _, selling in quote.passengers}
-    selling_each = [(kind, number, cost, confirmed_selling.get(kind) or sell(cost)) for kind, number, cost in priced]
+    adjust = live_flights.pricing_rules.for_fares(quote.refs, currency)
+    selling_each = [(kind, number, cost, confirmed_selling.get(kind) or sell(cost, adjust)) for kind, number, cost in priced]
     confirmed_selling = {kind: selling for kind, _, _, selling in selling_each}
     if any(selling is None for *_, selling in selling_each):
         raise HoldError(409, "No selling price is configured for flights. Nothing was booked.", code="no_selling_price")
     supplier_total = sum(number * cost for _, number, cost, _ in selling_each)
     selling_total = sum(number * selling for _, number, _, selling in selling_each)  # type: ignore[operator]
-    below_cost = any(selling < cost for _, _, cost, selling in selling_each)  # type: ignore[operator]
+    below_cost = any(selling < live_flights.lowest_selling(cost, adjust) for _, _, cost, selling in selling_each)  # type: ignore[operator]
     if currency != request.confirmed_total.currency or selling_total != request.confirmed_total.amount_minor or below_cost:
-        fresh_selling = sum(number * (sell(cost) or cost) for _, number, cost, _ in selling_each)
+        fresh_selling = sum(number * (sell(cost, adjust) or cost) for _, number, cost, _ in selling_each)
         raise HoldError(409, f"The price changed to {live_flights.money_text(fresh_selling, currency)}. Revalidate and confirm the new total. Nothing was booked.", code="price_changed")
     costs_each = {kind: cost for kind, _, cost, _ in selling_each}
 

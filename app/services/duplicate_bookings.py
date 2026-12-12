@@ -80,16 +80,21 @@ def _day(value: Any) -> str | None:
 def itinerary_journeys(itinerary: Iterable[dict] | None) -> set[Journey]:
     """A booking's journeys from its stored flights: per direction, the first flight's origin and departure date and the
     last flight's destination. Flights without a usable origin, destination or date are left out."""
-    by_direction: dict[str, list[dict]] = {}
+    by_direction: dict[tuple[str, object], list[dict]] = {}
     for segment in itinerary or []:
-        if isinstance(segment, dict):
-            by_direction.setdefault(str(segment.get("direction") or "outbound"), []).append(segment)
+        if isinstance(segment, dict):  # multi-city: each flight ("leg") is its own journey
+            by_direction.setdefault((str(segment.get("direction") or "outbound"), segment.get("leg")), []).append(segment)
     journeys = set()
     for segments in by_direction.values():
         origin, destination, day = _code(segments[0].get("origin")), _code(segments[-1].get("destination")), _day(segments[0].get("departure_local"))
         if origin and destination and day:
             journeys.add((origin, destination, day))
     return journeys
+
+
+def trip_journeys(search) -> set[Journey]:
+    """Every flight of a search (app.schemas.flights.FlightSearchRequest): one-way, round trip or multi-city."""
+    return {(leg.origin.upper(), leg.destination.upper(), leg.departure_date.isoformat()) for leg in search.trip_legs()}
 
 
 def search_journeys(origin: str, destination: str, departure_date: date, return_date: date | None = None) -> set[Journey]:

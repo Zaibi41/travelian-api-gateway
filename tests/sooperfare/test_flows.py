@@ -89,6 +89,14 @@ def test_search_merges_sooperfare_when_southair_fails_and_keeps_its_ids_inside()
     assert staff_view.providers is None and staff_view.journeys[0].flights[0].fares[0].supplier is None
 
 
+def test_a_route_southair_does_not_fly_is_not_a_missing_result():
+    southair = MagicMock()
+    southair.search = AsyncMock(side_effect=SouthairError("sector_not_served"))
+    view = asyncio.run(live_flights.search(REQUEST, ADMIN, client_factory=lambda: southair, sooperfare_factory=fake_sf))
+    assert view.notice is None and view.journeys[0].flights
+    assert {p.name: p.status for p in view.providers} == {"southair": "responded", "sooperfare": "responded"}
+
+
 def reprice(view, viewer=STAFF, sf=None):
     fare_id = view.journeys[0].flights[0].fares[0].id
     return asyncio.run(live_flights.reprice(view.search_id, [fare_id], viewer, sooperfare_factory=lambda: sf or fake_sf()))
@@ -122,10 +130,13 @@ def test_return_trip_needs_both_fares_from_the_same_offer():
     request = FlightSearchRequest(origin="KHI", destination="LHE", departure_date="2026-12-10", return_date="2026-12-15", adults=2, children=1)
     sf = fake_sf(search="search_return_PA", quote="quote_return_PA")
     view, _ = search(ADMIN, sf, request)
-    outbound, back = view.journeys
-    assert outbound.flights and back.flights and back.origin == "LHE"
-    priced = asyncio.run(live_flights.reprice(view.search_id, [outbound.flights[0].fares[0].id, back.flights[0].fares[0].id], ADMIN,
-                                              sooperfare_factory=lambda: sf))
+    # SooperFare round trips come as itineraries (the outbound and return of one option, priced together).
+    assert all(not journey.flights for journey in view.journeys) and view.itineraries
+    fare = view.itineraries[0].fares[0]
+    priced = asyncio.run(live_flights.reprice(view.search_id, fare.fare_ids, ADMIN, sooperfare_factory=lambda: sf))
+    assert priced.price_changed is False and priced.selling_total.amount_minor == fare.total_price.amount_minor
+    quote = live_flights.get_quote(priced.quote_id, ADMIN.user_id)
+    assert [ref.direction for ref in quote.refs] == ["outbound", "return"] and all("leg" not in ref.segment for ref in quote.refs)
     kinds = {p.type: p.count for p in priced.passengers}
     assert kinds == {"ADT": 2, "CHD": 1} and len(sf.quote.await_args.args[1]) == 2
 

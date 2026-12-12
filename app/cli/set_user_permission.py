@@ -1,8 +1,8 @@
 """Grant or revoke a field-visibility permission (spec v3.0 D23); operator access required.
 
 Permissions: see_supplier_names, see_cost_and_margin, record_payments, issue_tickets, manage_people, merge_people, finance. They only take effect for
-the staff role: super_admin already sees everything, and agency and customer
-roles can never be granted them.
+the admin and staff roles (admin already sees supplier names, cost and margin; its actions are granted here).
+super_admin already has everything, and agency and customer roles can never be granted them.
 
     .venv/bin/python -m app.cli.set_user_permission --user-id UUID --permission see_supplier_names --reason "..."
     .venv/bin/python -m app.cli.set_user_permission --role staff --permission see_cost_and_margin --reason "..."
@@ -15,14 +15,14 @@ from uuid import UUID
 
 from sqlalchemy import text
 
-from app.core.field_visibility import PERMISSIONS
+from app.core.field_visibility import GRANTABLE_ROLES, PERMISSIONS
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--user-id", type=UUID)
-    target.add_argument("--role", choices=["staff"], help="grant to every user with this role")
+    target.add_argument("--role", choices=sorted(GRANTABLE_ROLES), help="grant to every user with this role")
     parser.add_argument("--permission", choices=PERMISSIONS, required=True)
     parser.add_argument("--reason", required=True)
     parser.add_argument("--revoke", action="store_true")
@@ -45,8 +45,8 @@ def main(argv=None) -> int:
         if role is None:
             print("No such local user.", file=sys.stderr)
             return 1
-        if role != "staff" and not args.revoke:
-            print(f"Refused: permissions apply to staff only (user's role is {role}).", file=sys.stderr)
+        if role not in GRANTABLE_ROLES and not args.revoke:
+            print(f"Refused: permissions apply to admin and staff only (user's role is {role}).", file=sys.stderr)
             return 1
         if args.revoke:
             connection.execute(text("DELETE FROM user_permissions WHERE user_id=:u AND permission=:p"), {"u": str(args.user_id), "p": args.permission})

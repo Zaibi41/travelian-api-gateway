@@ -120,6 +120,8 @@ async def after_verified_card_payment(reference: str, client_factory=None, now: 
     if hold_over(target, now):
         # Paid after the airline hold ended (or too close to it to ticket): never sent to the supplier for ticketing.
         return await staff("the card payment arrived after the airline hold ended (or too close to it to issue automatically)")
+    if target.test_money:
+        return await staff("this booking was paid on the Bank Alfalah sandbox (test money), so nothing was sent to the supplier")
     if not payfast.payments_allowed():
         return await staff(f"automatic issuing is off: PayFast is in {payfast.mode()} mode, so nothing was sent to the supplier")
     if target.provider not in AUTO_ISSUING_PROVIDERS:
@@ -190,12 +192,16 @@ async def _settle_stuck(reference: str, client_factory) -> str:
 
 
 async def run_forever(stop: asyncio.Event) -> None:
+    from app.services import jobs
+
     while not stop.is_set():
         try:
             await recover()
+            await jobs.finished("flight_issuance", True)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - the job must outlive one bad pass
+        except Exception as error:  # noqa: BLE001 - the job must outlive one bad pass
+            await jobs.finished("flight_issuance", False, jobs.message_of(error))
             logger.warning("Flight issuance recovery pass failed", exc_info=True)
         try:
             await asyncio.wait_for(stop.wait(), timeout=RECOVERY_INTERVAL_SECONDS)
