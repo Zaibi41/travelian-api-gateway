@@ -203,7 +203,7 @@ def test_accounts_business_and_personal(database):
     personal = payment_accounts.add("bank_transfer", "Owner HBL").id
     ops.update_account(FIN, personal, ownership="personal", opening_balance_minor=10_000 * RS)
     ops.update_account(FIN, business, ownership=None, opening_balance_minor=50_000 * RS)
-    ops.create_sale(FIN, sale(supplier_id=None, received_minor=2_000 * RS, payment_account_id=business), finance_role=True)
+    ops.create_sale(FIN, sale(received_minor=2_000 * RS, payment_account_id=business), finance_role=True)
     rows = {a.id: a for a in ops.account_balances()}
     assert rows[personal].ownership == "personal" and rows[personal].current_minor == 10_000 * RS
     assert rows[business].current_minor == 52_000 * RS and rows[business].ticket_sale_receipts_minor == 2_000 * RS

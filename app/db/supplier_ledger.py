@@ -28,13 +28,18 @@ from sqlalchemy import text
 from app.db import agencies, finance
 
 STATUSES = ("ok", "low", "negative", "not_set_up")
+#: A confirmed Ticket Sale Entry's cost comes off its supplier's balance only when the supplier was paid from that balance
+#: (the airline ID's balance or the supplier wallet; NULL before migration 0053) and the ticket isn't on hold. Paid by bank
+#: transfer, or not paid yet, the balance doesn't change.
+DEDUCTS_SQL = "ticket_status IN ('issued', 'awaiting_final_pnr') AND COALESCE(supplier_payment, 'balance') = 'balance'"
+DEDUCTS_SQL_T = DEDUCTS_SQL.replace("ticket_status", "t.ticket_status").replace("COALESCE(supplier_payment", "COALESCE(t.supplier_payment")
 
 
 @dataclass(frozen=True)
 class Supplier:
     id: str
     name: str
-    section: str  # api (flights by API) | direct (own airline IDs) | b2b (B2B / group portals) | hotels
+    section: str  # api (flights by API) | direct (own airline IDs) | b2b (B2B portals) | group (group ticket suppliers) | hotels
     booking_mode: str  # api | manual
     balance_mode: str  # api | manual
     settlement_tag: str | None
@@ -72,7 +77,7 @@ def _supplier(row) -> Supplier:
 
 def suppliers(connection=None, *, include_inactive: bool = False) -> list[Supplier]:
     sql = text("SELECT * FROM suppliers" + ("" if include_inactive else " WHERE active") +
-               " ORDER BY CASE section WHEN 'api' THEN 0 WHEN 'direct' THEN 1 WHEN 'b2b' THEN 2 ELSE 3 END, created_at, name")
+               " ORDER BY CASE section WHEN 'api' THEN 0 WHEN 'direct' THEN 1 WHEN 'b2b' THEN 2 WHEN 'group' THEN 3 ELSE 4 END, created_at, name")
     if connection is not None:
         return [_supplier(r) for r in connection.execute(sql).mappings().all()]
     with agencies.application_engine().begin() as conn:
@@ -107,7 +112,7 @@ def _movements(connection, s: Supplier, since: datetime | None) -> tuple[int, in
         + after.format(col="recorded_at")), p).one()
     sales = connection.execute(text(
         "SELECT COALESCE(SUM(cost_minor), 0)::bigint, max(confirmed_at) FROM ticket_sale_entries"
-        " WHERE supplier_id = :p AND state = 'confirmed' AND ticket_status = 'issued'" + after.format(col="confirmed_at")), p).one()
+        " WHERE supplier_id = :p AND state = 'confirmed' AND " + DEDUCTS_SQL + after.format(col="confirmed_at")), p).one()
     topped = entries[0] + credits[0]
     deducted = entries[1] + charges[0] + sales[0]
     last = max((t for t in (entries[2], credits[1], charges[1], sales[1]) if t is not None), default=None)
@@ -137,7 +142,7 @@ def lock(connection, supplier_id: str) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"wallet:{supplier_id}"})
 
 
-SECTIONS = ("api", "direct", "b2b", "hotels")
+SECTIONS = ("api", "direct", "b2b", "group", "hotels")
 NEGATIVE = "negative_balance"
 
 
@@ -313,17 +318,18 @@ def ledger(supplier_id: str, limit: int = 500) -> tuple[Supplier, Balance, list[
               UNION ALL
               SELECT t.confirmed_at, 'ticket_sale', -t.cost_minor, t.pnr, t.route, NULL, t.number, t.confirmed_by_user_id, NULL, NULL, NULL, NULL
               FROM ticket_sale_entries t WHERE t.supplier_id = :p AND t.state IN ('confirmed', 'reversed', 'deleted') AND t.confirmed_at IS NOT NULL
-                AND t.ticket_status = 'issued'
+                AND {deducts}
               UNION ALL
               SELECT t.reversed_at, 'ticket_sale_reversal', t.cost_minor, t.pnr, t.correction_reason, NULL, t.number, t.reversed_by_user_id, t.state,
                      NULL, NULL, t.confirmed_at
               FROM ticket_sale_entries t WHERE t.supplier_id = :p AND t.state IN ('reversed', 'deleted') AND t.confirmed_at IS NOT NULL
-                AND t.ticket_status = 'issued'
+                AND {deducts}
               UNION ALL
               SELECT checked_at, 'balance_check', NULL, NULL, NULL, NULL, NULL, requested_by_user_id, NULL, NULL, balance_minor::text, NULL
               FROM supplier_balance_snapshots WHERE provider_id = :p
             ) h ORDER BY at, CASE kind WHEN 'top_up' THEN 0 WHEN 'adjustment' THEN 0 WHEN 'refund_credit' THEN 0
-                                     WHEN 'ticket_sale_reversal' THEN 0 ELSE 1 END, kind LIMIT :limit"""), {"p": supplier_id, "limit": limit}).mappings().all()
+                                     WHEN 'ticket_sale_reversal' THEN 0 ELSE 1 END, kind LIMIT :limit""".replace("{deducts}", DEDUCTS_SQL_T)),
+            {"p": supplier_id, "limit": limit}).mappings().all()
         roles = _roles(connection, {r["by_user"] for r in rows if r["by_user"]})
     items: list[LedgerItem] = []
     running = b.opening_minor if s.balance_mode == "manual" and b.tracking_since is not None else None

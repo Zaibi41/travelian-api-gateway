@@ -147,6 +147,17 @@
             "$ref": "#/components/schemas/BookingMoney",
             "description": "Booking payments recorded into it + Ticket Sale Entry amounts received into it."
           },
+          "supplier_payments": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ticket Sale Entry supplier costs paid from it by bank transfer."
+          },
           "top_ups_paid": {
             "$ref": "#/components/schemas/BookingMoney",
             "description": "Supplier top-ups paid from it."
@@ -491,6 +502,7 @@
             "enum": [
               "direct",
               "b2b",
+              "group",
               "hotels"
             ],
             "title": "Section",
@@ -4547,6 +4559,18 @@
             ],
             "title": "Agency Id"
           },
+          "airline": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline"
+          },
           "channel": {
             "enum": [
               "direct",
@@ -4557,6 +4581,8 @@
             "type": "string"
           },
           "cost_minor": {
+            "default": 0,
+            "description": "Ignored when passengers are sent: the gateway totals them.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Cost Minor",
@@ -4573,6 +4599,31 @@
               }
             ],
             "title": "Customer Person Id"
+          },
+          "departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group tickets. Without a time zone: Pakistan time.",
+            "title": "Departure At"
+          },
+          "flight_number": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flight Number"
           },
           "notes": {
             "anyOf": [
@@ -4598,6 +4649,14 @@
             ],
             "title": "Passenger Name"
           },
+          "passengers": {
+            "items": {
+              "$ref": "#/components/schemas/PassengerRequest"
+            },
+            "maxItems": 30,
+            "title": "Passengers",
+            "type": "array"
+          },
           "payment_account_id": {
             "anyOf": [
               {
@@ -4608,6 +4667,7 @@
                 "type": "null"
               }
             ],
+            "description": "Customer paid into.",
             "title": "Payment Account Id"
           },
           "pnr": {
@@ -4649,6 +4709,8 @@
             "title": "Route"
           },
           "sale_minor": {
+            "default": 0,
+            "description": "Ignored when passengers are sent: the gateway totals them.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Sale Minor",
@@ -4666,11 +4728,55 @@
             ],
             "title": "Supplier Id"
           },
+          "supplier_paid_account_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bank_transfer: the account the supplier was paid from.",
+            "title": "Supplier Paid Account Id"
+          },
+          "supplier_paid_reference": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bank_transfer: the transaction reference.",
+            "title": "Supplier Paid Reference"
+          },
+          "supplier_payment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "balance",
+                  "bank_transfer",
+                  "unpaid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the supplier was paid: balance (the airline ID's balance or the supplier wallet), bank_transfer, unpaid.",
+            "title": "Supplier Payment"
+          },
           "ticket_status": {
             "default": "issued",
             "enum": [
               "issued",
-              "on_hold"
+              "on_hold",
+              "awaiting_final_pnr"
             ],
             "title": "Ticket Status",
             "type": "string"
@@ -4690,8 +4796,6 @@
         },
         "required": [
           "channel",
-          "cost_minor",
-          "sale_minor",
           "reason"
         ],
         "title": "CorrectionRequest",
@@ -6018,6 +6122,69 @@
           "label"
         ],
         "title": "FilterOption",
+        "type": "object"
+      },
+      "FinalPnrRequest": {
+        "properties": {
+          "final_pnr": {
+            "maxLength": 20,
+            "minLength": 5,
+            "title": "Final Pnr",
+            "type": "string"
+          },
+          "ticket_pdf_key": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From /ticket-pdf/upload, once the PDF is uploaded.",
+            "title": "Ticket Pdf Key"
+          },
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/FinalPnrTicket"
+            },
+            "maxItems": 30,
+            "title": "Tickets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "final_pnr"
+        ],
+        "title": "FinalPnrRequest",
+        "type": "object"
+      },
+      "FinalPnrTicket": {
+        "properties": {
+          "position": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "ticket_number": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Number"
+          }
+        },
+        "required": [
+          "position"
+        ],
+        "title": "FinalPnrTicket",
         "type": "object"
       },
       "FinanceAccess": {
@@ -7409,7 +7576,7 @@
         "type": "object"
       },
       "GroupAwaitingFinalPnr": {
-        "description": "The Dashboard tracker (travelian#13): every paid group booking still waiting for the supplier's final PNR.",
+        "description": "The Dashboard tracker (travelian#13): every paid group booking (and group Ticket Sale Entry) still waiting for the final PNR.",
         "properties": {
           "departs_soon": {
             "description": "How many of them leave within window_hours.",
@@ -7457,6 +7624,7 @@
             "title": "Airline Name"
           },
           "booking_id": {
+            "description": "The booking reference, or \"TSE-<number>\" for a Ticket Sale Entry.",
             "title": "Booking Id",
             "type": "string"
           },
@@ -7500,6 +7668,15 @@
             ],
             "title": "Flight Number"
           },
+          "kind": {
+            "default": "booking",
+            "enum": [
+              "booking",
+              "ticket_sale"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "route": {
             "anyOf": [
               {
@@ -7511,6 +7688,30 @@
             ],
             "description": "e.g. \"LHE \u2192 JED \u2192 LHE\".",
             "title": "Route"
+          },
+          "supplier_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for viewers who may see supplier names.",
+            "title": "Supplier Name"
+          },
+          "ticket_sale_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind ticket_sale: the entry number (opens it on Ticket Sale Entry).",
+            "title": "Ticket Sale Number"
           }
         },
         "required": [
@@ -12016,6 +12217,19 @@
         "title": "LedgerView",
         "type": "object"
       },
+      "LinkView": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "LinkView",
+        "type": "object"
+      },
       "LoginRequest": {
         "additionalProperties": false,
         "properties": {
@@ -12984,6 +13198,23 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "b2b_partner",
+                  "group_supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Suppliers: the Purchased from source type. Hotel suppliers are not listed.",
+            "title": "Source Type"
           }
         },
         "required": [
@@ -13122,6 +13353,84 @@
         "title": "PassengerPrice",
         "type": "object"
       },
+      "PassengerRequest": {
+        "properties": {
+          "cost_minor": {
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Cost Minor",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "sale_minor": {
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Sale Minor",
+            "type": "integer"
+          },
+          "ticket_number": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Number"
+          }
+        },
+        "required": [
+          "name",
+          "cost_minor",
+          "sale_minor"
+        ],
+        "title": "PassengerRequest",
+        "type": "object"
+      },
+      "PassengerView": {
+        "properties": {
+          "cost": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "sale": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "ticket_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Number"
+          }
+        },
+        "required": [
+          "position",
+          "name",
+          "cost",
+          "sale"
+        ],
+        "title": "PassengerView",
+        "type": "object"
+      },
       "PasswordReset": {
         "additionalProperties": false,
         "properties": {
@@ -13149,6 +13458,92 @@
           "message"
         ],
         "title": "PasswordResetMessage",
+        "type": "object"
+      },
+      "PayableList": {
+        "properties": {
+          "items": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/PayableView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/BookingMoney"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "PayableList",
+        "type": "object"
+      },
+      "PayableView": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "passenger_name": {
+            "title": "Passenger Name",
+            "type": "string"
+          },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "sale_id": {
+            "title": "Sale Id",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "supplier_id": {
+            "title": "Supplier Id",
+            "type": "string"
+          },
+          "supplier_name": {
+            "title": "Supplier Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sale_id",
+          "number",
+          "supplier_id",
+          "supplier_name",
+          "passenger_name",
+          "amount",
+          "since"
+        ],
+        "title": "PayableView",
         "type": "object"
       },
       "PaymentAccount": {
@@ -15995,6 +16390,17 @@
             "title": "Confirmed On Save",
             "type": "boolean"
           },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Total cost (the passengers' costs added up)."
+          },
           "due": {
             "$ref": "#/components/schemas/BookingMoney"
           },
@@ -16016,6 +16422,17 @@
           },
           "profit": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "sale": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Total sale price (the passengers' sale prices added up)."
           }
         },
         "required": [
@@ -16042,6 +16459,18 @@
             ],
             "title": "Agency Id"
           },
+          "airline": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline"
+          },
           "channel": {
             "enum": [
               "direct",
@@ -16052,6 +16481,8 @@
             "type": "string"
           },
           "cost_minor": {
+            "default": 0,
+            "description": "Ignored when passengers are sent: the gateway totals them.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Cost Minor",
@@ -16068,6 +16499,31 @@
               }
             ],
             "title": "Customer Person Id"
+          },
+          "departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group tickets. Without a time zone: Pakistan time.",
+            "title": "Departure At"
+          },
+          "flight_number": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flight Number"
           },
           "notes": {
             "anyOf": [
@@ -16093,6 +16549,14 @@
             ],
             "title": "Passenger Name"
           },
+          "passengers": {
+            "items": {
+              "$ref": "#/components/schemas/PassengerRequest"
+            },
+            "maxItems": 30,
+            "title": "Passengers",
+            "type": "array"
+          },
           "payment_account_id": {
             "anyOf": [
               {
@@ -16103,6 +16567,7 @@
                 "type": "null"
               }
             ],
+            "description": "Customer paid into.",
             "title": "Payment Account Id"
           },
           "pnr": {
@@ -16137,6 +16602,8 @@
             "title": "Route"
           },
           "sale_minor": {
+            "default": 0,
+            "description": "Ignored when passengers are sent: the gateway totals them.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Sale Minor",
@@ -16154,11 +16621,55 @@
             ],
             "title": "Supplier Id"
           },
+          "supplier_paid_account_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bank_transfer: the account the supplier was paid from.",
+            "title": "Supplier Paid Account Id"
+          },
+          "supplier_paid_reference": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "bank_transfer: the transaction reference.",
+            "title": "Supplier Paid Reference"
+          },
+          "supplier_payment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "balance",
+                  "bank_transfer",
+                  "unpaid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the supplier was paid: balance (the airline ID's balance or the supplier wallet), bank_transfer, unpaid.",
+            "title": "Supplier Payment"
+          },
           "ticket_status": {
             "default": "issued",
             "enum": [
               "issued",
-              "on_hold"
+              "on_hold",
+              "awaiting_final_pnr"
             ],
             "title": "Ticket Status",
             "type": "string"
@@ -16177,9 +16688,7 @@
           }
         },
         "required": [
-          "channel",
-          "cost_minor",
-          "sale_minor"
+          "channel"
         ],
         "title": "SaleRequest",
         "type": "object"
@@ -16207,6 +16716,17 @@
               }
             ],
             "title": "Agency Name"
+          },
+          "airline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline"
           },
           "channel": {
             "enum": [
@@ -16279,8 +16799,47 @@
             ],
             "title": "Customer Person Id"
           },
+          "departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure At"
+          },
           "due": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "final_pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Pnr"
+          },
+          "flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flight Number"
+          },
+          "has_ticket_pdf": {
+            "default": false,
+            "title": "Has Ticket Pdf",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -16304,6 +16863,13 @@
           "passenger_name": {
             "title": "Passenger Name",
             "type": "string"
+          },
+          "passengers": {
+            "items": {
+              "$ref": "#/components/schemas/PassengerView"
+            },
+            "title": "Passengers",
+            "type": "array"
           },
           "payment_account": {
             "anyOf": [
@@ -16431,10 +16997,89 @@
             ],
             "title": "Supplier Name"
           },
+          "supplier_paid_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Paid Account"
+          },
+          "supplier_paid_account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Paid Account Id"
+          },
+          "supplier_paid_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Paid At"
+          },
+          "supplier_paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Paid Reference"
+          },
+          "supplier_payment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "balance",
+                  "bank_transfer",
+                  "unpaid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Payment"
+          },
+          "supplier_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "b2b_partner",
+                  "group_supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Purchased from: the source type.",
+            "title": "Supplier Type"
+          },
           "ticket_status": {
             "enum": [
               "issued",
-              "on_hold"
+              "on_hold",
+              "awaiting_final_pnr"
             ],
             "title": "Ticket Status",
             "type": "string"
@@ -19264,6 +19909,28 @@
         "title": "SupplierOrder",
         "type": "object"
       },
+      "SupplierPaidRequest": {
+        "properties": {
+          "account_id": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "reference": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "reference"
+        ],
+        "title": "SupplierPaidRequest",
+        "type": "object"
+      },
       "SupplierPayment": {
         "description": "The Supplier payment tab. Only sent with the cost and margin permission.",
         "properties": {
@@ -19833,6 +20500,7 @@
               "api",
               "direct",
               "b2b",
+              "group",
               "hotels"
             ],
             "title": "Section",
@@ -20047,6 +20715,37 @@
           "ticket_number"
         ],
         "title": "TicketNumber",
+        "type": "object"
+      },
+      "TicketPdfUpload": {
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "ticket_pdf_key": {
+            "title": "Ticket Pdf Key",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "fields",
+          "ticket_pdf_key",
+          "max_bytes"
+        ],
+        "title": "TicketPdfUpload",
         "type": "object"
       },
       "TokenResponse": {
@@ -21014,6 +21713,25 @@
           }
         },
         "title": "WalletThresholdRequest",
+        "type": "object"
+      },
+      "WhatsAppView": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "url": {
+            "description": "Opens WhatsApp with the customer's number (when saved) and the message; staff press send.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "text"
+        ],
+        "title": "WhatsAppView",
         "type": "object"
       },
       "app__api__routes__finance_ops__SupplierList": {
@@ -29415,6 +30133,39 @@
         ]
       }
     },
+    "/v1/admin/finance/supplier-payables": {
+      "get": {
+        "description": "Unpaid to supplier: confirmed Ticket Sale Entries saved as \"Not paid yet\", until Finance marks them paid.",
+        "operationId": "supplier_payables_v1_admin_finance_supplier_payables_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayableList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Supplier Payables",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
     "/v1/admin/finance/supplier-refunds": {
       "get": {
         "operationId": "list_refunds_v1_admin_finance_supplier_refunds_get",
@@ -30202,6 +30953,39 @@
         ]
       }
     },
+    "/v1/admin/finance/ticket-sales/ticket-pdf/upload": {
+      "post": {
+        "description": "A one-time signed POST (10 minutes) for the browser to upload a ticket PDF (at most 10 MB) to private storage. Only this\nuser can then attach it, to one entry, within a day.",
+        "operationId": "ticket_pdf_upload_v1_admin_finance_ticket_sales_ticket_pdf_upload_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketPdfUpload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ticket Pdf Upload",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
     "/v1/admin/finance/ticket-sales/{sale_id}/confirm": {
       "post": {
         "operationId": "confirm_sale_v1_admin_finance_ticket_sales__sale_id__confirm_post",
@@ -30462,6 +31246,70 @@
         ]
       }
     },
+    "/v1/admin/finance/ticket-sales/{sale_id}/final-pnr": {
+      "post": {
+        "description": "A group ticket's final PNR, ticket numbers and ticket PDF. An entry awaiting its final PNR becomes Issued (no money moves).\nFinance: any entry; other staff: their own.",
+        "operationId": "record_final_pnr_v1_admin_finance_ticket_sales__sale_id__final_pnr_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinalPnrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Final Pnr",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
     "/v1/admin/finance/ticket-sales/{sale_id}/reject": {
       "post": {
         "operationId": "reject_sale_v1_admin_finance_ticket_sales__sale_id__reject_post",
@@ -30520,6 +31368,128 @@
           }
         ],
         "summary": "Reject Sale",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/{sale_id}/supplier-paid": {
+      "post": {
+        "description": "Finance: a \"Not paid yet\" supplier cost paid by bank transfer. It leaves Unpaid to supplier and comes out of the account.",
+        "operationId": "mark_supplier_paid_v1_admin_finance_ticket_sales__sale_id__supplier_paid_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierPaidRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark Supplier Paid",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/{sale_id}/ticket-pdf": {
+      "get": {
+        "description": "A link to the ticket PDF, valid for 5 minutes.",
+        "operationId": "ticket_pdf_link_v1_admin_finance_ticket_sales__sale_id__ticket_pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ticket Pdf Link",
         "tags": [
           "admin finance"
         ]
@@ -30584,6 +31554,67 @@
           }
         ],
         "summary": "Void Sale",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/{sale_id}/whatsapp": {
+      "get": {
+        "description": "Send to passenger on WhatsApp: the final PNR, flight and ticket numbers, ready to send from staff's WhatsApp. Nothing is\nsent from here.",
+        "operationId": "ticket_whatsapp_v1_admin_finance_ticket_sales__sale_id__whatsapp_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ticket Whatsapp",
         "tags": [
           "admin finance"
         ]
