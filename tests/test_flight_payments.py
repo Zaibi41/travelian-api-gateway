@@ -273,8 +273,11 @@ def test_paid_flight_shows_in_progress_when_the_gateway_issues_and_pending_when_
 def test_card_payment_is_offered_only_on_a_live_hold_with_time_left(payfast_on):
     now = datetime.now(timezone.utc)
     assert public_booking.flight_can_pay(_row(), now)
+    # The supplier's expiry, as it is: payable with any time left (owner, 12 Dec 2026: no margin of Travelian's).
+    assert public_booking.flight_can_pay(_row(hold_expires_at=now + timedelta(minutes=10)), now)
+    assert public_booking.flight_can_pay(_row(hold_expires_at=now + timedelta(seconds=30)), now)
     for row in (_row(booking_status="requested", pnr=None), _row(payment_status="paid"), _row(issuance_status="processing"),
-                _row(hold_expires_at=now + timedelta(minutes=10)), _row(hold_expires_at=None), _row(product="group")):
+                _row(hold_expires_at=now), _row(hold_expires_at=now - timedelta(seconds=1)), _row(hold_expires_at=None), _row(product="group")):
         assert not public_booking.flight_can_pay(row, now), row
     with patch.object(settings, "payfast_merchant_id", None):
         assert not public_booking.flight_can_pay(_row(), now)
