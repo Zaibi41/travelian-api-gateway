@@ -111,7 +111,17 @@ class SavedPersonCreate(BaseModel):
     phone: str | None = Field(None, pattern=r"^\d{5,10}$")
     email: str | None = Field(None, max_length=50, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     document: DocumentInput | None = None
+    documents: list[DocumentInput] | None = Field(None, max_length=2, description=(
+        "Issue 316: the ID card and the passport together (one of each type at most), saved in one step. Instead of document."))
     duplicate_choice: DuplicateChoice | None = Field(None, description="Send after a possible_duplicate answer.")
+
+    @model_validator(mode="after")
+    def one_document_list(self):
+        if self.documents and self.document is not None:
+            raise ValueError("Send document or documents, not both.")
+        if self.documents and len({d.id_type for d in self.documents}) != len(self.documents):
+            raise ValueError("One ID card and one passport at most.")
+        return self
 
 
 class SavedPersonUpdate(BaseModel):

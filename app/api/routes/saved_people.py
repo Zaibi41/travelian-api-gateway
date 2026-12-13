@@ -155,12 +155,13 @@ async def get_person(viewer: Viewer, person_id: PersonId):
 async def create_person(viewer: Viewer, body: SavedPersonCreate, response: Response):
     if not viewer.can(MANAGE_PEOPLE):
         return refuse(403, "not_allowed", "Saving people requires the manage people permission.")
-    values = body.model_dump(exclude={"document", "duplicate_choice"})
+    values = body.model_dump(exclude={"document", "documents", "duplicate_choice"})
     choice = body.duplicate_choice
+    documents = [_document(d) for d in body.documents] if body.documents else ([_document(body.document)] if body.document else [])
     try:
         person, outcome = await run_in_threadpool(store.create, owner_of(viewer), viewer.user_id, values,
-                                                  _document(body.document) if body.document else None,
-                                                  choice.choice if choice else None, choice.person_id if choice else None)
+                                                  documents[0] if documents else None,
+                                                  choice.choice if choice else None, choice.person_id if choice else None, tuple(documents[1:]))
         if outcome != "created":
             response.status_code = 200
         return SavedPersonCreated(person=await _detail(viewer, person.id), outcome=outcome)

@@ -374,10 +374,18 @@ def _create_in(connection, owner: str | None, actor: str, values: dict[str, Any]
 
 
 def create(owner: str | None, actor: str, values: dict[str, Any], document: DocumentInput | None,
-           choice: str | None = None, choice_person_id: str | None = None) -> tuple[Person, str]:
-    """Create a person (and document). Returns (person, outcome): created, existing, or added_to_existing."""
+           choice: str | None = None, choice_person_id: str | None = None, more: tuple[DocumentInput, ...] = ()) -> tuple[Person, str]:
+    """Create a person (and document). Returns (person, outcome): created, existing, or added_to_existing.
+    more (issue 316: an ID card and a passport on one Add Customer): saved on the same person in the same step; one held
+    by someone else refuses the whole save (409 document_belongs_to_another_person), so nothing is half saved."""
     with agencies.application_engine().begin() as connection:
         person_id, _document_id, outcome = _create_in(connection, owner, actor, values, document, choice, choice_person_id)
+        for extra in more:
+            person = load(connection, owner, person_id, lock=True)
+            if _check_document_free(connection, owner, extra, person.first_name, person.last_name, person.date_of_birth, person_id=person_id):
+                continue  # already saved for this person
+            document_id = _insert_document(connection, owner, actor, person_id, extra)
+            _event(connection, person_id, actor, "document_added", {"document_id": document_id, "id_type": extra.id_type})
         return load(connection, owner, person_id), outcome
 
 
