@@ -58,17 +58,18 @@ def test_edit_and_delete_a_supplier(database):
     assert refused_code(ledger.update_supplier, FIN, added.id, {"section": "api"}) == "invalid_section"
     assert refused_code(ledger.update_supplier, FIN, "southair", {"name": "Other"}) == "api_supplier"
     assert ledger.update_supplier(FIN, "southair", {"settlement_tag": "DTS"}).settlement_tag == "DTS"
-    # Never used: deleted. Used by history: hidden from the list and Purchased from, its entries keep the name.
-    assert ledger.delete_supplier(FIN, added.id) == "deleted"
-    assert all(s.id != added.id for s in ledger.suppliers(include_inactive=True))
+    # Deleted: off the list and Purchased from; its entries keep the name; adding the name again brings it back.
+    ledger.delete_supplier(FIN, added.id)
+    assert all(s.id != added.id for s in ledger.suppliers())
     entry = ops.create_sale(FIN, sale(supplier_id="aeroglobe", supplier_payment="unpaid"), finance_role=True)
-    assert ledger.delete_supplier(FIN, "aeroglobe") == "hidden"
+    ledger.delete_supplier(FIN, "aeroglobe")
     assert all(s.id != "aeroglobe" for s in ledger.suppliers())
     assert next(s for s in ops.list_sales() if s.id == entry.id).supplier_name == "AeroGlobe"
     assert refused_code(ledger.delete_supplier, FIN, "aeroglobe") == "unknown_supplier"
     assert refused_code(ledger.delete_supplier, FIN, "southair") == "api_supplier"
-    # The name is free again for a new supplier.
-    assert ledger.add_supplier(FIN, name="AeroGlobe", section="b2b", settlement_tag=None, low_threshold_minor=None).id != "aeroglobe"
+    assert refused_code(ledger.update_supplier, FIN, "nct", {"name": "aeroglobe"}) == "duplicate_supplier"
+    back = ledger.add_supplier(FIN, name="AeroGlobe", section="b2b", settlement_tag=None, low_threshold_minor=None)
+    assert back.id == "aeroglobe" and any(s.id == "aeroglobe" for s in ledger.suppliers())
 
 
 def test_several_passengers_totals_are_worked_out_by_the_gateway(database):

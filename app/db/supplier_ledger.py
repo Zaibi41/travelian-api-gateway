@@ -183,8 +183,16 @@ def add_supplier(actor: finance.Actor, *, name: str, section: str, settlement_ta
     if supplier_id == "none":  # "none" is the Ticket Sales filter's Travelian — Direct (no platform)
         supplier_id = "nonesupplier"
     with agencies.application_engine().begin() as connection:
-        if connection.scalar(text("SELECT 1 FROM suppliers WHERE active AND lower(name) = lower(:n)"), {"n": name}):
+        same = connection.execute(text("SELECT id, active FROM suppliers WHERE lower(name) = lower(:n)"), {"n": name}).one_or_none()
+        if same is not None and same.active:
             raise finance.FinanceRefused(409, f"{name} is already on the list.", "duplicate_supplier")
+        if same is not None:
+            # Deleted earlier (hidden, travelian#252): adding it again brings it back with its history and balance.
+            connection.execute(text("UPDATE suppliers SET active = true, section = :sec, settlement_tag = :tag, low_threshold_minor = :th WHERE id = :id"),
+                               {"id": same.id, "sec": section, "tag": settlement_tag, "th": low_threshold_minor})
+            finance.audit(connection, actor, "supplier_restored", "supplier", same.id,
+                          after={"name": name, "section": section, "settlement_tag": settlement_tag, "low_threshold_minor": low_threshold_minor})
+            return supplier(connection, same.id)  # type: ignore[return-value]
         base, n = supplier_id, 2
         while connection.scalar(text("SELECT 1 FROM suppliers WHERE id = :s"), {"s": supplier_id}):
             supplier_id, n = f"{base[:37]}{n}", n + 1
@@ -210,9 +218,10 @@ def update_supplier(actor: finance.Actor, supplier_id: str, changes: dict[str, A
             allowed["name"] = " ".join((allowed["name"] or "").split())
             if not 2 <= len(allowed["name"]) <= 120:
                 raise finance.FinanceRefused(422, "Enter the supplier's name.", "name_required")
-            if connection.scalar(text("SELECT 1 FROM suppliers WHERE active AND lower(name) = lower(:n) AND id <> :s"),
-                                 {"n": allowed["name"], "s": supplier_id}):
-                raise finance.FinanceRefused(409, f"{allowed['name']} is already on the list.", "duplicate_supplier")
+            other = connection.scalar(text("SELECT active FROM suppliers WHERE lower(name) = lower(:n) AND id <> :s"), {"n": allowed["name"], "s": supplier_id})
+            if other is not None:
+                raise finance.FinanceRefused(409, f"{allowed['name']} is already on the list." if other else
+                                             f"{allowed['name']} is the name of a deleted supplier. Choose another name.", "duplicate_supplier")
         if "section" in allowed and (allowed["section"] not in SECTIONS or allowed["section"] == "api"):
             raise finance.FinanceRefused(422, "Choose the supplier type.", "invalid_section")
         if before.section == "api" and any(allowed.get(k, getattr(before, k)) != getattr(before, k) for k in ("name", "section")):
@@ -232,35 +241,18 @@ def update_supplier(actor: finance.Actor, supplier_id: str, changes: dict[str, A
         return supplier(connection, supplier_id)  # type: ignore[return-value]
 
 
-#: Tables that point at a supplier. A supplier any of them uses keeps its row (hidden from the list, history kept).
-_SUPPLIER_REFERENCES = (("supplier_wallet_entries", "provider_id"), ("ticket_sale_entries", "supplier_id"), ("supplier_refunds", "supplier_id"),
-                        ("booking_supplier_billing", "supplier_id"))
-
-
-def delete_supplier(actor: finance.Actor, supplier_id: str) -> str:
-    """Take a supplier off the list. Never used: the row is deleted ("deleted"). Used by a ledger entry, a ticket sale, a
-    refund or a booking: it is hidden ("hidden") so that history still shows its name; it leaves Supplier Balances and
-    Purchased from. Suppliers connected by API can't be deleted."""
+def delete_supplier(actor: finance.Actor, supplier_id: str) -> None:
+    """Take a supplier off the list: it leaves Supplier Balances and Purchased from. The row is kept (hidden, active = false)
+    so every record that points at it keeps its name and its id is never reused; adding the same name again brings it
+    back. Suppliers connected by API can't be deleted."""
     with agencies.application_engine().begin() as connection:
         before = supplier(connection, supplier_id)
         if before is None or not before.active:
             raise finance.FinanceRefused(404, "Supplier not found.", "unknown_supplier")
         if before.section == "api" or before.booking_mode == "api":
             raise finance.FinanceRefused(409, f"{before.name} is connected by API and can't be deleted.", "api_supplier")
-        used = any(connection.scalar(text(f"SELECT 1 FROM {table} WHERE {column} = :s LIMIT 1"), {"s": supplier_id})
-                   for table, column in _SUPPLIER_REFERENCES if _has_table(connection, table))
-        if used:
-            connection.execute(text("UPDATE suppliers SET active = false WHERE id = :s"), {"s": supplier_id})
-        else:
-            connection.execute(text("DELETE FROM suppliers WHERE id = :s"), {"s": supplier_id})
-        outcome = "hidden" if used else "deleted"
-        finance.audit(connection, actor, "supplier_deleted", "supplier", supplier_id,
-                      before={"name": before.name, "section": before.section}, after={"outcome": outcome})
-        return outcome
-
-
-def _has_table(connection, table: str) -> bool:
-    return bool(connection.scalar(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}))
+        connection.execute(text("UPDATE suppliers SET active = false WHERE id = :s"), {"s": supplier_id})
+        finance.audit(connection, actor, "supplier_deleted", "supplier", supplier_id, before={"name": before.name, "section": before.section})
 
 
 def set_opening(actor: finance.Actor, supplier_id: str, amount_minor: int, as_of: datetime) -> Supplier:

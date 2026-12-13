@@ -5501,19 +5501,13 @@
       },
       "DeletedSupplier": {
         "properties": {
-          "outcome": {
-            "description": "deleted: never used, removed. hidden: used by history (ledger, ticket sales, refunds, bookings), so it is kept for that history but leaves Supplier Balances and Purchased from.",
-            "enum": [
-              "deleted",
-              "hidden"
-            ],
-            "title": "Outcome",
-            "type": "string"
+          "deleted": {
+            "default": true,
+            "description": "Off Supplier Balances and Purchased from. Its history keeps its name; adding the same name again brings it back with that history.",
+            "title": "Deleted",
+            "type": "boolean"
           }
         },
-        "required": [
-          "outcome"
-        ],
         "title": "DeletedSupplier",
         "type": "object"
       },

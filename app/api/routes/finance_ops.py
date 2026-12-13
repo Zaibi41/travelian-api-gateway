@@ -163,16 +163,16 @@ async def update_supplier(viewer: Annotated[BackOfficeUser, Depends(require_supp
 
 
 class DeletedSupplier(BaseModel):
-    outcome: Literal["deleted", "hidden"] = Field(
-        description="deleted: never used, removed. hidden: used by history (ledger, ticket sales, refunds, bookings), so it is kept for"
-                    " that history but leaves Supplier Balances and Purchased from.")
+    deleted: bool = Field(True, description="Off Supplier Balances and Purchased from. Its history keeps its name; adding the same name"
+                                            " again brings it back with that history.")
 
 
 @router.delete("/suppliers/{supplier_id}", response_model=DeletedSupplier, responses={404: {}, 409: {"description": "api_supplier."}})
 async def delete_supplier(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)],
                           supplier_id: str = PathParam(pattern=SUPPLIER_ID)) -> DeletedSupplier:
     """Take a supplier off the list. Suppliers connected by API can't be deleted."""
-    return DeletedSupplier(outcome=await _call(ledger.delete_supplier, actor(viewer), supplier_id))
+    await _call(ledger.delete_supplier, actor(viewer), supplier_id)
+    return DeletedSupplier()
 
 
 class OpeningRequest(BaseModel):
