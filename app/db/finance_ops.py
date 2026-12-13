@@ -1362,3 +1362,41 @@ def claim_due_deadlines(now: datetime, within: timedelta) -> list[DueDeadline]:
             RETURNING id, number, passenger_name, route, pnr, ticketing_deadline"""), {"now": now, "until": now + within}).mappings().all()
     return sorted((DueDeadline(r["id"], r["number"], r["passenger_name"], r["route"], r["pnr"], r["ticketing_deadline"]) for r in rows),
                   key=lambda d: d.deadline)
+
+
+# ============================================================================================ Dashboard and Reports (issue 320)
+#: How an entry's ticket status reads as a booking status: issued is a ticket; awaiting the final PNR is a paid-for sale whose
+#: ticket isn't out yet (not counted as issued); on hold is a hold until its ticketing deadline.
+_AS_BOOKING_STATUS = {"issued": "ticket_issued", "awaiting_final_pnr": "payment_received", "on_hold": "held"}
+
+
+def dashboard_rows(submitted_by: str | None = None):
+    """submitted_by: staff without Finance see only the entries they submitted, as on Ticket Sale Entry.
+    Ticket Sale Entries as dashboard / Finance Reports rows ("TSE-N"): saved ones (pending or confirmed); rejected, corrected
+    (reversed: the correction is its own entry) and deleted ones are left out, so nothing is counted twice. Dated by Issued on,
+    else Booked on (travelian#317). Group Supplier entries are Group, the others Flights. [] before the table exists."""
+    from app.db.bookings import BookingRow
+
+    with agencies.application_engine().begin() as connection:
+        if not connection.scalar(text("SELECT to_regclass('ticket_sale_entries') IS NOT NULL")):
+            return []
+        rows = connection.execute(text(
+            "SELECT t.number, t.pnr, s.section, t.ticket_status, t.sale_minor, t.cost_minor, t.received_minor, t.agency_id,"
+            " a.name AS agency_name, t.passenger_name, t.ticketing_deadline, t.submitted_at,"
+            " COALESCE(t.issued_at, t.booked_at, t.submitted_at) AS at"
+            " FROM ticket_sale_entries t LEFT JOIN suppliers s ON s.id = t.supplier_id LEFT JOIN agencies a ON a.id = t.agency_id"
+            " WHERE t.state IN ('pending', 'confirmed') AND (CAST(:u AS text) IS NULL OR t.submitted_by_user_id::text = :u)"),
+            {"u": submitted_by}).mappings().all()
+    out = []
+    for row in rows:
+        received, sale = row["received_minor"] or 0, row["sale_minor"] or 0
+        out.append(BookingRow(
+            booking_id=f"TSE-{row['number']}", pnr=row["pnr"], product="group" if SOURCE_TYPES.get(row["section"]) == "group_supplier" else "flight",
+            provider=None, status=_AS_BOOKING_STATUS.get(row["ticket_status"], "held"),
+            payment_status="paid" if received >= sale else ("partly_paid" if received else "unpaid"),
+            ticket_status="issued" if row["ticket_status"] == "issued" else None, created_at=row["at"],
+            hold_expires_at=row["ticketing_deadline"] if row["ticket_status"] == "on_hold" else None, currency="PKR",
+            total_minor=sale, supplier_cost_minor=row["cost_minor"], agency_id=row["agency_id"], agency_name=row["agency_name"],
+            updated_at=row["submitted_at"], customer_name=row["passenger_name"], ticket_sale_received_minor=received,
+        ))
+    return out

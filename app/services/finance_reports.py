@@ -87,9 +87,10 @@ def profit_for(row: BookingRow, extras: Extras) -> Profit:
 
 
 def profits(rows: Iterable[BookingRow]) -> dict[str, Profit]:
+    """A Ticket Sale Entry (issue 320) has no payments, charges or refunds of its own: its profit is sale - cost."""
     rows = list(rows)
-    extras = load_extras(row.booking_id for row in rows)
-    return {row.booking_id: profit_for(row, extras[row.booking_id]) for row in rows}
+    extras = load_extras(row.booking_id for row in rows if not row.is_ticket_sale)
+    return {row.booking_id: profit_for(row, extras.get(row.booking_id) or Extras()) for row in rows}
 
 
 @dataclass
@@ -215,7 +216,7 @@ def payments_by_method(start: datetime | None, end: datetime | None, only: set[s
 
 
 def paid_by_booking(references: Iterable[str]) -> dict[str, int]:
-    refs = list(dict.fromkeys(references))
+    refs = [ref for ref in dict.fromkeys(references) if not ref.startswith("TSE-")]  # entries: BookingRow.ticket_sale_received_minor
     if not refs:
         return {}
     with agencies.application_engine().begin() as connection:

@@ -45,6 +45,12 @@ class BookingRow:
     final_pnr: str | None = None
     #: False for bookings whose cost was filled in as the selling price (migration 0028): profit "not known".
     cost_known: bool = True
+    #: A Ticket Sale Entry counted with the bookings (issue 320): the money received on it ("TSE-N" rows only; None for bookings).
+    ticket_sale_received_minor: int | None = None
+
+    @property
+    def is_ticket_sale(self) -> bool:
+        return self.ticket_sale_received_minor is not None
 
 
 _SELECT = text(

@@ -5,8 +5,8 @@ Access: back office only (super_admin and staff; agency and customer roles get
 - gross profit (margin) is omitted unless the caller can see cost and margin;
 - provider options (supplier names) are omitted, and filtering by provider is
   refused, unless the caller can see supplier names.
-Data: the gateway's own `bookings` table (app.db.bookings); 503 when the
-database can't be read.
+Data: the gateway's own `bookings` table (app.db.bookings) plus Ticket Sale
+Entries ("TSE-N", issue 320); 503 when the database can't be read.
 """
 
 from datetime import datetime
@@ -46,13 +46,27 @@ def _now() -> datetime:
     return datetime.now(ZoneInfo(settings.dashboard_timezone))
 
 
-def _read_bookings() -> list[BookingRow]:
+def _read_bookings(viewer: BackOfficeUser | None = None) -> list[BookingRow]:
+    """With a viewer: plus the Ticket Sale Entries they may see (issue 320)."""
     try:
         rows = booking_store.list_dashboard_bookings()
     except BookingsUnavailable:
         raise HTTPException(503, "Dashboard booking data is not available.") from None
     # A supplier hold Travelian couldn't record is not a booking: Bookings shows it to supplier access only.
-    return [row for row in rows if row.status != "hold_unrecorded"]
+    return [row for row in rows if row.status != "hold_unrecorded"] + (ticket_sale_rows(viewer) if viewer is not None else [])
+
+
+def ticket_sale_rows(viewer: BackOfficeUser) -> list[BookingRow]:
+    """issue 320: Ticket Sale Entries count with the bookings. Staff without Finance: only the entries they submitted, as on
+    Ticket Sale Entry. Unreadable: the bookings alone (logged)."""
+    from app.core.field_visibility import FINANCE
+    from app.db import finance_ops
+
+    try:
+        return finance_ops.dashboard_rows(None if viewer.can(FINANCE) else viewer.user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("Ticket Sale Entries couldn't be loaded for the dashboard", exc_info=True)
+        return []
 
 
 def _query(viewer: BackOfficeUser, period: Period = "all", product: Product | None = None, provider: str | None = None):
@@ -65,7 +79,7 @@ def _query(viewer: BackOfficeUser, period: Period = "all", product: Product | No
 @router.get("/dashboard/summary", response_model=DashboardSummary, response_model_exclude_none=True)
 async def dashboard_summary(viewer: Viewer, period: Period = "all", product: Product | None = None, provider: ProviderParam = None):
     query = _query(viewer, period, product, provider)
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, viewer)
     return await run_in_threadpool(lambda: figures.build_summary(
         bookings, query, _now(),
         window_hours=settings.dashboard_expiring_hold_hours,
@@ -86,7 +100,7 @@ def _finance_profits(sales):
 
 @router.get("/dashboard/booking-report", response_model=BookingReport)
 async def dashboard_booking_report(viewer: Viewer, period: Period = "all"):
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, viewer)
     return figures.build_booking_report(bookings, period, _now())
 
 
@@ -96,7 +110,7 @@ async def attention_queue(
     limit: Annotated[int, Query(ge=1, le=50)] = 6, product: Product | None = None, provider: ProviderParam = None,
 ):
     query = _query(viewer, "all", product, provider)
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, viewer)
     return figures.build_attention_queue(bookings, query, _now(), settings.dashboard_expiring_hold_hours, limit)
 
 
