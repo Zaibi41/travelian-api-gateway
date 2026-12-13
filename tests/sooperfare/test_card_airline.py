@@ -32,7 +32,15 @@ def test_card_is_listed_under_the_airline_flown_and_pricing_keeps_the_ticketing_
 
 def test_mixed_airlines_keep_the_option_carrier():
     sf_flight = type("F", (), {"airline_code": "PK", "airline_name": "PIA", "segments": [
-        {"airline_code": "PK", "airline_name": "PIA"}, {"airline_code": "FZ", "airline_name": "flydubai"}]})()
+        {"airline_code": "PK", "airline_name": "PIA", "origin": "LHE", "destination": "DXB"},
+        {"airline_code": "FZ", "airline_name": "flydubai", "origin": "DXB", "destination": "IST"}]})()
     assert live_flights.sf_card_airline(sf_flight) == ("PK", "PIA")
-    sf_flight.segments = [{"airline_code": "TK", "airline_name": "Turkish Airlines"}]
+    sf_flight.segments = [{"airline_code": "TK", "airline_name": "Turkish Airlines", "origin": "LHE", "destination": "IST"}]
+    assert live_flights.sf_card_airline(sf_flight) == ("TK", "Turkish Airlines")
+
+
+def test_a_segment_without_a_carrier_code_is_read_from_its_flight_number():
+    """As SooperFare sent TK715 on PIA stock (issue 322): the option says PK, the segment has only its flight number."""
+    sf_flight = type("F", (), {"airline_code": "PK", "airline_name": "Pakistan International Airlines", "segments": [
+        {"flight_number": "TK715", "origin": "LHE", "destination": "IST", "departure_local": "2026-12-30T06:00", "arrival_local": "2026-12-30T10:30"}]})()
     assert live_flights.sf_card_airline(sf_flight) == ("TK", "Turkish Airlines")

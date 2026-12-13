@@ -22,6 +22,8 @@ def on_request_search():
         leg["fares_on_request"] = True
         for flight in leg["flights"]:
             flight["marketing_carrier"] = {"name": "Nas Air", "iata": "XY"}
+            for segment in flight.get("segments") or []:  # as Flynas sends them: XY flight numbers
+                segment["flight_number"] = "XY" + str(segment.get("flight_number") or "")[2:]
     return answer
 
 
