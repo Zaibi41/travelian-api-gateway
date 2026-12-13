@@ -130,8 +130,10 @@ def test_group_ticket_needs_its_flight_and_waits_for_the_final_pnr(database):
     assert refused_code(ops.whatsapp_message, entry.id, None) == "no_final_pnr"
     assert refused_code(ops.record_final_pnr, STAFF, entry.id, final_pnr="ABC12", tickets={}, ticket_pdf_key=None,
                         own_user_id="someone-else") == "not_found"
+    assert refused_code(ops.record_final_pnr, FIN, entry.id, final_pnr="x7k9pq", tickets={}, ticket_pdf_key=None,
+                        own_user_id=None) == "invalid_dates"  # it becomes Issued: Issued on is required (travelian#317)
     done = ops.record_final_pnr(FIN, entry.id, final_pnr="x7k9pq", tickets={1: "2141111111111", 2: "2142222222222"}, ticket_pdf_key=None,
-                                own_user_id=None)
+                                own_user_id=None, issued_at=datetime.now(timezone.utc))
     assert (done.final_pnr, done.ticket_status) == ("X7K9PQ", "issued")
     assert [p.ticket_number for p in done.passengers] == ["2141111111111", "2142222222222"]
     assert balance("skypass") == 80_000 * RS  # becoming Issued moves no money
@@ -143,7 +145,7 @@ def test_group_ticket_needs_its_flight_and_waits_for_the_final_pnr(database):
 def test_money_correction_keeps_the_final_pnr_and_passengers(database):
     ledger.set_opening(FIN, "skypass", 300_000 * RS, NOW - timedelta(days=1))
     entry = ops.create_sale(FIN, group(), finance_role=True)
-    ops.record_final_pnr(FIN, entry.id, final_pnr="X7K9PQ", tickets={1: "2141111111111"}, ticket_pdf_key=None, own_user_id=None)
+    ops.record_final_pnr(FIN, entry.id, final_pnr="X7K9PQ", tickets={1: "2141111111111"}, ticket_pdf_key=None, own_user_id=None, issued_at=datetime.now(timezone.utc))
     cheaper = (ops.Passenger("Muhammad Azam", "2141111111111", 55_000 * RS, 65_000 * RS), ops.Passenger("Ayesha Azam", None, 60_000 * RS, 65_000 * RS))
     fixed = ops.correct_sale(FIN, entry.id, group(ticket_status="issued", passengers=cheaper), "Supplier cost was lower")
     assert fixed.id != entry.id and fixed.corrects_number == entry.number and fixed.final_pnr == "X7K9PQ"
@@ -188,8 +190,8 @@ def test_a_ticket_pdf_is_attached_only_by_its_uploader_and_to_one_entry(database
                         own_user_id=None) == "invalid_ticket_pdf"  # someone else's upload
     mine = "payment-proof/tickets/00000000-0000-4000-8000-000000000002.pdf"
     ops.record_upload(mine, FIN.user_id)
-    assert ops.record_final_pnr(FIN, first.id, final_pnr="X7K9PQ", tickets={}, ticket_pdf_key=mine, own_user_id=None).has_ticket_pdf
-    assert ops.record_final_pnr(FIN, first.id, final_pnr="X7K9PQ", tickets={}, ticket_pdf_key=mine, own_user_id=None).has_ticket_pdf
+    assert ops.record_final_pnr(FIN, first.id, final_pnr="X7K9PQ", tickets={}, ticket_pdf_key=mine, own_user_id=None, issued_at=datetime.now(timezone.utc)).has_ticket_pdf
+    assert ops.record_final_pnr(FIN, first.id, final_pnr="X7K9PQ", tickets={}, ticket_pdf_key=mine, own_user_id=None, issued_at=datetime.now(timezone.utc)).has_ticket_pdf
     assert refused_code(ops.record_final_pnr, FIN, second.id, final_pnr="A1B2C3", tickets={}, ticket_pdf_key=mine,
                         own_user_id=None) == "invalid_ticket_pdf"  # already another entry's
     unknown = "payment-proof/tickets/00000000-0000-4000-8000-000000000003.pdf"

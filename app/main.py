@@ -42,12 +42,16 @@ async def lifespan(app: FastAPI):
     from app.services.public_booking import run_alfalah_recheck_forever
 
     alfalah_recheck = asyncio.create_task(run_alfalah_recheck_forever(stop))
+    # Ticket Sale Entries on hold: staff alerted 2 hours before the ticketing deadline (travelian#317).
+    from app.services import ticket_deadlines
+
+    deadlines = asyncio.create_task(ticket_deadlines.run_forever(stop))
     try:
         yield
     finally:
         app.state.ready = False
         stop.set()
-        for task in (job, recovery, balances, reminders, alfalah_recheck):
+        for task in (job, recovery, balances, reminders, alfalah_recheck, deadlines):
             task.cancel()
             try:
                 await task

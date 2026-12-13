@@ -36,9 +36,11 @@ def finance_user(request):
 
 
 def sale(**overrides) -> ops.SaleInput:
+    now = NOW  # travelian#317: booked and issued just before the tests start (after every test's opening balance)
     values = dict(channel="direct", agency_id=None, customer_person_id=None, passenger_name="Muhammad Azam", travel_date=None, route="LHE-JED",
                   pnr="ABC123", supplier_id="airsial", cost_minor=60_000 * RS, sale_minor=62_000 * RS, received_minor=0, payment_account_id=None,
-                  ticket_status="issued", notes=None)
+                  ticket_status="issued", notes=None, booked_at=now - timedelta(minutes=5), issued_at=now - timedelta(minutes=1),
+                  ticketing_deadline=now + timedelta(days=1))
     return ops.SaleInput(**{**values, **overrides})
 
 

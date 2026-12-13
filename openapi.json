@@ -4582,6 +4582,19 @@
             ],
             "title": "Airline"
           },
+          "booked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Booked on (required). Without a time zone: Pakistan time. Not in the future.",
+            "title": "Booked At"
+          },
           "channel": {
             "enum": [
               "direct",
@@ -4635,6 +4648,19 @@
               }
             ],
             "title": "Flight Number"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issued on: required when ticket_status is issued (ignored otherwise); not earlier than booked_at, not in the future. Without a time zone: Pakistan time.",
+            "title": "Issued At"
           },
           "notes": {
             "anyOf": [
@@ -4727,6 +4753,19 @@
             "title": "Sale Minor",
             "type": "integer"
           },
+          "supplier_booking_ref": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's own booking reference, e.g. SPA-ZCP.",
+            "title": "Supplier Booking Ref"
+          },
           "supplier_id": {
             "anyOf": [
               {
@@ -4791,6 +4830,19 @@
             ],
             "title": "Ticket Status",
             "type": "string"
+          },
+          "ticketing_deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required when ticket_status is on_hold (ignored otherwise). Staff are alerted 2 hours before it. Without a time zone: Pakistan time.",
+            "title": "Ticketing Deadline"
           },
           "travel_date": {
             "anyOf": [
@@ -6473,6 +6525,19 @@
             "minLength": 5,
             "title": "Final Pnr",
             "type": "string"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the ticket was issued (travelian#317): required when the entry is awaiting its final PNR (it becomes Issued). Without a time zone: Pakistan time.",
+            "title": "Issued At"
           },
           "ticket_pdf_key": {
             "anyOf": [
@@ -16990,6 +17055,19 @@
             ],
             "title": "Airline"
           },
+          "booked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Booked on (required). Without a time zone: Pakistan time. Not in the future.",
+            "title": "Booked At"
+          },
           "channel": {
             "enum": [
               "direct",
@@ -17043,6 +17121,19 @@
               }
             ],
             "title": "Flight Number"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issued on: required when ticket_status is issued (ignored otherwise); not earlier than booked_at, not in the future. Without a time zone: Pakistan time.",
+            "title": "Issued At"
           },
           "notes": {
             "anyOf": [
@@ -17128,6 +17219,19 @@
             "title": "Sale Minor",
             "type": "integer"
           },
+          "supplier_booking_ref": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's own booking reference, e.g. SPA-ZCP.",
+            "title": "Supplier Booking Ref"
+          },
           "supplier_id": {
             "anyOf": [
               {
@@ -17193,6 +17297,19 @@
             "title": "Ticket Status",
             "type": "string"
           },
+          "ticketing_deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required when ticket_status is on_hold (ignored otherwise). Staff are alerted 2 hours before it. Without a time zone: Pakistan time.",
+            "title": "Ticketing Deadline"
+          },
           "travel_date": {
             "anyOf": [
               {
@@ -17246,6 +17363,19 @@
               }
             ],
             "title": "Airline"
+          },
+          "booked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Booked on. submitted_at is the system's own Entry created time.",
+            "title": "Booked At"
           },
           "channel": {
             "enum": [
@@ -17363,6 +17493,19 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issued on (Issued tickets).",
+            "title": "Issued At"
           },
           "notes": {
             "anyOf": [
@@ -17494,6 +17637,17 @@
             ],
             "title": "Submitted By Role"
           },
+          "supplier_booking_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Booking Ref"
+          },
           "supplier_id": {
             "anyOf": [
               {
@@ -17602,6 +17756,19 @@
             ],
             "title": "Ticket Status",
             "type": "string"
+          },
+          "ticketing_deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On-hold tickets: the ticketing deadline.",
+            "title": "Ticketing Deadline"
           },
           "travel_date": {
             "anyOf": [
@@ -31700,7 +31867,7 @@
     },
     "/v1/admin/finance/ticket-sales": {
       "get": {
-        "description": "Finance sees every entry; other staff see only the ones they submitted. Voided entries are listed only with\nstate=voided (stored as \"deleted\").",
+        "description": "Finance sees every entry; other staff see only the ones they submitted. Voided entries are listed only with\nstate=voided (stored as \"deleted\"). issued_from / issued_to: only entries issued in those days (travelian#317).",
         "operationId": "list_sales_v1_admin_finance_ticket_sales_get",
         "parameters": [
           {
@@ -31744,6 +31911,44 @@
               ],
               "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
               "title": "Supplier"
+            }
+          },
+          {
+            "description": "Issued on or after this day (Pakistan time).",
+            "in": "query",
+            "name": "issued_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Issued on or after this day (Pakistan time).",
+              "title": "Issued From"
+            }
+          },
+          {
+            "description": "Issued on or before this day (Pakistan time).",
+            "in": "query",
+            "name": "issued_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Issued on or before this day (Pakistan time).",
+              "title": "Issued To"
             }
           }
         ],

@@ -68,6 +68,18 @@ def _every_reminders() -> float:
     return INTERVAL_SECONDS
 
 
+async def _ticket_deadlines() -> str | None:
+    from app.services import ticket_deadlines
+
+    return await ticket_deadlines.run_once()
+
+
+def _every_ticket_deadlines() -> float:
+    from app.services.ticket_deadlines import INTERVAL_SECONDS
+
+    return INTERVAL_SECONDS
+
+
 async def _alfalah_recheck() -> str | None:
     from app.services import public_booking
 
@@ -86,6 +98,7 @@ JOBS = {job.id: job for job in (
     Job("hold_expiry", "Hold expiry and seat release", lambda: settings.group_hold_job_interval_seconds, _expiry),
     Job("flight_issuance", "Paid flights not yet issued", _every_recovery, _recovery),
     Job("alfalah_recheck", "Bank Alfalah open payments", lambda: settings.alfalah_recheck_interval_seconds, _alfalah_recheck),
+    Job("ticket_deadlines", "Ticketing deadline alerts", _every_ticket_deadlines, _ticket_deadlines),
 )}
 
 
