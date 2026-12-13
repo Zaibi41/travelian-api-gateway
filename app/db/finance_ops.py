@@ -221,7 +221,8 @@ def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
                        + (f" (ref {sale.supplier_paid_reference})" if sale.supplier_paid_reference else "") + f"; {supplier}'s balance doesn't change.")
     elif supplier and source and sale.supplier_payment == "unpaid":
         effects.append(f"Add {rupees(sale.cost_minor)} to what Travelian owes {supplier} (Unpaid to supplier) until it is marked paid.")
-    elif supplier and source and s is not None and s.balance_mode == "manual" and (b := ledger.balance(connection, s)).tracking_since is not None \
+    # Finance only (confirmed): the tracking date is a supplier balance figure, like the amounts below.
+    elif confirmed and supplier and source and s is not None and s.balance_mode == "manual" and (b := ledger.balance(connection, s)).tracking_since is not None \
             and _ledger_at(sale) is not None and _ledger_at(sale) < b.tracking_since:  # type: ignore[operator]
         # travelian#317: the ledger dates it by Issued on; before the balance was tracked, its cost is in the opening balance.
         since = b.tracking_since.astimezone(PKT).strftime("%d %b %Y, %H:%M")

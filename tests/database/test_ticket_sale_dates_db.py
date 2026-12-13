@@ -86,3 +86,10 @@ def test_a_date_correction_says_when_it_moves_the_balance(database):
     assert any(e.startswith("Give Rs 60,000 back to AirSial's balance") for e in preview.effects)
     ops.correct_sale(FIN, entry.id, backdated, "Issued earlier than recorded")
     assert balance("airsial") == 100_000 * RS
+
+
+def test_staff_without_finance_are_not_told_the_tracking_date(database):
+    ledger.set_opening(FIN, "airsial", 100_000 * RS, NOW - timedelta(days=2))
+    backdated = sale(booked_at=NOW - timedelta(days=4), issued_at=NOW - timedelta(days=3))
+    effects = ops.preview_sale(backdated, confirmed=False).effects
+    assert not any("tracking" in e for e in effects) and any("when Finance confirms it" in e for e in effects)
