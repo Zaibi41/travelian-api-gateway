@@ -1370,8 +1370,9 @@ def claim_due_deadlines(now: datetime, within: timedelta) -> list[DueDeadline]:
 _AS_BOOKING_STATUS = {"issued": "ticket_issued", "awaiting_final_pnr": "payment_received", "on_hold": "held"}
 
 
-def dashboard_rows():
-    """Ticket Sale Entries as dashboard / Finance Reports rows ("TSE-N"): saved ones (pending or confirmed); rejected, corrected
+def dashboard_rows(submitted_by: str | None = None):
+    """submitted_by: staff without Finance see only the entries they submitted, as on Ticket Sale Entry.
+    Ticket Sale Entries as dashboard / Finance Reports rows ("TSE-N"): saved ones (pending or confirmed); rejected, corrected
     (reversed: the correction is its own entry) and deleted ones are left out, so nothing is counted twice. Dated by Issued on,
     else Booked on (travelian#317). Group Supplier entries are Group, the others Flights. [] before the table exists."""
     from app.db.bookings import BookingRow
@@ -1384,7 +1385,8 @@ def dashboard_rows():
             " a.name AS agency_name, t.passenger_name, t.ticketing_deadline, t.submitted_at,"
             " COALESCE(t.issued_at, t.booked_at, t.submitted_at) AS at"
             " FROM ticket_sale_entries t LEFT JOIN suppliers s ON s.id = t.supplier_id LEFT JOIN agencies a ON a.id = t.agency_id"
-            " WHERE t.state IN ('pending', 'confirmed')")).mappings().all()
+            " WHERE t.state IN ('pending', 'confirmed') AND (CAST(:u AS text) IS NULL OR t.submitted_by_user_id::text = :u)"),
+            {"u": submitted_by}).mappings().all()
     out = []
     for row in rows:
         received, sale = row["received_minor"] or 0, row["sale_minor"] or 0

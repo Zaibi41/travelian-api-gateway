@@ -561,7 +561,7 @@ def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date |
     from app.api.routes.admin_dashboard import ticket_sale_rows
 
     # issue 320: Ticket Sale Entries count like bookings (the same rows as the dashboard).
-    rows = [r for r in list_dashboard_bookings() if r.product != "tour" and r.product != "visa"] + ticket_sale_rows()
+    rows = [r for r in list_dashboard_bookings() if r.product != "tour" and r.product != "visa"] + ticket_sale_rows(viewer)
     agencies_seen = {r.agency_id: r.agency_name or r.agency_id for r in rows if r.agency_id}
     rows = reports.for_channel(rows, channel, agency_id)
     only = {r.booking_id for r in rows} if channel or agency_id else None  # None: no filter, every record counts

@@ -4,12 +4,15 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.api.routes.admin_dashboard import ticket_sale_rows
+from app.core.field_visibility import ALL, NONE, BackOfficeUser, resolve_actions
 from app.db import finance, finance_ops as ops, payment_accounts, supplier_ledger as ledger
 from app.services import admin_dashboard as figures, finance_reports
 from tests.database.test_finance_ops_db import FIN, RS, finance_user, sale  # noqa: F401 - fixture
 from tests.database.test_ticket_sale_purchase_db import group
 
 NOW = datetime.now(ZoneInfo("Asia/Karachi"))
+FINANCE_VIEWER = BackOfficeUser(FIN.user_id, "super_admin", ALL, resolve_actions("super_admin", set()))
+OTHER_STAFF = BackOfficeUser("22222222-2222-4222-8222-222222222222", "staff", NONE)
 STAFF = finance.Actor(FIN.user_id, "staff")
 
 
@@ -30,7 +33,8 @@ def test_entries_count_in_the_dashboard_and_reports_once(database):
     wrong = ops.create_sale(FIN, sale(cost_minor=5_000 * RS, sale_minor=6_000 * RS), finance_role=True)
     ops.correct_sale(FIN, wrong.id, sale(cost_minor=5_000 * RS, sale_minor=7_000 * RS), "Sale was wrong")  # reversed + corrected
 
-    rows = {row.booking_id: row for row in ticket_sale_rows()}
+    assert ticket_sale_rows(OTHER_STAFF) == []  # staff without Finance: only entries they submitted, as on Ticket Sale Entry
+    rows = {row.booking_id: row for row in ticket_sale_rows(FINANCE_VIEWER)}
     assert set(rows) == {f"TSE-{n}" for n in (paid.number, part.number, pending.number, on_hold.number, wrong.number + 1)}
     assert rows[f"TSE-{part.number}"].product == "group" and rows[f"TSE-{paid.number}"].product == "flight"
 
