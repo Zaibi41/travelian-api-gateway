@@ -43,7 +43,9 @@ def test_the_list_filters_by_issue_date(database):
 
 def test_the_supplier_ledger_dates_an_entry_by_issued_on(database):
     ledger.set_opening(FIN, "airsial", 100_000 * RS, NOW - timedelta(days=2))
-    before_tracking = ops.create_sale(FIN, sale(booked_at=NOW - timedelta(days=4), issued_at=NOW - timedelta(days=3)), finance_role=True)
+    backdated = sale(booked_at=NOW - timedelta(days=4), issued_at=NOW - timedelta(days=3))
+    assert any(e.startswith("Not deduct anything from AirSial's balance: the ticket was issued before") for e in ops.preview_sale(backdated, confirmed=True).effects)
+    before_tracking = ops.create_sale(FIN, backdated, finance_role=True)
     counted = ops.create_sale(FIN, sale(issued_at=NOW - timedelta(minutes=2)), finance_role=True)
     assert balance("airsial") == 40_000 * RS  # only the entry issued after tracking started
     items = {i.ticket_sale_number: i for i in ledger.ledger("airsial")[2] if i.ticket_sale_number}
@@ -73,3 +75,14 @@ def test_a_deadline_alerts_once_two_hours_before(database, monkeypatch):
     assert emailed and asyncio.run(ticket_deadlines.run_once(NOW)) == "0 alerted"  # once per deadline
 
 
+
+
+def test_a_date_correction_says_when_it_moves_the_balance(database):
+    ledger.set_opening(FIN, "airsial", 100_000 * RS, NOW - timedelta(days=2))
+    entry = ops.create_sale(FIN, sale(), finance_role=True)
+    assert balance("airsial") == 40_000 * RS
+    backdated = sale(booked_at=NOW - timedelta(days=4), issued_at=NOW - timedelta(days=3))
+    preview = ops.preview_correction(entry.id, backdated, FIN)
+    assert any(e.startswith("Give Rs 60,000 back to AirSial's balance") for e in preview.effects)
+    ops.correct_sale(FIN, entry.id, backdated, "Issued earlier than recorded")
+    assert balance("airsial") == 100_000 * RS

@@ -221,6 +221,12 @@ def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
                        + (f" (ref {sale.supplier_paid_reference})" if sale.supplier_paid_reference else "") + f"; {supplier}'s balance doesn't change.")
     elif supplier and source and sale.supplier_payment == "unpaid":
         effects.append(f"Add {rupees(sale.cost_minor)} to what Travelian owes {supplier} (Unpaid to supplier) until it is marked paid.")
+    elif supplier and source and s is not None and s.balance_mode == "manual" and (b := ledger.balance(connection, s)).tracking_since is not None \
+            and _ledger_at(sale) is not None and _ledger_at(sale) < b.tracking_since:  # type: ignore[operator]
+        # travelian#317: the ledger dates it by Issued on; before the balance was tracked, its cost is in the opening balance.
+        since = b.tracking_since.astimezone(PKT).strftime("%d %b %Y, %H:%M")
+        effects.append(f"Not deduct anything from {supplier}'s balance: the ticket was issued before its balance tracking started "
+                       f"({since}), so its cost is already in the opening balance. Check the Issued on date if that's wrong.")
     elif supplier and source:
         b = ledger.balance(connection, s) if s else None
         # Supplier balances are Finance figures: only Finance (who can see Supplier Balances) is shown the amounts.
@@ -534,7 +540,17 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
         changed = money_changed + details
         names = list(dict.fromkeys(FIELD_LABELS[f] for f in changed))
         effects = [f"Update entry #{row['number']} in place: {', '.join(names)}."]
-        effects += p.effects if pending else ["No balance, account or profit changes."]
+        moves = None  # travelian#317: a date change can bring the deduction into the supplier's balance or take it out
+        if not pending and _deducts(sale) and _ledger_at(sale) != _ledger_at(before):
+            now_in = ledger.counts_at(connection, sale.supplier_id, _ledger_at(sale))  # type: ignore[arg-type]
+            was_in = ledger.counts_at(connection, sale.supplier_id, _ledger_at(before))  # type: ignore[arg-type]
+            supplier_name = _names(connection, sale)[2] or "the supplier"
+            if now_in and not was_in:
+                moves = f"Deduct {rupees(sale.cost_minor)} from {supplier_name}'s balance: the new date is after its balance tracking started."
+            elif was_in and not now_in:
+                moves = (f"Give {rupees(sale.cost_minor)} back to {supplier_name}'s balance: the new date is before its balance tracking "
+                         "started, so the cost counts as part of the opening balance.")
+        effects += p.effects if pending else [moves] if moves else ["No balance, account or profit changes."]
         if problems:
             return SalePreview(p.profit_minor, p.due_minor, effects, problems), None
         if not pending and _deducts(sale) and _ledger_at(sale) != _ledger_at(before) \
