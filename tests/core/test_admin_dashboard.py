@@ -304,3 +304,27 @@ def test_unknown_issuance_card_counts_flights_with_an_unknown_outcome_whatever_t
     assert cards.unknown_issuance == 2
     assert admin_bookings.build_cards(rows, "group", NOW, 2).unknown_issuance is None  # flights tab only
     assert figures.build_summary([], figures.DashboardQuery(), NOW, 2, True).needs_action.unknown_issuance == 0  # a real zero
+
+
+# ---------- Ticket Sale Entries (issue 320) ----------
+
+def entry(n, **overrides):
+    values = dict(booking_id=f"TSE-{n}", provider=None, ticket_sale_received_minor=0)
+    return booking(n, **{**values, **overrides})
+
+
+def test_a_part_paid_ticket_sale_is_payment_pending_and_listed_after_timed_items():
+    rows = [entry(1, payment_status="partly_paid", ticket_sale_received_minor=400_000),
+            entry(2, ticket_sale_received_minor=1_000_000),  # fully received
+            entry(3, status="held", ticket_status=None, payment_status="unpaid", hold_expires_at=NOW + timedelta(hours=5)),  # a hold: not sold
+            booking(4, status="held", ticket_status="not_issued", payment_status="unpaid", hold_expires_at=NOW + timedelta(hours=5))]
+    result = figures.build_summary(rows, figures.DashboardQuery(), NOW, 2, True)
+    assert result.needs_action.payment_pending == 2 and result.needs_action.expiring_holds == 0
+    queue = figures.build_attention_queue(rows, figures.DashboardQuery(), NOW, 2, 10)
+    assert [(i.booking_id, i.due_at) for i in queue.items] == [("B4", NOW + timedelta(hours=5)), ("TSE-1", None)]
+
+
+def test_a_provider_filter_leaves_ticket_sales_out():
+    rows = [entry(1, ticket_sale_received_minor=1_000_000), booking(2)]
+    only = figures.build_summary(rows, figures.DashboardQuery(provider="sooperfare"), NOW, 2, True)
+    assert only.business.total_bookings == 1

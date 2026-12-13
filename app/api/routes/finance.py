@@ -558,7 +558,10 @@ def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date |
     from app.db.bookings import list_dashboard_bookings
 
     cost, names = viewer.visibility.cost_and_margin, viewer.visibility.supplier_names
-    rows = [r for r in list_dashboard_bookings() if r.product != "tour" and r.product != "visa"]
+    from app.api.routes.admin_dashboard import ticket_sale_rows
+
+    # issue 320: Ticket Sale Entries count like bookings (the same rows as the dashboard).
+    rows = [r for r in list_dashboard_bookings() if r.product != "tour" and r.product != "visa"] + ticket_sale_rows()
     agencies_seen = {r.agency_id: r.agency_name or r.agency_id for r in rows if r.agency_id}
     rows = reports.for_channel(rows, channel, agency_id)
     only = {r.booking_id for r in rows} if channel or agency_id else None  # None: no filter, every record counts
@@ -568,7 +571,8 @@ def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date |
     for row in sales:
         totals.add(row, profit_map[row.booking_id])
     open_rows = [r for r in rows if not product or r.product == product]
-    paid = reports.paid_by_booking(r.booking_id for r in open_rows)
+    paid = reports.paid_by_booking(r.booking_id for r in open_rows) | {
+        r.booking_id: r.ticket_sale_received_minor for r in open_rows if r.is_ticket_sale}
     owed = reports.receivables(open_rows, paid)
     start, end = day_range(date_from, date_to)
     due_rows = finance_payments.refunds_due()

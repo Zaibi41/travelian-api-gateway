@@ -5,8 +5,8 @@ Access: back office only (super_admin and staff; agency and customer roles get
 - gross profit (margin) is omitted unless the caller can see cost and margin;
 - provider options (supplier names) are omitted, and filtering by provider is
   refused, unless the caller can see supplier names.
-Data: the gateway's own `bookings` table (app.db.bookings); 503 when the
-database can't be read.
+Data: the gateway's own `bookings` table (app.db.bookings) plus Ticket Sale
+Entries ("TSE-N", issue 320); 503 when the database can't be read.
 """
 
 from datetime import datetime
@@ -52,7 +52,18 @@ def _read_bookings() -> list[BookingRow]:
     except BookingsUnavailable:
         raise HTTPException(503, "Dashboard booking data is not available.") from None
     # A supplier hold Travelian couldn't record is not a booking: Bookings shows it to supplier access only.
-    return [row for row in rows if row.status != "hold_unrecorded"]
+    return [row for row in rows if row.status != "hold_unrecorded"] + ticket_sale_rows()
+
+
+def ticket_sale_rows() -> list[BookingRow]:
+    """issue 320: Ticket Sale Entries count with the bookings. Unreadable: the bookings alone (logged)."""
+    from app.db import finance_ops
+
+    try:
+        return finance_ops.dashboard_rows()
+    except Exception:  # noqa: BLE001
+        logger.warning("Ticket Sale Entries couldn't be loaded for the dashboard", exc_info=True)
+        return []
 
 
 def _query(viewer: BackOfficeUser, period: Period = "all", product: Product | None = None, provider: str | None = None):

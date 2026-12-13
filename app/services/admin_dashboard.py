@@ -135,6 +135,9 @@ def is_unknown_issuance(booking: BookingRow) -> bool:
 def attention_kind(booking: BookingRow, now: datetime, window: timedelta) -> str | None:
     """The one Attention Queue kind of a booking (None: not listed). The needs-action cards count exactly these, so a
     card's number equals its rows in the queue."""
+    if booking.is_ticket_sale:
+        # issue 320: a Ticket Sale Entry sold with money still to collect (no due time: listed until it is paid).
+        return "payment_pending" if is_sale(booking) and (booking.total_minor or 0) > booking.ticket_sale_received_minor else None
     if not due_ahead(booking, now):
         return None
     if is_expiring_hold(booking, now, window):
@@ -322,7 +325,8 @@ def build_attention_queue(
         if kind is not None:
             items.append(AttentionItem(booking_id=booking.booking_id, reference=booking.pnr or booking.booking_id,
                                        type=kind, due_at=booking.hold_expires_at))
-    items.sort(key=lambda item: (item.due_at, ATTENTION_KINDS.index(item.type), item.booking_id))
+    latest = datetime.max.replace(tzinfo=now.tzinfo)  # Ticket Sale Entries have no due time: after the timed items
+    items.sort(key=lambda item: (item.due_at or latest, ATTENTION_KINDS.index(item.type), item.booking_id))
     return AttentionQueue(total=len(items), items=items[:limit])
 
 
