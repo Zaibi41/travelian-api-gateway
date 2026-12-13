@@ -11,10 +11,13 @@ and a fare by its signature; ref_ids are per search and stay on the server.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.services.baggage import Baggage, from_sooperfare
+
+logger = logging.getLogger(__name__)
 
 #: SooperFare's name for an airline -> the name customers know.
 AIRLINE_NAMES = {"XY": "Flynas"}
@@ -211,13 +214,23 @@ def parse_search(answer: dict, origin: str, two_way: bool, flights_per_option: i
     for provider in data.get("providers") or []:
         identifier = str(((provider.get("provider") or {}).get("identifier")) or "")
         result = Result(provider=identifier, search_ref_id=str(data["ref_id"]))
+        dropped: list[str] = []  # issue 322: every option not shown is logged with the reason
         for leg in provider.get("legs") or []:
+            numbers = "+".join(str(s.get("flight_number")) for f in leg.get("flights") or [] if isinstance(f, dict)
+                               for s in f.get("segments") or [] if isinstance(s, dict) and s.get("flight_number")) or "?"
             if leg.get("fares_on_request") or not leg.get("ref_id"):
+                dropped.append(f"{numbers}: {'fares on request' if leg.get('fares_on_request') else 'no reference'}")
                 continue
             flights = [flight for flight in (parse_flight(f) for f in leg.get("flights") or []) if flight]
+            if len(flights) != len(leg.get("flights") or []):
+                dropped.append(f"{numbers}: a flight with no reference, segments or priced adult fare")
+                continue
             if len(flights) != (flights_per_option or (2 if two_way else 1)) or flights[0].origin != origin:
+                dropped.append(f"{numbers}: not this trip's shape")
                 continue
             result.options.append(Option(ref_id=str(leg["ref_id"]), flights=flights))
+        if dropped:
+            logger.info("SooperFare options not shown", extra={"provider": identifier, "count": len(dropped), "options": dropped[:40]})
         if result.options:
             results.append(result)
     return results

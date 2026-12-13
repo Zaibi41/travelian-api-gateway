@@ -326,6 +326,21 @@ def _name(value) -> str | None:
     return text[:80] or None
 
 
+def sf_card_airline(flight: "sf_normalize.Flight") -> tuple[str | None, str | None]:
+    """The airline a SooperFare flight card is listed under: the airline on every segment's flight number when they all
+    agree, else the option's carrier. SooperFare's option carrier can be the airline that issues the ticket: on LHE-IST
+    30 Dec 2026 TK715 was also sold on PIA stock (carrier PK, segment TK), so the card said PIA and the Turkish Airlines
+    filter hid it (issue 322). Display only: pricing rules and booking keep the option's carrier (_sf_segment)."""
+    codes = {_airline_code(segment.get("airline_code")) for segment in flight.segments or []}
+    if len(codes) != 1 or None in codes:
+        return flight.airline_code, flight.airline_name
+    code = codes.pop()
+    if code == flight.airline_code:
+        return flight.airline_code, flight.airline_name
+    names = [_name(segment.get("airline_name")) for segment in flight.segments if _name(segment.get("airline_name"))]
+    return code, names[0] if names else None
+
+
 def segment_views(segments) -> list[SegmentView]:
     """A flight's connection, flight by flight, with the time on the ground at each stop (#37, #83, #84, #119, #122).
     Every segment must name both airports, else none are returned (the stop list alone is then all there is)."""
@@ -546,8 +561,9 @@ def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], 
                     continue
                 if one_way:
                     fare_views.sort(key=_fare_sort_key)
+                card_code, card_name = sf_card_airline(flight)
                 view = FlightView(
-                    id=secrets.token_urlsafe(9), airline_code=flight.airline_code, airline_name=flight.airline_name,
+                    id=secrets.token_urlsafe(9), airline_code=card_code, airline_name=card_name,
                     flight_number=flight.flight_number, departure_local=flight.departure_local, arrival_local=flight.arrival_local,
                     duration_minutes=flight.duration_minutes, stops=flight.stops, stop_cities=flight.stop_cities,
                     segments=segment_views(flight.segments), fares=fare_views,
@@ -696,7 +712,7 @@ def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], 
                 fare_view = _itinerary_fare(refs, fares, fare_ids, viewer, request)
                 if itinerary is None:
                     itinerary = ItineraryView(id=secrets.token_urlsafe(9), fares=[], flights=[FlightView(
-                        id=secrets.token_urlsafe(9), airline_code=flight.airline_code, airline_name=flight.airline_name,
+                        id=secrets.token_urlsafe(9), airline_code=sf_card_airline(flight)[0], airline_name=sf_card_airline(flight)[1],
                         flight_number=flight.flight_number, departure_local=flight.departure_local, arrival_local=flight.arrival_local,
                         duration_minutes=flight.duration_minutes, stops=flight.stops, stop_cities=flight.stop_cities,
                         segments=segment_views(flight.segments), fares=[]) for flight in option.flights])
