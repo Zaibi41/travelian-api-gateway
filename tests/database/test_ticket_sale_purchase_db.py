@@ -32,9 +32,43 @@ def test_suppliers_by_source_type_and_new_ones_from_the_list(database):
     assert ops.SOURCE_TYPES[added.section] == "group_supplier" and ops.SOURCE_TYPES["direct"] == "own_airline_id"
 
 
-def test_purchased_from_is_required_and_hotels_are_not_a_source(database):
-    assert refused_code(ops.create_sale, FIN, sale(supplier_id=None), finance_role=True) == "invalid_sale"
+def test_hotels_are_not_a_source_and_no_supplier_is_travelian_direct(database):
     assert "purchased from" in ops.preview_sale(sale(supplier_id="ratehawk"), confirmed=True).problems[0]
+    # Travelian — Direct (no platform) (travelian#252): no supplier, nothing deducted, same as the old "None".
+    preview = ops.preview_sale(sale(supplier_id=None), confirmed=True)
+    assert preview.problems == [] and "Travelian — Direct (no platform): no supplier balance changes." in preview.effects
+    direct = ops.create_sale(FIN, sale(supplier_id=None), finance_role=True)
+    assert direct.supplier_id is None and direct.supplier_type is None
+
+
+def test_ticket_sales_filter_by_purchased_from(database):
+    ledger.set_opening(FIN, "nct", 100_000 * RS, NOW - timedelta(days=1))
+    direct = ops.create_sale(FIN, sale(supplier_id=None), finance_role=True)
+    nct = ops.create_sale(FIN, sale(supplier_id="nct", supplier_payment="balance"), finance_role=True)
+    assert [s.id for s in ops.list_sales(supplier=ops.NO_PLATFORM)] == [direct.id]
+    assert [s.id for s in ops.list_sales(supplier="nct")] == [nct.id]
+    assert {s.id for s in ops.list_sales()} >= {direct.id, nct.id}
+
+
+def test_edit_and_delete_a_supplier(database):
+    added = ledger.add_supplier(FIN, name="Ali Group Tours", section="group", settlement_tag=None, low_threshold_minor=None)
+    edited = ledger.update_supplier(FIN, added.id, {"name": "  Ali  Tours ", "section": "b2b", "settlement_tag": "IATA"})
+    assert (edited.id, edited.name, edited.section, edited.settlement_tag) == (added.id, "Ali Tours", "b2b", "IATA")
+    assert refused_code(ledger.update_supplier, FIN, added.id, {"name": "NCT"}) == "duplicate_supplier"
+    assert refused_code(ledger.update_supplier, FIN, added.id, {"section": "api"}) == "invalid_section"
+    assert refused_code(ledger.update_supplier, FIN, "southair", {"name": "Other"}) == "api_supplier"
+    assert ledger.update_supplier(FIN, "southair", {"settlement_tag": "DTS"}).settlement_tag == "DTS"
+    # Never used: deleted. Used by history: hidden from the list and Purchased from, its entries keep the name.
+    assert ledger.delete_supplier(FIN, added.id) == "deleted"
+    assert all(s.id != added.id for s in ledger.suppliers(include_inactive=True))
+    entry = ops.create_sale(FIN, sale(supplier_id="aeroglobe", supplier_payment="unpaid"), finance_role=True)
+    assert ledger.delete_supplier(FIN, "aeroglobe") == "hidden"
+    assert all(s.id != "aeroglobe" for s in ledger.suppliers())
+    assert next(s for s in ops.list_sales() if s.id == entry.id).supplier_name == "AeroGlobe"
+    assert refused_code(ledger.delete_supplier, FIN, "aeroglobe") == "unknown_supplier"
+    assert refused_code(ledger.delete_supplier, FIN, "southair") == "api_supplier"
+    # The name is free again for a new supplier.
+    assert ledger.add_supplier(FIN, name="AeroGlobe", section="b2b", settlement_tag=None, low_threshold_minor=None).id != "aeroglobe"
 
 
 def test_several_passengers_totals_are_worked_out_by_the_gateway(database):

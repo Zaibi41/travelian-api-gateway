@@ -121,7 +121,7 @@ def preview_sale(sale: SaleInput, *, confirmed: bool) -> SalePreview:
         return _preview(connection, sale, confirmed)
 
 
-def _preview(connection, sale: SaleInput, confirmed: bool, *, require_supplier: bool = True) -> SalePreview:
+def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
     customer, agency, supplier, account = _names(connection, sale)
     s = ledger.supplier(connection, sale.supplier_id) if supplier else None
     source = SOURCE_TYPES.get(s.section) if s else None
@@ -133,7 +133,8 @@ def _preview(connection, sale: SaleInput, confirmed: bool, *, require_supplier: 
         problems.append("Choose the B2B partner.")
     if not customer and not (sale.passenger_name or "").strip():
         problems.append("Find or add the customer.")
-    if (sale.supplier_id or require_supplier) and (not supplier or source is None):
+    # No supplier is "Travelian — Direct (no platform)": nothing is deducted. A supplier given must be a ticket source.
+    if sale.supplier_id and (not supplier or source is None):
         problems.append("Choose who the ticket was purchased from.")
     if len(sale.passengers) > MAX_PASSENGERS:
         problems.append(f"An entry can have at most {MAX_PASSENGERS} passengers.")
@@ -199,7 +200,7 @@ def _preview(connection, sale: SaleInput, confirmed: bool, *, require_supplier: 
         else:
             effects.append(f"Deduct {rupees(sale.cost_minor)} from {supplier}'s balance (its balance isn't set up yet).")
     else:
-        effects.append("No supplier chosen: no supplier balance changes.")
+        effects.append("Travelian — Direct (no platform): no supplier balance changes.")
     if sale.ticket_status == "awaiting_final_pnr":
         effects.append("Show on the Dashboard under group bookings awaiting final PNR until the final PNR is recorded.")
     if sale.received_minor > 0 and account:
@@ -469,7 +470,6 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
     for supplier_id in sorted({s for s in (row["supplier_id"], sale.supplier_id) if s}):
         ledger.lock(connection, supplier_id)
     before = _stored_as_input(connection, row)
-    require_supplier = bool(row["supplier_id"])  # entries saved before "Purchased from" was required may stay without one
     money_changed, details = _changes(connection, before, sale)
     if not money_changed and not details:
         return SalePreview(sale.sale_minor - sale.cost_minor, max(sale.sale_minor - sale.received_minor, 0), [], ["Nothing has been changed."]), None
@@ -477,7 +477,7 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
     pending = row["state"] == "pending"
     if not money_changed or pending:
         # In place: details only (nothing moves), or a pending entry (nothing posted until Finance confirms, which checks D52).
-        p = _preview(connection, sale, not pending, require_supplier=require_supplier)
+        p = _preview(connection, sale, not pending)
         problems = [x for x in p.problems if not ("below zero" in x or "hasn't been read" in x)]
         changed = money_changed + details
         names = list(dict.fromkeys(FIELD_LABELS[f] for f in changed))
@@ -498,7 +498,7 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
         return SalePreview(p.profit_minor, p.due_minor, effects, []), sale_id
     # Money changed: reverse the original (it leaves every balance), then the corrected entry is checked and saved like a new one.
     _reverse(connection, actor, row, reason, now)
-    p = _preview(connection, sale, True, require_supplier=require_supplier)
+    p = _preview(connection, sale, True)
     effects = [f"Reverse entry #{row['number']}: its {rupees(row['cost_minor'])} cost, {rupees(row['sale_minor'])} sale and "
                f"{rupees(row['received_minor'])} received come out of every balance."] + p.effects
     if p.problems:
@@ -568,11 +568,20 @@ def delete_sale(actor: finance.Actor, sale_id: str, reason: str, action: str = "
         return _read_sale(connection, sale_id)
 
 
-def list_sales(*, state: str | None = None, limit: int = 100) -> list[Sale]:
+#: The list's Purchased from filter value for entries with no supplier (Travelian — Direct, no platform).
+NO_PLATFORM = "none"
+
+
+def list_sales(*, state: str | None = None, supplier: str | None = None, limit: int = 100) -> list[Sale]:
+    """supplier: only entries purchased from that supplier; NO_PLATFORM: only entries with none (Travelian — Direct)."""
+    where = " WHERE t.state = :s" if state else " WHERE t.state <> 'deleted'"
+    if supplier == NO_PLATFORM:
+        where += " AND t.supplier_id IS NULL"
+    elif supplier:
+        where += " AND t.supplier_id = :sup"
     with agencies.application_engine().begin() as connection:
-        rows = connection.execute(text(_SALE_SELECT + (" WHERE t.state = :s" if state else " WHERE t.state <> 'deleted'")
-                                       + " ORDER BY t.submitted_at DESC, t.number DESC LIMIT :l"),
-                                  {"s": state, "l": limit}).mappings().all()
+        rows = connection.execute(text(_SALE_SELECT + where + " ORDER BY t.submitted_at DESC, t.number DESC LIMIT :l"),
+                                  {"s": state, "sup": supplier, "l": limit}).mappings().all()
         passengers = _passengers(connection, [r["id"] for r in rows])
     return [_sale(r, passengers.get(r["id"], ())) for r in rows]
 

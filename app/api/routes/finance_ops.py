@@ -140,21 +140,39 @@ async def _one(supplier_id: str) -> SupplierView:
 
 
 class UpdateSupplierRequest(BaseModel):
+    name: str | None = Field(None, min_length=2, max_length=120)
+    section: Literal["direct", "b2b", "group", "hotels"] | None = None
     low_threshold_minor: int | None = Field(None, ge=0, le=100_000_000_000)
     settlement_tag: Literal["DTS", "IATA"] | None = None
-    fields: list[Literal["low_threshold_minor", "settlement_tag"]] = Field(description="Which fields to change (null clears).")
+    fields: list[Literal["name", "section", "low_threshold_minor", "settlement_tag"]] = Field(
+        description="Which fields to change (null clears the threshold or tag). Name and type can't be changed on a supplier connected by API.")
 
 
 @router.patch("/suppliers/{supplier_id}", response_model=SupplierView, responses={404: {}})
 async def update_supplier(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)], body: UpdateSupplierRequest,
                           supplier_id: str = PathParam(pattern=SUPPLIER_ID)) -> SupplierView:
-    """The low-balance threshold and the DTS / IATA reference tag. The balance itself is never edited here."""
+    """Name, type, the low-balance threshold and the DTS / IATA reference tag. The balance itself is never edited here."""
+    if any(getattr(body, f) is None for f in ("name", "section") if f in body.fields):
+        raise HTTPException(422, "Enter the supplier's name and type.")
     await _call(ledger.update_supplier, actor(viewer), supplier_id, {f: getattr(body, f) for f in body.fields})
     from app.services import supplier_wallets
 
     if supplier_id in ("southair", "sooperfare"):
         await supplier_wallets.check_low(supplier_id)
     return await _one(supplier_id)
+
+
+class DeletedSupplier(BaseModel):
+    outcome: Literal["deleted", "hidden"] = Field(
+        description="deleted: never used, removed. hidden: used by history (ledger, ticket sales, refunds, bookings), so it is kept for"
+                    " that history but leaves Supplier Balances and Purchased from.")
+
+
+@router.delete("/suppliers/{supplier_id}", response_model=DeletedSupplier, responses={404: {}, 409: {"description": "api_supplier."}})
+async def delete_supplier(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)],
+                          supplier_id: str = PathParam(pattern=SUPPLIER_ID)) -> DeletedSupplier:
+    """Take a supplier off the list. Suppliers connected by API can't be deleted."""
+    return DeletedSupplier(outcome=await _call(ledger.delete_supplier, actor(viewer), supplier_id))
 
 
 class OpeningRequest(BaseModel):
@@ -365,11 +383,14 @@ class SaleList(BaseModel):
 
 @router.get("/ticket-sales", response_model=SaleList)
 async def list_sales(viewer: Annotated[BackOfficeUser, Depends(require_back_office)],
-                     state: Literal["confirmed", "pending", "rejected", "reversed", "voided"] | None = None) -> SaleList:
+                     state: Literal["confirmed", "pending", "rejected", "reversed", "voided"] | None = None,
+                     supplier: Annotated[str | None, Query(max_length=40, pattern="^[a-z0-9][a-z0-9_-]{1,39}$",
+                                                           description="Purchased from: a supplier id, or none (Travelian — Direct, no platform).")] = None
+                     ) -> SaleList:
     """Finance sees every entry; other staff see only the ones they submitted. Voided entries are listed only with
     state=voided (stored as "deleted")."""
     stored = "deleted" if state == "voided" else state
-    items = await run_in_threadpool(lambda: ops.list_sales(state=stored, limit=200))
+    items = await run_in_threadpool(lambda: ops.list_sales(state=stored, supplier=supplier, limit=200))
     if not _is_finance(viewer):
         items = [s for s in items if s.submitted_by_user_id == viewer.user_id]
     return SaleList(items=[_sale_view(s) for s in items], can_confirm=_is_finance(viewer), can_edit=viewer.role in FULL_ACCESS_ROLES)
