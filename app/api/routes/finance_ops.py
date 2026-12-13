@@ -24,9 +24,9 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.field_visibility import (FINANCE, FULL_ACCESS_ROLES, RECORD_PAYMENTS, BackOfficeUser, require_back_office, require_finance,
                                        require_finance_accounts, require_super_admin)
-from app.db import agency_wallets as wallets, finance as store, finance_ops as ops, supplier_ledger as ledger
+from app.db import agency_wallets as wallets, expenses as expense_store, finance as store, finance_ops as ops, supplier_ledger as ledger
 from app.schemas.booking_common import BookingMoney
-from app.services import ticket_pdf
+from app.services import expense_receipt, ticket_pdf
 from app.services.payment_proof import ProofError
 
 PKT_OFFSET = timedelta(hours=5)
@@ -717,6 +717,139 @@ async def customer_dues(viewer: Annotated[BackOfficeUser, Depends(require_financ
                    total_due=money(sum(d.due_minor for d in dues)))  # type: ignore[arg-type]
 
 
+# ================================================================================================ Expenses (#251)
+ExpenseCategory = Literal["salaries", "rent", "utilities", "software", "marketing", "legal", "other"]
+
+
+class ExpenseRequest(BaseModel):
+    spent_on: date
+    category: ExpenseCategory
+    amount_minor: int = Field(gt=0, le=expense_store.MAX_AMOUNT_MINOR)
+    payment_account_id: str = Field(max_length=36, description="The account it was paid from (Accounts & Ledgers).")
+    note: str | None = Field(None, max_length=500)
+    receipt_key: str | None = Field(None, max_length=300, description="From /expenses/receipt/upload, once the file is uploaded.")
+
+
+class ExpenseCorrection(ExpenseRequest):
+    reason: str = Field(min_length=1, max_length=500, description="Why it is being changed (kept in the audit log).")
+
+
+class ExpenseView(BaseModel):
+    id: str
+    number: int
+    spent_on: date
+    category: ExpenseCategory
+    amount: BookingMoney
+    payment_account_id: str
+    payment_account: str | None = None
+    payment_account_ownership: Literal["business", "personal"] | None = None
+    note: str | None = None
+    has_receipt: bool = False
+    recorded_by: str | None = Field(None, description="Name of the user who recorded it.")
+    recorded_by_role: str | None = None
+    recorded_at: datetime
+    state: Literal["active", "voided"]
+    void_reason: str | None = None
+    voided_at: datetime | None = None
+
+
+class ExpenseList(BaseModel):
+    items: list[ExpenseView]
+    total: BookingMoney = Field(description="Sum of the listed expenses.")
+    can_edit: bool = Field(description="Edit and Void: Super Admin only (the gateway refuses anyone else).")
+
+
+def _expense_view(e: expense_store.Expense) -> ExpenseView:
+    return ExpenseView(id=e.id, number=e.number, spent_on=e.spent_on, category=e.category, amount=money(e.amount_minor),  # type: ignore[arg-type]
+                       payment_account_id=e.payment_account_id, payment_account=e.payment_account,
+                       payment_account_ownership=e.payment_account_ownership, note=e.note, has_receipt=e.has_receipt,  # type: ignore[arg-type]
+                       recorded_by=e.recorded_by_name, recorded_by_role=e.recorded_by_role, recorded_at=e.recorded_at, state=e.state,  # type: ignore[arg-type]
+                       void_reason=e.void_reason, voided_at=e.voided_at)
+
+
+def _expense_input(body: ExpenseRequest) -> expense_store.ExpenseInput:
+    return expense_store.ExpenseInput(body.spent_on, body.category, body.amount_minor, body.payment_account_id, body.note, body.receipt_key)
+
+
+async def _check_receipt(key: str | None) -> None:
+    if key:
+        try:
+            await run_in_threadpool(expense_receipt.check, key)
+        except ProofError as error:
+            raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
+
+
+def _require_full_access(viewer: BackOfficeUser) -> None:
+    if viewer.role not in FULL_ACCESS_ROLES:
+        raise HTTPException(403, "Only a Super Admin can edit or void an expense.")
+
+
+@router.get("/expenses", response_model=ExpenseList)
+async def list_expenses(viewer: Annotated[BackOfficeUser, Depends(require_finance)],
+                        state: Literal["active", "voided"] = "active") -> ExpenseList:
+    """Expenses, newest first. Voided ones are listed only with state=voided."""
+    items = await run_in_threadpool(lambda: expense_store.list_expenses(state=state))
+    return ExpenseList(items=[_expense_view(e) for e in items], total=money(sum(e.amount_minor for e in items)),  # type: ignore[arg-type]
+                       can_edit=viewer.role in FULL_ACCESS_ROLES)
+
+
+@router.post("/expenses", response_model=ExpenseView, status_code=201, responses={422: {}})
+async def record_expense(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: ExpenseRequest) -> ExpenseView:
+    """Record an expense; the account's balance goes down by it."""
+    await _check_receipt(body.receipt_key)
+    return _expense_view(await _call(expense_store.create, actor(viewer), _expense_input(body)))
+
+
+@router.put("/expenses/{expense_id}", response_model=ExpenseView, responses={404: {}, 409: {}, 422: {}})
+async def correct_expense(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: ExpenseCorrection,
+                          expense_id: str = PathParam(max_length=36)) -> ExpenseView:
+    """Super Admin: change an expense in place, with a reason. A new receipt replaces the old one; none keeps it."""
+    _require_full_access(viewer)
+    await _check_receipt(body.receipt_key)
+    return _expense_view(await _call(expense_store.update, actor(viewer), expense_id, _expense_input(body), reason=body.reason))
+
+
+@router.post("/expenses/{expense_id}/void", response_model=ExpenseView, responses={404: {}, 409: {}, 422: {}})
+async def void_expense(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: RejectRequest,
+                       expense_id: str = PathParam(max_length=36)) -> ExpenseView:
+    """Super Admin: void an expense with a reason. It no longer counts in the account's balance."""
+    _require_full_access(viewer)
+    return _expense_view(await _call(expense_store.void, actor(viewer), expense_id, body.reason))
+
+
+class ReceiptUploadRequest(BaseModel):
+    content_type: Literal["application/pdf", "image/jpeg", "image/png", "image/webp"]
+
+
+class ReceiptUpload(BaseModel):
+    url: str
+    fields: dict[str, str]
+    receipt_key: str
+    max_bytes: int
+
+
+@router.post("/expenses/receipt/upload", response_model=ReceiptUpload, responses={422: {}, 503: {}})
+async def expense_receipt_upload(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: ReceiptUploadRequest) -> ReceiptUpload:
+    """A one-time signed POST (10 minutes) to upload a receipt (PDF or image, at most 10 MB) to private storage. Only this user
+    can then attach it, to one expense, within a day."""
+    try:
+        signed = await run_in_threadpool(expense_receipt.sign_upload, body.content_type)
+    except ProofError as error:
+        raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
+    await run_in_threadpool(expense_store.record_upload, signed.asset_key, viewer.user_id)
+    return ReceiptUpload(url=signed.url, fields=signed.fields, receipt_key=signed.asset_key, max_bytes=signed.max_bytes)
+
+
+@router.get("/expenses/{expense_id}/receipt", response_model=LinkView, responses={404: {}})
+async def expense_receipt_link(viewer: Annotated[BackOfficeUser, Depends(require_finance)], expense_id: str = PathParam(max_length=36)) -> LinkView:
+    """A link to the receipt, valid for 5 minutes."""
+    key = await _call(expense_store.receipt_key, expense_id)
+    try:
+        return LinkView(url=await run_in_threadpool(expense_receipt.signed_link, key))
+    except ProofError as error:
+        raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
+
+
 # ================================================================================================ Accounts
 class AccountView(BaseModel):
     id: str
@@ -732,6 +865,7 @@ class AccountView(BaseModel):
     sales_received: BookingMoney = Field(description="Booking payments recorded into it + Ticket Sale Entry amounts received into it.")
     top_ups_paid: BookingMoney = Field(description="Supplier top-ups paid from it.")
     supplier_payments: BookingMoney | None = Field(None, description="Ticket Sale Entry supplier costs paid from it by bank transfer.")
+    expenses: BookingMoney | None = Field(None, description="Finance > Expenses paid from it (not voided).")
     current_balance: BookingMoney
 
 
@@ -746,7 +880,8 @@ def _account_view(a: ops.AccountBalance) -> AccountView:
     return AccountView(id=a.id, label=a.label, method=a.method, bank_name=a.bank_name, account_title=a.account_title, account_number=a.account_number,
                        iban=a.iban, ownership=a.ownership, active=a.active, opening_balance=money(a.opening_minor),  # type: ignore[arg-type]
                        sales_received=money(a.sales_received_minor), top_ups_paid=money(a.top_ups_paid_minor),  # type: ignore[arg-type]
-                       supplier_payments=money(a.supplier_payments_minor), current_balance=money(a.current_minor))  # type: ignore[arg-type]
+                       supplier_payments=money(a.supplier_payments_minor), expenses=money(a.expenses_minor),  # type: ignore[arg-type]
+                       current_balance=money(a.current_minor))  # type: ignore[arg-type]
 
 
 @router.get("/accounts", response_model=AccountList)
