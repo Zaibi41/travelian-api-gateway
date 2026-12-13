@@ -18171,6 +18171,22 @@
               }
             ]
           },
+          "documents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DocumentInput"
+                },
+                "maxItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issue 316: the ID card and the passport together (one of each type at most), saved in one step. Instead of document.",
+            "title": "Documents"
+          },
           "duplicate_choice": {
             "anyOf": [
               {
