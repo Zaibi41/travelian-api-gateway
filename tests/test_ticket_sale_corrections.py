@@ -58,7 +58,7 @@ def test_voided_is_the_stored_deleted_state_and_staff_see_only_their_own(monkeyp
 
     asked = []
     mine, other = SimpleNamespace(submitted_by_user_id="u1"), SimpleNamespace(submitted_by_user_id="u2")
-    monkeypatch.setattr(routes.ops, "list_sales", lambda state, limit: asked.append(state) or [mine, other])
+    monkeypatch.setattr(routes.ops, "list_sales", lambda state, limit, supplier=None: asked.append(state) or [mine, other])
     monkeypatch.setattr(routes, "_sale_view", lambda sale: sale)
     monkeypatch.setattr(routes, "_is_finance", lambda viewer: False)
     monkeypatch.setattr(routes, "SaleList", lambda **kw: kw)

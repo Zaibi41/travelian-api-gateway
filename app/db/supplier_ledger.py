@@ -180,9 +180,19 @@ def add_supplier(actor: finance.Actor, *, name: str, section: str, settlement_ta
     if section not in SECTIONS:
         raise finance.FinanceRefused(422, "Choose the supplier type.", "invalid_section")
     supplier_id = _ID.sub("", name.lower())[:40] or "supplier"
+    if supplier_id == "none":  # "none" is the Ticket Sales filter's Travelian — Direct (no platform)
+        supplier_id = "nonesupplier"
     with agencies.application_engine().begin() as connection:
-        if connection.scalar(text("SELECT 1 FROM suppliers WHERE lower(name) = lower(:n)"), {"n": name}):
+        same = connection.execute(text("SELECT id, active FROM suppliers WHERE lower(name) = lower(:n)"), {"n": name}).one_or_none()
+        if same is not None and same.active:
             raise finance.FinanceRefused(409, f"{name} is already on the list.", "duplicate_supplier")
+        if same is not None:
+            # Deleted earlier (hidden, travelian#252): adding it again brings it back with its history and balance.
+            connection.execute(text("UPDATE suppliers SET active = true, section = :sec, settlement_tag = :tag, low_threshold_minor = :th WHERE id = :id"),
+                               {"id": same.id, "sec": section, "tag": settlement_tag, "th": low_threshold_minor})
+            finance.audit(connection, actor, "supplier_restored", "supplier", same.id,
+                          after={"name": name, "section": section, "settlement_tag": settlement_tag, "low_threshold_minor": low_threshold_minor})
+            return supplier(connection, same.id)  # type: ignore[return-value]
         base, n = supplier_id, 2
         while connection.scalar(text("SELECT 1 FROM suppliers WHERE id = :s"), {"s": supplier_id}):
             supplier_id, n = f"{base[:37]}{n}", n + 1
@@ -197,12 +207,25 @@ def add_supplier(actor: finance.Actor, *, name: str, section: str, settlement_ta
 
 
 def update_supplier(actor: finance.Actor, supplier_id: str, changes: dict[str, Any]) -> Supplier:
-    """Low-balance threshold and the DTS/IATA reference tag. The opening balance is set once (set_opening)."""
-    allowed = {k: v for k, v in changes.items() if k in ("low_threshold_minor", "settlement_tag")}
+    """Name, type (section), low-balance threshold and the DTS/IATA reference tag. The opening balance is set once
+    (set_opening). Suppliers connected in code (section api) keep their name and type."""
+    allowed = {k: v for k, v in changes.items() if k in ("name", "section", "low_threshold_minor", "settlement_tag")}
     with agencies.application_engine().begin() as connection:
         before = supplier(connection, supplier_id)
-        if before is None:
+        if before is None or not before.active:
             raise finance.FinanceRefused(404, "Supplier not found.", "unknown_supplier")
+        if "name" in allowed:
+            allowed["name"] = " ".join((allowed["name"] or "").split())
+            if not 2 <= len(allowed["name"]) <= 120:
+                raise finance.FinanceRefused(422, "Enter the supplier's name.", "name_required")
+            other = connection.scalar(text("SELECT active FROM suppliers WHERE lower(name) = lower(:n) AND id <> :s"), {"n": allowed["name"], "s": supplier_id})
+            if other is not None:
+                raise finance.FinanceRefused(409, f"{allowed['name']} is already on the list." if other else
+                                             f"{allowed['name']} is the name of a deleted supplier. Choose another name.", "duplicate_supplier")
+        if "section" in allowed and (allowed["section"] not in SECTIONS or allowed["section"] == "api"):
+            raise finance.FinanceRefused(422, "Choose the supplier type.", "invalid_section")
+        if before.section == "api" and any(allowed.get(k, getattr(before, k)) != getattr(before, k) for k in ("name", "section")):
+            raise finance.FinanceRefused(409, f"{before.name} is connected by API: its name and type can't be changed.", "api_supplier")
         for key, value in allowed.items():
             connection.execute(text(f"UPDATE suppliers SET {key} = :v WHERE id = :s"), {"v": value, "s": supplier_id})
         if "low_threshold_minor" in allowed and supplier_id in ("southair", "sooperfare"):
@@ -216,6 +239,20 @@ def update_supplier(actor: finance.Actor, supplier_id: str, changes: dict[str, A
         finance.audit(connection, actor, "supplier_updated", "supplier", supplier_id,
                       before={k: getattr(before, k) for k in allowed}, after=allowed)
         return supplier(connection, supplier_id)  # type: ignore[return-value]
+
+
+def delete_supplier(actor: finance.Actor, supplier_id: str) -> None:
+    """Take a supplier off the list: it leaves Supplier Balances and Purchased from. The row is kept (hidden, active = false)
+    so every record that points at it keeps its name and its id is never reused; adding the same name again brings it
+    back. Suppliers connected by API can't be deleted."""
+    with agencies.application_engine().begin() as connection:
+        before = supplier(connection, supplier_id)
+        if before is None or not before.active:
+            raise finance.FinanceRefused(404, "Supplier not found.", "unknown_supplier")
+        if before.section == "api" or before.booking_mode == "api":
+            raise finance.FinanceRefused(409, f"{before.name} is connected by API and can't be deleted.", "api_supplier")
+        connection.execute(text("UPDATE suppliers SET active = false WHERE id = :s"), {"s": supplier_id})
+        finance.audit(connection, actor, "supplier_deleted", "supplier", supplier_id, before={"name": before.name, "section": before.section})
 
 
 def set_opening(actor: finance.Actor, supplier_id: str, amount_minor: int, as_of: datetime) -> Supplier:

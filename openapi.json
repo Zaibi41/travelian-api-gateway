@@ -5499,6 +5499,18 @@
         "title": "DeletedFlightPricingRule",
         "type": "object"
       },
+      "DeletedSupplier": {
+        "properties": {
+          "deleted": {
+            "default": true,
+            "description": "Off Supplier Balances and Purchased from. Its history keeps its name; adding the same name again brings it back with that history.",
+            "title": "Deleted",
+            "type": "boolean"
+          }
+        },
+        "title": "DeletedSupplier",
+        "type": "object"
+      },
       "DestinationSuggestRequest": {
         "properties": {
           "query": {
@@ -21242,9 +21254,11 @@
       "UpdateSupplierRequest": {
         "properties": {
           "fields": {
-            "description": "Which fields to change (null clears).",
+            "description": "Which fields to change (null clears the threshold or tag). Name and type can't be changed on a supplier connected by API.",
             "items": {
               "enum": [
+                "name",
+                "section",
                 "low_threshold_minor",
                 "settlement_tag"
               ],
@@ -21265,6 +21279,36 @@
               }
             ],
             "title": "Low Threshold Minor"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "b2b",
+                  "group",
+                  "hotels"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
           },
           "settlement_tag": {
             "anyOf": [
@@ -30627,8 +30671,67 @@
       }
     },
     "/v1/admin/finance/suppliers/{supplier_id}": {
+      "delete": {
+        "description": "Take a supplier off the list. Suppliers connected by API can't be deleted.",
+        "operationId": "delete_supplier_v1_admin_finance_suppliers__supplier_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "supplier_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9_-]{1,39}$",
+              "title": "Supplier Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedSupplier"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "api_supplier."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Supplier",
+        "tags": [
+          "admin finance"
+        ]
+      },
       "patch": {
-        "description": "The low-balance threshold and the DTS / IATA reference tag. The balance itself is never edited here.",
+        "description": "Name, type, the low-balance threshold and the DTS / IATA reference tag. The balance itself is never edited here.",
         "operationId": "update_supplier_v1_admin_finance_suppliers__supplier_id__patch",
         "parameters": [
           {
@@ -30906,6 +31009,26 @@
                 }
               ],
               "title": "State"
+            }
+          },
+          {
+            "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
+            "in": "query",
+            "name": "supplier",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "pattern": "^[a-z0-9][a-z0-9_-]{1,39}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
+              "title": "Supplier"
             }
           }
         ],
