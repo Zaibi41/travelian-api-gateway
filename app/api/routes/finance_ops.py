@@ -271,11 +271,18 @@ class SaleRequest(BaseModel):
     flight_number: str | None = Field(None, max_length=12)
     departure_at: datetime | None = Field(None, description="Group tickets. Without a time zone: Pakistan time.")
     passengers: list[PassengerRequest] = Field(default_factory=list, max_length=ops.MAX_PASSENGERS)
+    booked_at: datetime | None = Field(None, description="Booked on (required). Without a time zone: Pakistan time. Not in the future.")
+    issued_at: datetime | None = Field(None, description="Issued on: required when ticket_status is issued (ignored otherwise); not earlier "
+                                                         "than booked_at, not in the future. Without a time zone: Pakistan time.")
+    ticketing_deadline: datetime | None = Field(None, description="Required when ticket_status is on_hold (ignored otherwise). Staff are "
+                                                                  "alerted 2 hours before it. Without a time zone: Pakistan time.")
+    supplier_booking_ref: str | None = Field(None, max_length=40, description="The supplier's own booking reference, e.g. SPA-ZCP.")
 
     def to_input(self) -> ops.SaleInput:
         values = self.model_dump(exclude={"passengers"})
-        if values["departure_at"] is not None and values["departure_at"].tzinfo is None:
-            values["departure_at"] = values["departure_at"].replace(tzinfo=ops.PKT)
+        for key in ("departure_at", "booked_at", "issued_at", "ticketing_deadline"):
+            if values[key] is not None and values[key].tzinfo is None:
+                values[key] = values[key].replace(tzinfo=ops.PKT)
         return ops.SaleInput(**values, passengers=tuple(ops.Passenger(p.name, p.ticket_number, p.cost_minor, p.sale_minor) for p in self.passengers))
 
 
@@ -349,6 +356,10 @@ class SaleView(BaseModel):
     corrected_by_number: int | None = Field(None, description="Reversed: the entry number that replaced it.")
     reversed_at: datetime | None = Field(None, description="When it was reversed or deleted.")
     correction_reason: str | None = Field(None, description="Why it was reversed or deleted.")
+    booked_at: datetime | None = Field(None, description="Booked on. submitted_at is the system's own Entry created time.")
+    issued_at: datetime | None = Field(None, description="Issued on (Issued tickets).")
+    ticketing_deadline: datetime | None = Field(None, description="On-hold tickets: the ticketing deadline.")
+    supplier_booking_ref: str | None = None
 
 
 def _sale_view(s: ops.Sale) -> SaleView:
@@ -363,7 +374,8 @@ def _sale_view(s: ops.Sale) -> SaleView:
                     supplier_payment=s.supplier_payment, supplier_paid_account_id=s.supplier_paid_account_id,  # type: ignore[arg-type]
                     supplier_paid_account=s.supplier_paid_account, supplier_paid_reference=s.supplier_paid_reference, supplier_paid_at=s.supplier_paid_at,
                     airline=s.airline, flight_number=s.flight_number, departure_at=s.departure_at, final_pnr=s.final_pnr,
-                    has_ticket_pdf=s.has_ticket_pdf,
+                    has_ticket_pdf=s.has_ticket_pdf, booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline,
+                    supplier_booking_ref=s.supplier_booking_ref,
                     passengers=[PassengerView(position=i, name=p.name, ticket_number=p.ticket_number, cost=money(p.cost_minor),  # type: ignore[arg-type]
                                               sale=money(p.sale_minor)) for i, p in enumerate(s.passengers, start=1)])  # type: ignore[arg-type]
 
@@ -385,12 +397,15 @@ class SaleList(BaseModel):
 async def list_sales(viewer: Annotated[BackOfficeUser, Depends(require_back_office)],
                      state: Literal["confirmed", "pending", "rejected", "reversed", "voided"] | None = None,
                      supplier: Annotated[str | None, Query(max_length=40, pattern="^[a-z0-9][a-z0-9_-]{1,39}$",
-                                                           description="Purchased from: a supplier id, or none (Travelian — Direct, no platform).")] = None
+                                                           description="Purchased from: a supplier id, or none (Travelian — Direct, no platform).")] = None,
+                     issued_from: Annotated[date | None, Query(description="Issued on or after this day (Pakistan time).")] = None,
+                     issued_to: Annotated[date | None, Query(description="Issued on or before this day (Pakistan time).")] = None,
                      ) -> SaleList:
     """Finance sees every entry; other staff see only the ones they submitted. Voided entries are listed only with
-    state=voided (stored as "deleted")."""
+    state=voided (stored as "deleted"). issued_from / issued_to: only entries issued in those days (travelian#317)."""
     stored = "deleted" if state == "voided" else state
-    items = await run_in_threadpool(lambda: ops.list_sales(state=stored, supplier=supplier, limit=200))
+    start, end = _range(issued_from, issued_to)
+    items = await run_in_threadpool(lambda: ops.list_sales(state=stored, supplier=supplier, issued_from=start, issued_to=end, limit=200))
     if not _is_finance(viewer):
         items = [s for s in items if s.submitted_by_user_id == viewer.user_id]
     return SaleList(items=[_sale_view(s) for s in items], can_confirm=_is_finance(viewer), can_edit=viewer.role in FULL_ACCESS_ROLES)
@@ -499,6 +514,8 @@ class FinalPnrRequest(BaseModel):
     final_pnr: str = Field(min_length=5, max_length=20)
     tickets: list[FinalPnrTicket] = Field(default_factory=list, max_length=ops.MAX_PASSENGERS)
     ticket_pdf_key: str | None = Field(None, max_length=300, description="From /ticket-pdf/upload, once the PDF is uploaded.")
+    issued_at: datetime | None = Field(None, description="When the ticket was issued (travelian#317): required when the entry is awaiting "
+                                                         "its final PNR (it becomes Issued). Without a time zone: Pakistan time.")
 
 
 @router.post("/ticket-sales/{sale_id}/final-pnr", response_model=SaleView, responses={404: {}, 409: {}, 422: {}})
@@ -512,7 +529,8 @@ async def record_final_pnr(viewer: Annotated[BackOfficeUser, Depends(require_bac
         except ProofError as error:
             raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
     return _sale_view(await _call(ops.record_final_pnr, actor(viewer), sale_id, final_pnr=body.final_pnr,
-                                  tickets={t.position: t.ticket_number for t in body.tickets}, ticket_pdf_key=body.ticket_pdf_key, own_user_id=_own(viewer)))
+                                  tickets={t.position: t.ticket_number for t in body.tickets}, ticket_pdf_key=body.ticket_pdf_key, own_user_id=_own(viewer),
+                                  issued_at=body.issued_at.replace(tzinfo=ops.PKT) if body.issued_at and body.issued_at.tzinfo is None else body.issued_at))
 
 
 class TicketPdfUpload(BaseModel):

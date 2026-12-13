@@ -32,6 +32,9 @@ STATUSES = ("ok", "low", "negative", "not_set_up")
 #: (the airline ID's balance or the supplier wallet; NULL before migration 0053) and the ticket isn't on hold. Paid by bank
 #: transfer, or not paid yet, the balance doesn't change.
 DEDUCTS_SQL = "ticket_status IN ('issued', 'awaiting_final_pnr') AND COALESCE(supplier_payment, 'balance') = 'balance'"
+#: When a Ticket Sale Entry's deduction happens on the ledger (travelian#317): Issued on, else Booked on.
+SALE_AT = "COALESCE(issued_at, booked_at, confirmed_at)"
+SALE_AT_T = "COALESCE(t.issued_at, t.booked_at, t.confirmed_at)"
 DEDUCTS_SQL_T = DEDUCTS_SQL.replace("ticket_status", "t.ticket_status").replace("COALESCE(supplier_payment", "COALESCE(t.supplier_payment")
 
 
@@ -110,13 +113,25 @@ def _movements(connection, s: Supplier, since: datetime | None) -> tuple[int, in
     charges = connection.execute(text(
         "SELECT COALESCE(SUM(amount_minor), 0)::bigint, max(recorded_at) FROM supplier_charges WHERE provider_id = :p"
         + after.format(col="recorded_at")), p).one()
+    # A Ticket Sale Entry is dated by when it was issued (travelian#317), booked_at until then; confirmed_at for entries older
+    # than migration 0056 that have neither.
     sales = connection.execute(text(
-        "SELECT COALESCE(SUM(cost_minor), 0)::bigint, max(confirmed_at) FROM ticket_sale_entries"
-        " WHERE supplier_id = :p AND state = 'confirmed' AND " + DEDUCTS_SQL + after.format(col="confirmed_at")), p).one()
+        f"SELECT COALESCE(SUM(cost_minor), 0)::bigint, max({SALE_AT}) FROM ticket_sale_entries"
+        " WHERE supplier_id = :p AND state = 'confirmed' AND " + DEDUCTS_SQL + after.format(col=SALE_AT)), p).one()
     topped = entries[0] + credits[0]
     deducted = entries[1] + charges[0] + sales[0]
     last = max((t for t in (entries[2], credits[1], charges[1], sales[1]) if t is not None), default=None)
     return topped, deducted, last
+
+
+def counts_at(connection, supplier_id: str, at: datetime | None) -> bool:
+    """Whether a movement dated `at` is in this supplier's balance (on or after tracking started; API balances: never,
+    the supplier's own balance already has it)."""
+    s = supplier(connection, supplier_id)
+    if s is None or s.balance_mode == "api" or at is None:
+        return False
+    since = _tracking_since(connection, s)
+    return since is not None and at >= since
 
 
 def balance(connection, s: Supplier) -> Balance:
@@ -331,7 +346,8 @@ class LedgerItem:
 def ledger(supplier_id: str, limit: int = 500) -> tuple[Supplier, Balance, list[LedgerItem]]:
     """Every balance-affecting event for one supplier, oldest first with a running balance (newest first for display is the
     caller's choice). Each deduction says what caused it: a Ticket Sale Entry, a booking issued (automatic or by staff), or
-    a Supplier payment settlement."""
+    a Supplier payment settlement. A Ticket Sale Entry is dated by when it was issued (travelian#317); its reversal (a
+    correction or a void) carries the same date and follows it, so a corrected entry reads: deduction, reversal, new deduction."""
     with agencies.application_engine().begin() as connection:
         s = supplier(connection, supplier_id)
         if s is None:
@@ -353,19 +369,20 @@ def ledger(supplier_id: str, limit: int = 500) -> tuple[Supplier, Balance, list[
                      c.source, NULL, NULL, NULL
               FROM supplier_charges c JOIN bookings b ON b.id = c.booking_id WHERE c.provider_id = :p
               UNION ALL
-              SELECT t.confirmed_at, 'ticket_sale', -t.cost_minor, t.pnr, t.route, NULL, t.number, t.confirmed_by_user_id, NULL, NULL, NULL, NULL
+              SELECT {sale_at}, 'ticket_sale', -t.cost_minor, t.pnr, t.route, NULL, t.number, t.confirmed_by_user_id, NULL, NULL, NULL, NULL
               FROM ticket_sale_entries t WHERE t.supplier_id = :p AND t.state IN ('confirmed', 'reversed', 'deleted') AND t.confirmed_at IS NOT NULL
                 AND {deducts}
               UNION ALL
-              SELECT t.reversed_at, 'ticket_sale_reversal', t.cost_minor, t.pnr, t.correction_reason, NULL, t.number, t.reversed_by_user_id, t.state,
-                     NULL, NULL, t.confirmed_at
+              SELECT {sale_at}, 'ticket_sale_reversal', t.cost_minor, t.pnr, t.correction_reason, NULL, t.number, t.reversed_by_user_id, t.state,
+                     NULL, NULL, {sale_at}
               FROM ticket_sale_entries t WHERE t.supplier_id = :p AND t.state IN ('reversed', 'deleted') AND t.confirmed_at IS NOT NULL
                 AND {deducts}
               UNION ALL
               SELECT checked_at, 'balance_check', NULL, NULL, NULL, NULL, NULL, requested_by_user_id, NULL, NULL, balance_minor::text, NULL
               FROM supplier_balance_snapshots WHERE provider_id = :p
-            ) h ORDER BY at, CASE kind WHEN 'top_up' THEN 0 WHEN 'adjustment' THEN 0 WHEN 'refund_credit' THEN 0
-                                     WHEN 'ticket_sale_reversal' THEN 0 ELSE 1 END, kind LIMIT :limit""".replace("{deducts}", DEDUCTS_SQL_T)),
+            ) h ORDER BY at, CASE kind WHEN 'top_up' THEN 0 WHEN 'adjustment' THEN 0 WHEN 'refund_credit' THEN 0 ELSE 1 END,
+                         tse NULLS FIRST, CASE kind WHEN 'ticket_sale' THEN 0 WHEN 'ticket_sale_reversal' THEN 1 ELSE 2 END, kind LIMIT :limit"""
+                 .replace("{deducts}", DEDUCTS_SQL_T).replace("{sale_at}", SALE_AT_T)),
             {"p": supplier_id, "limit": limit}).mappings().all()
         roles = _roles(connection, {r["by_user"] for r in rows if r["by_user"]})
     items: list[LedgerItem] = []
