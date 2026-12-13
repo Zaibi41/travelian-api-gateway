@@ -329,16 +329,20 @@ def _name(value) -> str | None:
 def sf_card_airline(flight: "sf_normalize.Flight") -> tuple[str | None, str | None]:
     """The airline a SooperFare flight card is listed under: the airline on every segment's flight number when they all
     agree, else the option's carrier. SooperFare's option carrier can be the airline that issues the ticket: on LHE-IST
-    30 Dec 2026 TK715 was also sold on PIA stock (carrier PK, segment TK), so the card said PIA and the Turkish Airlines
-    filter hid it (issue 322). Display only: pricing rules and booking keep the option's carrier (_sf_segment)."""
-    codes = {_airline_code(segment.get("airline_code")) for segment in flight.segments or []}
-    if len(codes) != 1 or None in codes:
+    30 Dec 2026 TK715 was also sold on PIA stock (carrier PK, segment TK715 with no carrier code), so the card said PIA
+    and the Turkish Airlines filter hid it (issue 322). Each segment's airline is read as the segment line shows it: its
+    carrier code, else its flight number's prefix. Display only: pricing rules and booking keep the option's carrier."""
+    views = segment_views(flight.segments)
+    codes = {view.airline_code for view in views}
+    if not views or len(codes) != 1 or None in codes:
         return flight.airline_code, flight.airline_name
     code = codes.pop()
     if code == flight.airline_code:
         return flight.airline_code, flight.airline_name
-    names = [_name(segment.get("airline_name")) for segment in flight.segments if _name(segment.get("airline_name"))]
-    return code, names[0] if names else None
+    from app.services.itinerary_pdf import AIRLINES
+    from app.vendors.flights.sooperfare.normalize import AIRLINE_NAMES
+
+    return code, next((view.airline_name for view in views if view.airline_name), None) or AIRLINE_NAMES.get(code) or AIRLINES.get(code)
 
 
 def segment_views(segments) -> list[SegmentView]:
