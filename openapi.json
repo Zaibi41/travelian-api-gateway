@@ -109,6 +109,17 @@
           "current_balance": {
             "$ref": "#/components/schemas/BookingMoney"
           },
+          "expenses": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Finance > Expenses paid from it (not voided)."
+          },
           "iban": {
             "anyOf": [
               {
@@ -5847,6 +5858,325 @@
           "total"
         ],
         "title": "ErrorEvents",
+        "type": "object"
+      },
+      "ExpenseCorrection": {
+        "properties": {
+          "amount_minor": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 100000000000.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "category": {
+            "enum": [
+              "salaries",
+              "rent",
+              "utilities",
+              "software",
+              "marketing",
+              "legal",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "payment_account_id": {
+            "description": "The account it was paid from (Accounts & Ledgers).",
+            "maxLength": 36,
+            "title": "Payment Account Id",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it is being changed (kept in the audit log).",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "receipt_key": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From /expenses/receipt/upload, once the file is uploaded.",
+            "title": "Receipt Key"
+          },
+          "spent_on": {
+            "format": "date",
+            "title": "Spent On",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spent_on",
+          "category",
+          "amount_minor",
+          "payment_account_id",
+          "reason"
+        ],
+        "title": "ExpenseCorrection",
+        "type": "object"
+      },
+      "ExpenseList": {
+        "properties": {
+          "can_edit": {
+            "description": "Edit and Void: Super Admin only (the gateway refuses anyone else).",
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/BookingMoney",
+            "description": "Sum of the listed expenses."
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "can_edit"
+        ],
+        "title": "ExpenseList",
+        "type": "object"
+      },
+      "ExpenseRequest": {
+        "properties": {
+          "amount_minor": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 100000000000.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "category": {
+            "enum": [
+              "salaries",
+              "rent",
+              "utilities",
+              "software",
+              "marketing",
+              "legal",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "payment_account_id": {
+            "description": "The account it was paid from (Accounts & Ledgers).",
+            "maxLength": 36,
+            "title": "Payment Account Id",
+            "type": "string"
+          },
+          "receipt_key": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From /expenses/receipt/upload, once the file is uploaded.",
+            "title": "Receipt Key"
+          },
+          "spent_on": {
+            "format": "date",
+            "title": "Spent On",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spent_on",
+          "category",
+          "amount_minor",
+          "payment_account_id"
+        ],
+        "title": "ExpenseRequest",
+        "type": "object"
+      },
+      "ExpenseView": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "category": {
+            "enum": [
+              "salaries",
+              "rent",
+              "utilities",
+              "software",
+              "marketing",
+              "legal",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "has_receipt": {
+            "default": false,
+            "title": "Has Receipt",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "payment_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Account"
+          },
+          "payment_account_id": {
+            "title": "Payment Account Id",
+            "type": "string"
+          },
+          "payment_account_ownership": {
+            "anyOf": [
+              {
+                "enum": [
+                  "business",
+                  "personal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Account Ownership"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the user who recorded it.",
+            "title": "Recorded By"
+          },
+          "recorded_by_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By Role"
+          },
+          "spent_on": {
+            "format": "date",
+            "title": "Spent On",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "voided"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "spent_on",
+          "category",
+          "amount",
+          "payment_account_id",
+          "recorded_at",
+          "state"
+        ],
+        "title": "ExpenseView",
         "type": "object"
       },
       "FarePerPassenger": {
@@ -14993,6 +15323,56 @@
           "adults"
         ],
         "title": "QuoteRoom",
+        "type": "object"
+      },
+      "ReceiptUpload": {
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "receipt_key": {
+            "title": "Receipt Key",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "fields",
+          "receipt_key",
+          "max_bytes"
+        ],
+        "title": "ReceiptUpload",
+        "type": "object"
+      },
+      "ReceiptUploadRequest": {
+        "properties": {
+          "content_type": {
+            "enum": [
+              "application/pdf",
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ],
+            "title": "Content Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_type"
+        ],
+        "title": "ReceiptUploadRequest",
         "type": "object"
       },
       "ReceivableRow": {
@@ -27643,6 +28023,341 @@
           }
         ],
         "summary": "Customer Dues",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/expenses": {
+      "get": {
+        "description": "Expenses, newest first. Voided ones are listed only with state=voided.",
+        "operationId": "list_expenses_v1_admin_finance_expenses_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "enum": [
+                "active",
+                "voided"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Expenses",
+        "tags": [
+          "admin finance"
+        ]
+      },
+      "post": {
+        "description": "Record an expense; the account's balance goes down by it.",
+        "operationId": "record_expense_v1_admin_finance_expenses_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Expense",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/expenses/receipt/upload": {
+      "post": {
+        "description": "A one-time signed POST (10 minutes) to upload a receipt (PDF or image, at most 10 MB) to private storage. Only this user\ncan then attach it, to one expense, within a day.",
+        "operationId": "expense_receipt_upload_v1_admin_finance_expenses_receipt_upload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptUpload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Expense Receipt Upload",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/expenses/{expense_id}": {
+      "put": {
+        "description": "Super Admin: change an expense in place, with a reason. A new receipt replaces the old one; none keeps it.",
+        "operationId": "correct_expense_v1_admin_finance_expenses__expense_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "expense_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Expense Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseCorrection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Correct Expense",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/expenses/{expense_id}/receipt": {
+      "get": {
+        "description": "A link to the receipt, valid for 5 minutes.",
+        "operationId": "expense_receipt_link_v1_admin_finance_expenses__expense_id__receipt_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "expense_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Expense Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Expense Receipt Link",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/expenses/{expense_id}/void": {
+      "post": {
+        "description": "Super Admin: void an expense with a reason. It no longer counts in the account's balance.",
+        "operationId": "void_expense_v1_admin_finance_expenses__expense_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "expense_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Expense Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Void Expense",
         "tags": [
           "admin finance"
         ]
