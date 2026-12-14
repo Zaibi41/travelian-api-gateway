@@ -94,7 +94,8 @@ def test_every_traveler_counts_against_the_seats_left():
     assert not tickets(admin_search({"adults": 2, "children": 1, "infants": 1}, [dhillu_with(3)]))
 
 
-@pytest.mark.parametrize("body", [{"adults": 1, "infants": 2}, {"adults": 5, "children": 5}, {"adults": 1, "children": -1}])
+@pytest.mark.parametrize("body", [{"adults": 1, "infants": 2}, {"adults": 5, "children": 5}, {"adults": 1, "children": -1},
+                                  {"adults": 5, "children": 2, "infants": 3}])
 def test_party_rules(body):
     assert admin_search(body, [skypass()]).status_code == 422
 

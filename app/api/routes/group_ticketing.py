@@ -75,6 +75,9 @@ class GroupSearchRequest(BaseModel):
             raise ValueError("at most one infant per adult")
         if self.adults + self.children > 9:
             raise ValueError("at most 9 adults and children together")
+        # Zaibi41/travelian#330: the same limit as the Flights Travelers dropdown, every traveler counted.
+        if self.adults + self.children + self.infants > 9:
+            raise ValueError("at most 9 travelers in all")
         return self
 
     @field_validator("origin", "destination", mode="before")
