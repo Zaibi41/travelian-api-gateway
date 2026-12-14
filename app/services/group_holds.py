@@ -667,6 +667,9 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         resolved, links = await run_in_threadpool(flight_holds.resolve_saved, people, owner)
     except flight_holds.HoldError as error:
         raise GroupHoldError(error.status, error.message, error.code, error.field_errors) from None
+    if any(p.single_name for p in resolved.passengers):
+        raise GroupHoldError(409, "A passenger whose passport has only one name can't be booked on a group fare here yet: "
+                                  "the ticket-name rules cover flights only. Nothing was held.", "single_name_not_supported")
     _check_adults(request, ticket, resolved.passengers)
     for index, passenger in enumerate(request.passengers):
         title = resolved.passengers[index].title

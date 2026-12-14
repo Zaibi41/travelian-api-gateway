@@ -47,7 +47,8 @@ UPDATE booking_customers c SET person_id = p.id
    AND p.email_normalized = lower(trim(c.email)) AND p.owner_agency_id IS NOT DISTINCT FROM b.agency_id AND p.merged_into_id IS NULL;
 """
 
-PERSON_FIELDS = ("title", "first_name", "last_name", "date_of_birth", "nationality", "phone_code", "phone", "email")
+PERSON_FIELDS = ("title", "first_name", "last_name", "date_of_birth", "nationality", "phone_code", "phone", "email",
+                 "passport_single_name", "father_husband_name", "other_names", "name_note")
 
 
 class PeopleError(Exception):
@@ -82,6 +83,10 @@ class Person:
     phone: str | None
     email: str | None
     merged_into_id: str | None
+    passport_single_name: bool = False  # issue 333: the passport shows one name, saved as it is in first_name or last_name
+    father_husband_name: str | None = None
+    other_names: str | None = None
+    name_note: str | None = None
     documents: list[Document] = field(default_factory=list)
     last_booking_at: datetime | None = None
     match: str | None = None  # search: document, contact or name
@@ -104,6 +109,14 @@ class DocumentInput:
 
 def _same_name(a: str | None, b: str | None) -> bool:
     return " ".join((a or "").lower().split()) == " ".join((b or "").lower().split())
+
+
+def name_problem(first: str | None, last: str | None, single: bool | None) -> str | None:
+    """Issue 333: both names, or (passport has only one name) exactly one. The name is saved as it is on the passport."""
+    first, last = (first or "").strip(), (last or "").strip()
+    if single:
+        return None if bool(first) != bool(last) else "With \"Passport has only one name\", enter that name in one of the two fields and leave the other empty."
+    return None if first and last else "Enter the first name and the last name."
 
 
 def same_person(person: Person, first: str, last: str, birth: date | None) -> bool:
@@ -137,7 +150,7 @@ def _documents(connection, person_ids: list[str]) -> dict[str, list[Document]]:
 
 
 _PERSON_SELECT = """SELECT p.id, p.owner_agency_id, p.title, p.first_name, p.last_name, p.date_of_birth, p.nationality, p.phone_code,
-       p.phone, p.email, p.merged_into_id,
+       p.phone, p.email, p.merged_into_id, p.passport_single_name, p.father_husband_name, p.other_names, p.name_note,
        (SELECT max(b.created_at) FROM bookings b WHERE b.id IN (
             SELECT booking_id FROM booking_customers WHERE person_id = p.id
             UNION SELECT booking_id FROM booking_travelers WHERE person_id = p.id)) AS last_booking_at
@@ -198,9 +211,11 @@ def _insert_person(connection, owner: str | None, actor: str | None, values: dic
     person_id = str(uuid4())
     connection.execute(
         text("INSERT INTO saved_people (id, owner_agency_id, title, first_name, last_name, date_of_birth, nationality, phone_code, phone,"
-             " phone_normalized, email, email_normalized, created_by_user_id) VALUES (:id, :owner, :title, :first_name, :last_name, :date_of_birth,"
-             " :nationality, :phone_code, :phone, :phone_n, :email, :email_n, :actor)"),
+             " phone_normalized, email, email_normalized, created_by_user_id, passport_single_name, father_husband_name, other_names, name_note)"
+             " VALUES (:id, :owner, :title, :first_name, :last_name, :date_of_birth, :nationality, :phone_code, :phone, :phone_n, :email, :email_n,"
+             " :actor, :passport_single_name, :father_husband_name, :other_names, :name_note)"),
         {"id": person_id, "owner": owner, "actor": actor, **{k: values.get(k) for k in PERSON_FIELDS},
+         "passport_single_name": bool(values.get("passport_single_name")),
          "phone_n": pii.normalize_phone(values.get("phone_code"), values.get("phone")), "email_n": pii.normalize_email(values.get("email"))},
     )
     return person_id
@@ -394,6 +409,11 @@ def update(owner: str | None, actor: str, person_id: str, changes: dict[str, Any
         person = load(connection, owner, person_id, lock=True)
         if person.merged_into_id:
             raise PeopleError(409, "person_merged", "That person was merged into another record.", merged_into_id=person.merged_into_id)
+        changes = {k: v for k, v in changes.items() if not (k == "passport_single_name" and v is None)}
+        problem = name_problem(changes.get("first_name", person.first_name), changes.get("last_name", person.last_name),
+                               changes.get("passport_single_name", person.passport_single_name))
+        if problem:
+            raise PeopleError(422, "name_invalid", problem)
         _apply(connection, person, changes)
         _event(connection, person_id, actor, "edited", {"fields": sorted(changes)})
         return load(connection, owner, person_id)
@@ -406,7 +426,8 @@ def _apply(connection, person: Person, changes: dict[str, Any]) -> None:
     connection.execute(
         text("UPDATE saved_people SET title = :title, first_name = :first_name, last_name = :last_name, date_of_birth = :date_of_birth,"
              " nationality = :nationality, phone_code = :phone_code, phone = :phone, phone_normalized = :phone_n, email = :email,"
-             " email_normalized = :email_n, updated_at = now(), revision = revision + 1 WHERE id = :id"),
+             " email_normalized = :email_n, passport_single_name = :passport_single_name, father_husband_name = :father_husband_name,"
+             " other_names = :other_names, name_note = :name_note, updated_at = now(), revision = revision + 1 WHERE id = :id"),
         {**values, "id": person.id, "phone_n": pii.normalize_phone(values["phone_code"], values["phone"]), "email_n": pii.normalize_email(values["email"])},
     )
 
@@ -573,6 +594,7 @@ class SavedTraveler:
     document_number: str | None
     document_country: str | None
     document_expiry: date | None
+    passport_single_name: bool = False
 
 
 def load_for_hold(owner: str | None, person_id: str, document_id: str | None) -> SavedTraveler:
@@ -590,7 +612,8 @@ def load_for_hold(owner: str | None, person_id: str, document_id: str | None) ->
         raise PeopleError(422, "document_required", "Choose which saved document to use." if person.documents
                           else "This saved person has no document. Add one first.")
     return SavedTraveler(person.id, document.id, person.title, person.first_name, person.last_name, person.date_of_birth, person.nationality,
-                         document.id_type, document.document_number, document.document_country, document.document_expiry)
+                         document.id_type, document.document_number, document.document_country, document.document_expiry,
+                         person.passport_single_name)
 
 
 def load_contact(owner: str | None, person_id: str) -> Person:

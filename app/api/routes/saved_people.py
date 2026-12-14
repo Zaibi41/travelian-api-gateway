@@ -52,7 +52,8 @@ def documents(person: store.Person, today: date | None = None) -> list[SavedDocu
 def summary(person: store.Person) -> SavedPersonSummary:
     return SavedPersonSummary(
         id=person.id, title=person.title, first_name=person.first_name, last_name=person.last_name,
-        date_of_birth=person.date_of_birth, nationality=person.nationality,
+        date_of_birth=person.date_of_birth, nationality=person.nationality, passport_single_name=person.passport_single_name,
+        father_husband_name=person.father_husband_name, other_names=person.other_names, name_note=person.name_note,
         phone=f"+{person.phone_code} {person.phone}" if person.phone_code and person.phone else person.phone or None, email=person.email,
         documents=documents(person), last_booking_at=person.last_booking_at, match=person.match,
     )

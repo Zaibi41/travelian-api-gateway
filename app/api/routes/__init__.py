@@ -39,6 +39,7 @@ from app.api.routes.public import router as public_router
 from app.api.routes.public_payments import router as public_payments_router
 from app.api.routes.ses_webhook import router as ses_webhook_router
 from app.api.routes.site import public_router as public_site_router, router as site_router
+from app.api.routes.ticket_names import preview_router as ticket_names_preview_router, router as ticket_names_router
 from app.api.routes.saved_people import booking_router as saved_people_booking_router
 from app.api.routes.saved_people import router as saved_people_router, travelers_router as saved_travelers_router
 
@@ -77,6 +78,8 @@ router.include_router(flight_pricing_router)
 router.include_router(suppliers_router)
 router.include_router(system_settings_router)
 router.include_router(saved_people_router)
+router.include_router(ticket_names_router)
+router.include_router(ticket_names_preview_router)
 router.include_router(saved_travelers_router)
 router.include_router(payment_accounts_router)
 router.include_router(finance_payment_accounts_router)

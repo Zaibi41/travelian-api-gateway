@@ -193,6 +193,7 @@ class RepriceView(BaseModel):
 
 
 _NAME = r"^[A-Za-z][A-Za-z '\-]{0,24}$"
+_NAME_OR_BLANK = r"^(" + _NAME[1:-1] + r")?$"  # issue 333: one name may be empty for a passport with only one name
 
 
 IDENTITY_FIELDS = ("date_of_birth", "id_type", "document_number", "document_country", "nationality", "document_expiry")
@@ -209,8 +210,11 @@ class HoldPassenger(BaseModel):
 
     type: Literal["ADT", "CHD", "INF"]
     title: Literal["MR", "MRS", "MISS", "MASTER"] | None = None
-    first_name: str | None = Field(None, pattern=_NAME)
-    last_name: str | None = Field(None, pattern=_NAME)
+    first_name: str | None = Field(None, pattern=_NAME_OR_BLANK)
+    last_name: str | None = Field(None, pattern=_NAME_OR_BLANK)
+    single_name: Literal["first_name", "last_name"] | None = Field(None, description=(
+        "Set by the gateway from a saved person whose passport has only one name (the field holding it); refused when sent with typed details. "
+        "The ticket name is made from each airline's rule when booking."))
     date_of_birth: date | None = None
     id_type: Literal["PSPT", "NATI"] | None = None
     document_number: str | None = Field(None, pattern=r"^[A-Za-z0-9]{1,15}$")
@@ -230,6 +234,10 @@ class HoldPassenger(BaseModel):
         if self.traveler_id is not None:
             return self  # checked by the gateway after loading the saved person
         missing = [name for name in ("title", "first_name", "last_name", "date_of_birth", "id_type") if getattr(self, name) is None]
+        if self.single_name is None:
+            missing += [name for name in ("first_name", "last_name") if getattr(self, name) == "" and name not in missing]
+        elif not missing and not (getattr(self, self.single_name).strip() and not getattr(self, "last_name" if self.single_name == "first_name" else "first_name").strip()):
+            raise ValueError("A passport with only one name has that name in one field and the other empty.")
         if missing:
             raise ValueError(f"Required: {', '.join(missing)}.")
         if self.id_type == "PSPT":
@@ -249,8 +257,8 @@ class HoldContact(BaseModel):
     fields sent override them for this booking, and a changed phone or email also updates the
     saved person."""
 
-    first_name: str | None = Field(None, pattern=_NAME)
-    last_name: str | None = Field(None, pattern=_NAME)
+    first_name: str | None = Field(None, pattern=_NAME_OR_BLANK)
+    last_name: str | None = Field(None, pattern=_NAME_OR_BLANK)
     email: str | None = Field(None, max_length=50, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     phone_code: str | None = Field(None, pattern=r"^[1-9]\d{0,3}$")
     phone: str | None = Field(None, pattern=r"^\d{5,10}$")
@@ -274,6 +282,9 @@ class HoldRequest(BaseModel):
                                                              "field); the gateway splits it. Send contact or customer, not both.")
     passengers: list[HoldPassenger] = Field(min_length=1, max_length=9)
     accept_price_change: bool = Field(False, description="Required (true) when the quote's price changed since the search.")
+    ticket_names_confirmed: bool = Field(False, description=(
+        "Required (true) when a passenger's passport has only one name: staff confirmed the ticket names shown by "
+        "POST /flights/ticket-names. Without it nothing is booked (ticket_names_not_confirmed)."))
 
     @model_validator(mode="after")
     def one_customer(self):
