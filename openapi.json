@@ -843,6 +843,62 @@
         "title": "AgencyEvent",
         "type": "object"
       },
+      "AgencyProfileChange": {
+        "additionalProperties": false,
+        "description": "Super Admin edit of the Profile tab. Send every field; fields left as they are aren't audited.",
+        "properties": {
+          "agency_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Agency Name",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "contact_email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Contact Email",
+            "type": "string"
+          },
+          "contact_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Contact Name",
+            "type": "string"
+          },
+          "contact_phone": {
+            "maxLength": 16,
+            "pattern": "^\\+[1-9][0-9]{1,14}$",
+            "title": "Contact Phone",
+            "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agency_name",
+          "contact_name",
+          "contact_email",
+          "contact_phone",
+          "expected_revision"
+        ],
+        "title": "AgencyProfileChange",
+        "type": "object"
+      },
       "AgencyUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -23503,6 +23559,63 @@
           }
         ],
         "summary": "Agency Profile",
+        "tags": [
+          "agencies"
+        ]
+      },
+      "patch": {
+        "description": "Super Admin only (checked in the store): name, contact person, email, phone and city. Wallet, bookings, users and\nsub-agencies are untouched. Each changed field is audited with its old and new value.",
+        "operationId": "change_profile_v1_admin_agencies__agency_id__profile_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyProfileChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Profile",
         "tags": [
           "agencies"
         ]

@@ -129,6 +129,55 @@ def set_city(identity, agency_id: str, city: str | None, expected_revision: int)
         return _one(connection, agency_id)
 
 
+_PROFILE_FIELDS = (("agency_name", "name", "Agency name"), ("contact_name", "contact_name", "Contact person"),
+                   ("contact_email", "contact_email", "Email"), ("contact_phone", "contact_phone", "Phone"),
+                   ("city", "city", "City"))
+
+
+def change_profile(identity, agency_id: str, body) -> dict:
+    """Super Admin edits the agency's details. The contact email and phone are contact details only (people sign in
+    with their own accounts, see Users), so no sign-in changes. Email and phone must not belong to another account."""
+    with transaction() as connection:
+        local, actor = _actor(connection, identity)
+        if local.role != "super_admin":
+            raise HTTPException(403, "Only a Super Admin can edit agency details.")
+        row = connection.execute(
+            text("SELECT name, city, contact_name, contact_email, contact_phone, revision FROM agencies WHERE id = :id FOR UPDATE"),
+            {"id": agency_id}).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404, "Agency not found.")
+        if row["revision"] != body.expected_revision:
+            raise HTTPException(409, "Agency changed; refresh before retrying.")
+        new = {"name": body.agency_name, "city": body.city, "contact_name": body.contact_name,
+               "contact_email": str(body.contact_email).strip(), "contact_phone": body.contact_phone}
+        changes = [(label, column, row[column], new[column]) for _, column, label in _PROFILE_FIELDS if row[column] != new[column]]
+        if not changes:
+            return _one(connection, agency_id)
+        changed = {column for _, column, _, _ in changes}
+        if "name" in changed and connection.scalar(
+                text("SELECT 1 FROM agencies WHERE lower(name) = lower(:n) AND id <> :id"), {"n": new["name"], "id": agency_id}):
+            raise HTTPException(409, "Another agency already has this name.")
+        if "contact_email" in changed and (
+                connection.scalar(text("SELECT 1 FROM agencies WHERE lower(contact_email) = lower(:e) AND id <> :id"),
+                                  {"e": new["contact_email"], "id": agency_id})
+                or connection.scalar(text(
+                    "SELECT 1 FROM users u WHERE lower(u.email) = lower(:e) AND NOT EXISTS (SELECT 1 FROM agency_cognito_assignments x"
+                    " WHERE x.user_id = u.id AND x.agency_id = :id)"), {"e": new["contact_email"], "id": agency_id})):
+            raise HTTPException(409, "Another account already uses this email.")
+        if "contact_phone" in changed and connection.scalar(
+                text("SELECT 1 FROM agencies WHERE contact_phone = :p AND id <> :id"), {"p": new["contact_phone"], "id": agency_id}):
+            raise HTTPException(409, "Another account already uses this phone number.")
+        connection.execute(
+            text("UPDATE agencies SET name = :name, city = :city, contact_name = :contact_name, contact_email = :contact_email,"
+                 " contact_phone = :contact_phone, revision = revision + 1, updated_at = now() WHERE id = :id"),
+            {**new, "id": agency_id})
+        _event(connection, agency_id, "profile_updated", None, identity, body.expected_revision + 1)
+        for label, column, old, value in changes:
+            audit(connection, actor, "agency_updated", "agency", agency_id, before={column: old}, after={column: value},
+                  reason=f"{label} changed")
+        return _one(connection, agency_id)
+
+
 def users(agency_id: str) -> list[dict]:
     with transaction() as connection:
         _one(connection, agency_id)
