@@ -6396,6 +6396,17 @@
             "title": "Name",
             "type": "string"
           },
+          "original_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issue 328: only when a pricing rule discounts this fare: what total_price would be without the discount. Show it struck through."
+          },
           "passenger_prices": {
             "anyOf": [
               {
@@ -6433,6 +6444,17 @@
             ],
             "description": "Whether the supplier says this fare can be refunded (fees may apply). Omitted when it doesn't say; `refund` holds the rule's own words.",
             "title": "Refundable"
+          },
+          "saving": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issue 328: original_total less total_price (Save Rs X). Sent with original_total."
           },
           "selling_price": {
             "anyOf": [
@@ -12278,6 +12300,17 @@
             "title": "Name",
             "type": "string"
           },
+          "original_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issue 328: only when a pricing rule discounts this fare: what total_price would be without the discount. Show it struck through."
+          },
           "passenger_prices": {
             "anyOf": [
               {
@@ -12303,6 +12336,17 @@
             ],
             "description": "True only when every flight's fare can be refunded; omitted when a fare doesn't say.",
             "title": "Refundable"
+          },
+          "saving": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Issue 328: original_total less total_price (Save Rs X). Sent with original_total."
           },
           "selling_price": {
             "anyOf": [

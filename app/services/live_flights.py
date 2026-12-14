@@ -251,6 +251,28 @@ def _set_total(view: FareView, rows: list[tuple[str, int, int]] | None, currency
         view.base_total, view.taxes_total = split
 
 
+def _set_saving(view: "FareView | ItineraryFareView", counts: list[tuple[str, int]], cost_each: dict[str, int], adult_extra: int = 0,
+                adjust_minor: "int | pricing_rules.Adjust" = 0, base_each: dict[str, int] | None = None) -> None:
+    """Issue 328: when the pricing rule takes money off this fare (a negative rule, e.g. PIA -3%), the total it would sell
+    at without the rule (original_total) and the difference (saving), so results can show ~~original~~ price, Save Rs X.
+    Nothing when the rule adds to the price or there is no rule. Uses the same per-type prices as total_price."""
+    if view.total_price is None or not counts:
+        return
+    if any(kind not in cost_each for kind, _ in counts):
+        return
+    if sum(number * rule_minor(adjust_minor, cost_each[kind], (base_each or {}).get(kind)) for kind, number in counts) >= 0:
+        return
+    rows = selling_by_type(counts, cost_each, adult_extra, 0, base_each)
+    if not rows:
+        return
+    original = sum(number * each for _, number, each in rows)
+    saving = original - view.total_price.amount_minor
+    if saving > 0:
+        currency = view.total_price.currency
+        view.original_total = FlightMoney(amount_minor=original, currency=currency)
+        view.saving = FlightMoney(amount_minor=saving, currency=currency)
+
+
 def southair_cost_each(fare: normalize.Fare, currency: str) -> dict[str, int]:
     """Southair's supplier price per passenger type: the adult's search total (live: ACC, the same for any mix), and a
     child's or infant's only when the fare sent its own TOTAL in the same currency."""
@@ -293,7 +315,9 @@ def _fare_view(fare_id: str, fare: normalize.Fare, viewer: BackOfficeUser, fallb
         selling = sell(cost, adjust)
         if selling is not None:
             view.selling_price = FlightMoney(amount_minor=selling, currency=currency)
-            _set_total(view, selling_by_type(counts or [("ADT", 1)], southair_cost_each(fare, currency), adjust_minor=adjust), currency)
+            costs = southair_cost_each(fare, currency)
+            _set_total(view, selling_by_type(counts or [("ADT", 1)], costs, adjust_minor=adjust), currency)
+            _set_saving(view, counts or [("ADT", 1)], costs, adjust_minor=adjust)
         if viewer.visibility.cost_and_margin:
             view.supplier_cost = FlightMoney(amount_minor=cost, currency=currency)
     if viewer.visibility.supplier_names:
@@ -509,8 +533,9 @@ def _sf_fare_view(fare_id: str, fare: sf_normalize.Fare, viewer: BackOfficeUser,
         if selling is not None:
             view.selling_price = FlightMoney(amount_minor=selling + sf_search_share(adults), currency=fare.currency)
             bases = sooperfare_base_each(fare, counts)
-            _set_total(view, selling_by_type(counts, sooperfare_cost_each(fare, counts), sf_search_share(adults), adjust, bases),
-                       fare.currency, bases)
+            costs = sooperfare_cost_each(fare, counts)
+            _set_total(view, selling_by_type(counts, costs, sf_search_share(adults), adjust, bases), fare.currency, bases)
+            _set_saving(view, counts, costs, sf_search_share(adults), adjust, bases)
         if viewer.visibility.cost_and_margin:
             view.supplier_cost = FlightMoney(amount_minor=each, currency=fare.currency)
     if viewer.visibility.supplier_names:
@@ -648,6 +673,7 @@ def _itinerary_fare(refs: list[FareRef], fares: list[sf_normalize.Fare], fare_id
             summed = {kind: sum(costs[kind] for costs in per_leg) for kind in kinds}
             bases = {kind: sum(base[kind] for base in bases_per_leg) for kind in kinds if all(kind in base for base in bases_per_leg)}
             _set_total(view, selling_by_type(counts, summed, share, adjust, bases), currency, bases)  # type: ignore[arg-type]
+            _set_saving(view, counts, summed, share, adjust, bases)  # type: ignore[arg-type]
         # Each flight's part of the price, so a page can show a fare per direction (LHE-KHI on its own).
         adults = _leg_parts(view.selling_price.amount_minor, [_with_percent_markup(fare.adult_each_minor or 0) for fare in fares[1:]])
         totals = None
@@ -783,6 +809,7 @@ def _ky_fare_view(fare_id: str, fare: ky_normalize.Fare, viewer: BackOfficeUser,
             view.selling_price = FlightMoney(amount_minor=selling, currency=fare.currency)
             if all(kind in fare.each for kind, number in counts if number):
                 _set_total(view, selling_by_type(counts, dict(fare.each), adjust_minor=adjust), fare.currency)
+                _set_saving(view, counts, dict(fare.each), adjust_minor=adjust)
         if viewer.visibility.cost_and_margin:
             view.supplier_cost = FlightMoney(amount_minor=each, currency=fare.currency)
     if viewer.visibility.supplier_names:
@@ -868,6 +895,7 @@ def _ht_fare_view(fare_id: str, fare: ht_normalize.Fare, viewer: BackOfficeUser,
             view.selling_price = FlightMoney(amount_minor=selling, currency=fare.currency)
             if all(kind in fare.each for kind, number in counts if number):
                 _set_total(view, selling_by_type(counts, dict(fare.each), adjust_minor=adjust), fare.currency)
+                _set_saving(view, counts, dict(fare.each), adjust_minor=adjust)
         if viewer.visibility.cost_and_margin:
             view.supplier_cost = FlightMoney(amount_minor=each, currency=fare.currency)
     if viewer.visibility.supplier_names:
