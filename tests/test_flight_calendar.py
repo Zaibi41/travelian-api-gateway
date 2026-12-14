@@ -43,3 +43,66 @@ def test_calendar_shows_only_real_searched_prices_and_checks_a_bounded_set():
     assert by_offset[0].lowest_price.amount_minor == 5_900_000 and by_offset[1].lowest_price.amount_minor == 6_000_000
     assert by_offset[2].checked and not by_offset[2].available and by_offset[2].lowest_price is None
     assert all(by_offset[n].lowest_price is None and not by_offset[n].checked for n in range(14, 60))  # never guessed
+
+
+def staff(role="admin", names=True):
+    return SimpleNamespace(role=role, user_id="u1", visibility=SimpleNamespace(supplier_names=names, cost_and_margin=False))
+
+
+def view_by_supplier(prices_by_supplier):
+    fares = [SimpleNamespace(selling_price=SimpleNamespace(amount_minor=p, currency="PKR"), supplier=name)
+             for name, prices in prices_by_supplier.items() for p in prices]
+    return SimpleNamespace(status="complete", journeys=[SimpleNamespace(direction="outbound", flights=[SimpleNamespace(fares=fares)])])
+
+
+def reset():
+    public_booking._fares_by_date.clear()
+    public_booking._refresh_jobs.clear()
+    public_booking._flight_cache.clear()
+    public_booking._supplier_slots = None
+
+
+def test_admin_calendar_uses_the_viewers_search_and_the_chosen_provider():
+    reset()
+    seen = []
+
+    async def fake_search(request, viewer):
+        seen.append(viewer.role)
+        return view_by_supplier({"Southair": [7_000_000], "SooperFare": [6_500_000]})
+
+    async def run():
+        with patch("app.services.live_flights.search", fake_search):
+            for provider in (None, "Southair"):
+                await public_booking.flight_calendar("KHI", "LHE", 1, "economy", viewer=staff(), provider=provider)
+                # the all-providers search already recorded each provider's lowest: no second search is needed
+                await public_booking._refresh_jobs[("KHI", "LHE", "economy", 1, "b2c", provider)] if provider is None else None
+            return (await public_booking.flight_calendar("KHI", "LHE", 1, "economy", viewer=staff(), provider=None),
+                    await public_booking.flight_calendar("KHI", "LHE", 1, "economy", viewer=staff(), provider="Southair"),
+                    await public_booking.flight_calendar("KHI", "LHE", 1, "economy"))  # the website's own: untouched
+
+    every, southair, website = asyncio.run(run())
+    assert set(seen) == {"admin"}  # priced with the signed-in viewer, never the website identity
+    assert every.days[0].lowest_price.amount_minor == 6_500_000
+    assert southair.days[0].lowest_price.amount_minor == 7_000_000
+    assert website.days[0].lowest_price is None
+
+
+def test_provider_is_ignored_without_the_supplier_names_permission():
+    reset()
+    key = public_booking.calendar_scope(staff("staff", names=False), "Southair")
+    assert key == ("b2c", None)
+    assert public_booking.calendar_scope(staff("agency_owner", names=False)) == ("b2b", None)
+
+
+def test_an_admin_search_fills_the_admin_calendar_for_its_date():
+    reset()
+    request = SimpleNamespace(origin="KHI", destination="LHE", cabin="economy", adults=1, children=0, infants=0,
+                              return_date=None, legs=None, departure_date=date.today() + timedelta(days=3))
+    public_booking.remember_admin_search(request, view_by_supplier({"Southair": [7_000_000], "SooperFare": [6_500_000]}), staff())
+
+    async def run():
+        with patch("app.services.live_flights.search", side_effect=AssertionError("known date must not be searched again")):
+            return await public_booking.flight_calendar("KHI", "LHE", 1, "economy", viewer=staff(), provider="SooperFare")
+
+    day = [d for d in asyncio.run(run()).days if d.date == request.departure_date][0]
+    assert day.lowest_price.amount_minor == 6_500_000

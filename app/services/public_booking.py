@@ -30,7 +30,7 @@ from app.db import booking_people, group_holds as store, payment_tests, public_b
 from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupHoldRequest
 from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
-from app.services import group_holds, notifications, suppliers
+from app.services import flight_pricing_rules as pricing_rules, group_holds, notifications, suppliers
 from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_customers
 from app.services.group_ticketing_view import Party, inventory_view
 from app.services import customer_emails
@@ -253,19 +253,47 @@ def _slots() -> asyncio.Semaphore:
     return _supplier_slots
 
 
+def _lowest_price(view, provider: str | None = None):
+    """The lowest selling price per adult among the outbound fares (only those of `provider` when given), or None."""
+    prices = [fare.selling_price for journey in view.journeys if journey.direction == "outbound"
+              for flight in journey.flights for fare in flight.fares
+              if fare.selling_price and (provider is None or getattr(fare, "supplier", None) == provider)]
+    return min(prices, key=lambda money: money.amount_minor) if prices else None
+
+
+def _remember(key: tuple, view, provider: str | None = None) -> None:
+    lowest = _lowest_price(view, provider)
+    _fares_by_date[key] = (time.time(), lowest.amount_minor, lowest.currency) if lowest else (time.time(), 0, "")  # 0: searched, no fares that day
+
+
 def _remember_lowest(request, view) -> None:
     """Keep the lowest selling price per adult of a completed one-way, adults-only search for its date."""
     if (request.return_date or request.legs or request.children or request.infants
             or getattr(view, "status", None) != "complete"):
         return  # multi-city prices are for the whole trip, not the first flight's date
-    prices = [fare.selling_price for journey in view.journeys if journey.direction == "outbound"
-              for flight in journey.flights for fare in flight.fares if fare.selling_price]
-    key = (request.origin, request.destination, request.cabin, request.adults, request.departure_date)
-    if prices:
-        lowest = min(prices, key=lambda money: money.amount_minor)
-        _fares_by_date[key] = (time.time(), lowest.amount_minor, lowest.currency)
-    else:
-        _fares_by_date[key] = (time.time(), 0, "")  # searched: no fares that day
+    _remember((request.origin, request.destination, request.cabin, request.adults, request.departure_date), view)
+
+
+def calendar_scope(viewer, provider: str | None = None) -> tuple:
+    """Admin calendar prices are kept apart from the website's: the viewer's pricing channel (its rules) and, for staff
+    who may see supplier names, the provider chosen. Others get the all-providers prices whatever they send."""
+    return (pricing_rules.channel_for(viewer.role), provider if viewer.visibility.supplier_names and provider else None)
+
+
+def remember_admin_search(request, view, viewer) -> None:
+    """A completed admin one-way search feeds the admin calendar, so the date's price there is the cheapest fare in the
+    results (all providers, and each provider the viewer may see)."""
+    if (request.return_date or request.legs or request.children or request.infants
+            or getattr(view, "status", None) != "complete"):
+        return
+    base = (request.origin, request.destination, request.cabin, request.adults)
+    channel = calendar_scope(viewer)[0]
+    _remember((*base, channel, None, request.departure_date), view)
+    if viewer.visibility.supplier_names:
+        providers = {fare.supplier for journey in view.journeys if journey.direction == "outbound"
+                     for flight in journey.flights for fare in flight.fares if getattr(fare, "supplier", None)}
+        for name in providers:
+            _remember((*base, channel, name, request.departure_date), view, name)
 
 
 class FlightCalendarDay(BaseModel):
@@ -283,29 +311,37 @@ class FlightCalendar(BaseModel):
     pending: bool = Field(description="More dates are being checked: ask again in a few seconds.")
 
 
-async def _check_dates(route: tuple, dates: list) -> None:
+async def _check_dates(route: tuple, dates: list, viewer=None) -> None:
     from app.schemas.flights import FlightSearchRequest
 
-    origin, destination, cabin, adults = route
+    origin, destination, cabin, adults, *scope = route
 
     async def one(day) -> None:
         async with _slots():
             try:
-                await search_flights(FlightSearchRequest(origin=origin, destination=destination, departure_date=day, adults=adults, cabin=cabin))
+                request = FlightSearchRequest(origin=origin, destination=destination, departure_date=day, adults=adults, cabin=cabin)
+                if viewer is None:
+                    await search_flights(request)
+                else:  # staff: priced with the viewer's channel rules; the provider's own lowest is kept too
+                    from app.services import live_flights
+
+                    view = await live_flights.search(request, viewer)
+                    remember_admin_search(request, view, viewer)
             except Exception as error:  # noqa: BLE001 - a date that fails stays unknown (no price)
                 logger.info("Calendar date not checked", extra={"route": f"{origin}-{destination}", "error_type": type(error).__name__})
 
     await asyncio.gather(*(one(day) for day in dates))
 
 
-async def flight_calendar(origin: str, destination: str, adults: int, cabin: str, start=None) -> FlightCalendar:
+async def flight_calendar(origin: str, destination: str, adults: int, cabin: str, start=None, viewer=None, provider: str | None = None) -> FlightCalendar:
     """Every day of the next CALENDAR_DAYS: the lowest real selling price per adult from a search in the last 30 minutes,
     or no price. Up to CALENDAR_REFRESH_DAYS unknown days are searched in the background (3 at a time across all
-    routes); the page asks again while `pending`."""
+    routes); the page asks again while `pending`. `viewer` (staff): prices use that viewer's pricing channel and, with
+    the supplier names permission, only the given provider's fares."""
     today = datetime.now(timezone.utc).date()
     start = max(start or today, today)
     now = time.time()
-    route = (origin, destination, cabin, adults)
+    route = (origin, destination, cabin, adults, *(calendar_scope(viewer, provider) if viewer is not None else ()))
     days, missing = [], []
     for offset in range(CALENDAR_DAYS):
         day = start + timedelta(days=offset)
@@ -319,7 +355,7 @@ async def flight_calendar(origin: str, destination: str, adults: int, cabin: str
     job = _refresh_jobs.get(route)
     running = job is not None and not job.done()
     if missing and not running:
-        _refresh_jobs[route] = asyncio.create_task(_check_dates(route, missing))
+        _refresh_jobs[route] = asyncio.create_task(_check_dates(route, missing, viewer))
         running = True
     return FlightCalendar(origin=origin, destination=destination, days=days, pending=running)
 
