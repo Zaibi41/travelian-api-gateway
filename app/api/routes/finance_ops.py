@@ -257,8 +257,14 @@ class SaleRequest(BaseModel):
     route: str | None = Field(None, max_length=80)
     pnr: str | None = Field(None, max_length=20)
     supplier_id: str | None = Field(None, max_length=40)
-    cost_minor: int = Field(0, ge=0, le=100_000_000_000, description="Ignored when passengers are sent: the gateway totals them.")
-    sale_minor: int = Field(0, ge=0, le=100_000_000_000, description="Ignored when passengers are sent: the gateway totals them.")
+    cost_minor: int = Field(0, ge=0, le=100_000_000_000, description="Ignored when passengers are sent per passenger: the gateway "
+                                                                    "totals them. With amounts=total: the PNR's total cost.")
+    sale_minor: int = Field(0, ge=0, le=100_000_000_000, description="Ignored when passengers are sent per passenger: the gateway "
+                                                                    "totals them. With amounts=total: the PNR's total sale price.")
+    amounts: Literal["per_passenger", "total"] = Field("per_passenger", description=(
+        "Issue 314. per_passenger: each passenger's cost and sale price. total (Total for PNR): cost_minor and sale_minor are the "
+        "PNR's totals; the gateway splits each equally across the passengers in whole rupees, the rest to Passenger 1, and the "
+        "passengers' own amounts are ignored."))
     received_minor: int = Field(0, ge=0, le=100_000_000_000)
     payment_account_id: str | None = Field(None, max_length=36, description="Customer paid into.")
     ticket_status: Literal["issued", "on_hold", "awaiting_final_pnr"] = "issued"
@@ -279,11 +285,16 @@ class SaleRequest(BaseModel):
     supplier_booking_ref: str | None = Field(None, max_length=40, description="The supplier's own booking reference, e.g. SPA-ZCP.")
 
     def to_input(self) -> ops.SaleInput:
-        values = self.model_dump(exclude={"passengers"})
+        values = self.model_dump(exclude={"passengers", "amounts"})
         for key in ("departure_at", "booked_at", "issued_at", "ticketing_deadline"):
             if values[key] is not None and values[key].tzinfo is None:
                 values[key] = values[key].replace(tzinfo=ops.PKT)
-        return ops.SaleInput(**values, passengers=tuple(ops.Passenger(p.name, p.ticket_number, p.cost_minor, p.sale_minor) for p in self.passengers))
+        if self.amounts == "total" and self.passengers:
+            costs, sales = ops.split_total(self.cost_minor, len(self.passengers)), ops.split_total(self.sale_minor, len(self.passengers))
+            passengers = tuple(ops.Passenger(p.name, p.ticket_number, costs[i], sales[i]) for i, p in enumerate(self.passengers))
+        else:
+            passengers = tuple(ops.Passenger(p.name, p.ticket_number, p.cost_minor, p.sale_minor) for p in self.passengers)
+        return ops.SaleInput(**values, passengers=passengers)
 
 
 class SalePreviewView(BaseModel):
@@ -347,6 +358,8 @@ class SaleView(BaseModel):
     final_pnr: str | None = None
     has_ticket_pdf: bool = False
     passengers: list[PassengerView] = Field(default_factory=list)
+    amounts: Literal["per_passenger", "total"] = Field("per_passenger", description=(
+        "total: the passengers' amounts are a Total for PNR split (issue 314), so the form shows the two totals again."))
     notes: str | None = None
     submitted_by_role: str | None = None
     submitted_at: datetime
@@ -375,7 +388,7 @@ def _sale_view(s: ops.Sale) -> SaleView:
                     supplier_paid_account=s.supplier_paid_account, supplier_paid_reference=s.supplier_paid_reference, supplier_paid_at=s.supplier_paid_at,
                     airline=s.airline, flight_number=s.flight_number, departure_at=s.departure_at, final_pnr=s.final_pnr,
                     has_ticket_pdf=s.has_ticket_pdf, booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline,
-                    supplier_booking_ref=s.supplier_booking_ref,
+                    supplier_booking_ref=s.supplier_booking_ref, amounts="total" if ops.is_split_total(s.passengers) else "per_passenger",
                     passengers=[PassengerView(position=i, name=p.name, ticket_number=p.ticket_number, cost=money(p.cost_minor),  # type: ignore[arg-type]
                                               sale=money(p.sale_minor)) for i, p in enumerate(s.passengers, start=1)])  # type: ignore[arg-type]
 

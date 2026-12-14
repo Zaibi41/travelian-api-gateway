@@ -4582,6 +4582,16 @@
             ],
             "title": "Airline"
           },
+          "amounts": {
+            "default": "per_passenger",
+            "description": "Issue 314. per_passenger: each passenger's cost and sale price. total (Total for PNR): cost_minor and sale_minor are the PNR's totals; the gateway splits each equally across the passengers in whole rupees, the rest to Passenger 1, and the passengers' own amounts are ignored.",
+            "enum": [
+              "per_passenger",
+              "total"
+            ],
+            "title": "Amounts",
+            "type": "string"
+          },
           "booked_at": {
             "anyOf": [
               {
@@ -4606,7 +4616,7 @@
           },
           "cost_minor": {
             "default": 0,
-            "description": "Ignored when passengers are sent: the gateway totals them.",
+            "description": "Ignored when passengers are sent per passenger: the gateway totals them. With amounts=total: the PNR's total cost.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Cost Minor",
@@ -4747,7 +4757,7 @@
           },
           "sale_minor": {
             "default": 0,
-            "description": "Ignored when passengers are sent: the gateway totals them.",
+            "description": "Ignored when passengers are sent per passenger: the gateway totals them. With amounts=total: the PNR's total sale price.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Sale Minor",
@@ -17055,6 +17065,16 @@
             ],
             "title": "Airline"
           },
+          "amounts": {
+            "default": "per_passenger",
+            "description": "Issue 314. per_passenger: each passenger's cost and sale price. total (Total for PNR): cost_minor and sale_minor are the PNR's totals; the gateway splits each equally across the passengers in whole rupees, the rest to Passenger 1, and the passengers' own amounts are ignored.",
+            "enum": [
+              "per_passenger",
+              "total"
+            ],
+            "title": "Amounts",
+            "type": "string"
+          },
           "booked_at": {
             "anyOf": [
               {
@@ -17079,7 +17099,7 @@
           },
           "cost_minor": {
             "default": 0,
-            "description": "Ignored when passengers are sent: the gateway totals them.",
+            "description": "Ignored when passengers are sent per passenger: the gateway totals them. With amounts=total: the PNR's total cost.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Cost Minor",
@@ -17213,7 +17233,7 @@
           },
           "sale_minor": {
             "default": 0,
-            "description": "Ignored when passengers are sent: the gateway totals them.",
+            "description": "Ignored when passengers are sent per passenger: the gateway totals them. With amounts=total: the PNR's total sale price.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Sale Minor",
@@ -17363,6 +17383,16 @@
               }
             ],
             "title": "Airline"
+          },
+          "amounts": {
+            "default": "per_passenger",
+            "description": "total: the passengers' amounts are a Total for PNR split (issue 314), so the form shows the two totals again.",
+            "enum": [
+              "per_passenger",
+              "total"
+            ],
+            "title": "Amounts",
+            "type": "string"
           },
           "booked_at": {
             "anyOf": [
