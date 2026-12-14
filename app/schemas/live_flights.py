@@ -42,6 +42,9 @@ class FareView(BaseModel):
                                            "then show the total only, never an estimated split.")
     taxes_total: FlightMoney | None = Field(None, description="Taxes and fees for every traveler searched: total_price less "
                                             "base_total. Sent with base_total.")
+    original_total: FlightMoney | None = Field(None, description="Issue 328: only when a pricing rule discounts this fare: "
+                                               "what total_price would be without the discount. Show it struck through.")
+    saving: FlightMoney | None = Field(None, description="Issue 328: original_total less total_price (Save Rs X). Sent with original_total.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
     supplier_cost: FlightMoney | None = Field(None, description="Per adult. Only with the cost and margin permission.")
     booking_mode: Literal["hold", "request"] = Field("hold", description="request: a restricted airline (D32). No supplier hold "
@@ -118,6 +121,9 @@ class ItineraryFareView(BaseModel):
     base_total: FlightMoney | None = Field(None, description="The airline's base fare for every traveler searched, all flights. "
                                            "Omitted when the supplier sent none for any flight or type: show the total only.")
     taxes_total: FlightMoney | None = Field(None, description="total_price less base_total. Sent with base_total.")
+    original_total: FlightMoney | None = Field(None, description="Issue 328: only when a pricing rule discounts this fare: "
+                                               "what total_price would be without the discount. Show it struck through.")
+    saving: FlightMoney | None = Field(None, description="Issue 328: original_total less total_price (Save Rs X). Sent with original_total.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
     supplier_cost: FlightMoney | None = Field(None, description="Per adult, all flights. Only with the cost and margin permission.")
     booking_mode: Literal["hold", "request"] = "hold"
