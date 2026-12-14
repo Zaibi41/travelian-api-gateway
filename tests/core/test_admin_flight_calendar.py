@@ -9,14 +9,15 @@ from app.services import public_booking
 
 def test_the_admin_date_picker_gets_the_website_fare_calendar():
     calendar = public_booking.FlightCalendar(origin="LHE", destination="KHI", pending=False, days=[])
-    app.dependency_overrides[require_search_viewer] = lambda: BackOfficeUser("u1", "staff", ALL)
+    viewer = BackOfficeUser("u1", "staff", ALL)
+    app.dependency_overrides[require_search_viewer] = lambda: viewer
     try:
         with patch.object(public_booking, "flight_calendar", AsyncMock(return_value=calendar)) as build:
-            answer = TestClient(app).post("/v1/live-ticketing/flights/calendar", json={"origin": "lhe", "destination": "KHI", "adults": 2})
+            answer = TestClient(app).post("/v1/live-ticketing/flights/calendar", json={"origin": "lhe", "destination": "KHI", "adults": 2, "provider": "Southair"})
     finally:
         app.dependency_overrides.pop(require_search_viewer, None)
     assert answer.status_code == 200 and answer.json()["origin"] == "LHE"
-    build.assert_awaited_once_with("LHE", "KHI", 2, "economy", None)
+    build.assert_awaited_once_with("LHE", "KHI", 2, "economy", None, viewer, "Southair")
 
 
 def test_signed_out_is_401(monkeypatch):

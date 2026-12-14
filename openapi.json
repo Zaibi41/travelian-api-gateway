@@ -541,6 +541,72 @@
         "title": "AddSupplierRequest",
         "type": "object"
       },
+      "AdminFlightCalendarQuery": {
+        "properties": {
+          "adults": {
+            "default": 1,
+            "maximum": 9.0,
+            "minimum": 1.0,
+            "title": "Adults",
+            "type": "integer"
+          },
+          "cabin": {
+            "default": "economy",
+            "enum": [
+              "economy",
+              "premium_economy",
+              "business",
+              "first"
+            ],
+            "title": "Cabin",
+            "type": "string"
+          },
+          "destination": {
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Destination",
+            "type": "string"
+          },
+          "origin": {
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Origin",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only fares of this provider (a name from the search's `providers`). Used only for roles that may see supplier names; others always get all providers.",
+            "title": "Provider"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day (default today). The gateway checks unknown days from here.",
+            "title": "Start"
+          }
+        },
+        "required": [
+          "origin",
+          "destination"
+        ],
+        "title": "AdminFlightCalendarQuery",
+        "type": "object"
+      },
       "AdminOverview": {
         "properties": {
           "active_agencies": {
@@ -2473,7 +2539,7 @@
                 "type": "null"
               }
             ],
-            "description": "Group bookings after full payment: Paid \u2013 awaiting final PNR, Final PNR received, Ticketed.",
+            "description": "Group bookings after full payment: Paid – awaiting final PNR, Final PNR received, Ticketed.",
             "title": "Group Ticketing Status"
           },
           "hotel_stay": {
@@ -6340,7 +6406,7 @@
                 "type": "null"
               }
             ],
-            "description": "Short, hand carry first: '7 kg' (hand carry only), '7+20 kg', '7+1\u00d723 kg', '7 kg + 1 pc', or 'Baggage: check with airline'.",
+            "description": "Short, hand carry first: '7 kg' (hand carry only), '7+20 kg', '7+1×23 kg', '7 kg + 1 pc', or 'Baggage: check with airline'.",
             "title": "Baggage"
           },
           "baggage_detail": {
@@ -8103,7 +8169,7 @@
                 "type": "null"
               }
             ],
-            "description": "e.g. \"LHE \u2192 JED \u2192 LHE\".",
+            "description": "e.g. \"LHE → JED → LHE\".",
             "title": "Route"
           },
           "supplier_name": {
@@ -8384,7 +8450,7 @@
                 "type": "null"
               }
             ],
-            "description": "e.g. \"LHE \u2192 JED \u2192 LHE\".",
+            "description": "e.g. \"LHE → JED → LHE\".",
             "title": "Route"
           }
         },
@@ -18126,7 +18192,7 @@
                 "type": "null"
               }
             ],
-            "description": "Airports in travel order, e.g. \"LHE \u2192 DXB \u2192 LHE\". Omitted when the flights were not recorded.",
+            "description": "Airports in travel order, e.g. \"LHE → DXB → LHE\". Omitted when the flights were not recorded.",
             "title": "Route"
           },
           "selling_price": {
@@ -31940,7 +32006,7 @@
             }
           },
           {
-            "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
+            "description": "Purchased from: a supplier id, or none (Travelian — Direct, no platform).",
             "in": "query",
             "name": "supplier",
             "required": false,
@@ -31955,7 +32021,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
+              "description": "Purchased from: a supplier id, or none (Travelian — Direct, no platform).",
               "title": "Supplier"
             }
           },
@@ -41548,13 +41614,13 @@
     },
     "/v1/live-ticketing/flights/calendar": {
       "post": {
-        "description": "Admin Search > Flights date picker: the same fare calendar as the website (lowest real selling price per adult\nper date; unknown dates have no price and a few are checked in the background; ask again while `pending`).\nThe website's call is rate-limited by IP; this one is for signed-in staff.",
+        "description": "Admin Search > Flights date picker and date price bar: the website's fare calendar (lowest real selling price per\nadult per date; unknown dates have no price and a few are checked in the background; ask again while `pending`),\npriced for the signed-in user's pricing channel and, for roles that may see supplier names, the chosen provider.\nThe website's call is rate-limited by IP; this one is for signed-in staff.",
         "operationId": "flight_calendar_v1_live_ticketing_flights_calendar_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FlightCalendarQuery"
+                "$ref": "#/components/schemas/AdminFlightCalendarQuery"
               }
             }
           },
@@ -42580,7 +42646,7 @@
     },
     "/v1/public/card-fee": {
       "post": {
-        "description": "The card / 1Link fee shown before payment (\"Card fee (3%): Rs X \u00b7 Total Rs Y\"). Display only: the amount PayFast is\ncharged is worked out again by the gateway from the booking when payment starts (travelian#74).",
+        "description": "The card / 1Link fee shown before payment (\"Card fee (3%): Rs X · Total Rs Y\"). Display only: the amount PayFast is\ncharged is worked out again by the gateway from the booking when payment starts (travelian#74).",
         "operationId": "card_fee_quote_v1_public_card_fee_post",
         "requestBody": {
           "content": {
