@@ -1411,6 +1411,69 @@
         "title": "AgencyWalletView",
         "type": "object"
       },
+      "AirlineTicketName": {
+        "properties": {
+          "airline_code": {
+            "title": "Airline Code",
+            "type": "string"
+          },
+          "airline_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Name"
+          },
+          "checked_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked On"
+          },
+          "rule_found": {
+            "title": "Rule Found",
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "ticket_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Name"
+          }
+        },
+        "required": [
+          "airline_code",
+          "rule_found"
+        ],
+        "title": "AirlineTicketName",
+        "type": "object"
+      },
       "AnnouncementList": {
         "properties": {
           "items": {
@@ -2473,7 +2536,7 @@
                 "type": "null"
               }
             ],
-            "description": "Group bookings after full payment: Paid \u2013 awaiting final PNR, Final PNR received, Ticketed.",
+            "description": "Group bookings after full payment: Paid – awaiting final PNR, Final PNR received, Ticketed.",
             "title": "Group Ticketing Status"
           },
           "hotel_stay": {
@@ -6340,7 +6403,7 @@
                 "type": "null"
               }
             ],
-            "description": "Short, hand carry first: '7 kg' (hand carry only), '7+20 kg', '7+1\u00d723 kg', '7 kg + 1 pc', or 'Baggage: check with airline'.",
+            "description": "Short, hand carry first: '7 kg' (hand carry only), '7+20 kg', '7+1×23 kg', '7 kg + 1 pc', or 'Baggage: check with airline'.",
             "title": "Baggage"
           },
           "baggage_detail": {
@@ -8103,7 +8166,7 @@
                 "type": "null"
               }
             ],
-            "description": "e.g. \"LHE \u2192 JED \u2192 LHE\".",
+            "description": "e.g. \"LHE → JED → LHE\".",
             "title": "Route"
           },
           "supplier_name": {
@@ -8384,7 +8447,7 @@
                 "type": "null"
               }
             ],
-            "description": "e.g. \"LHE \u2192 JED \u2192 LHE\".",
+            "description": "e.g. \"LHE → JED → LHE\".",
             "title": "Route"
           }
         },
@@ -8750,7 +8813,7 @@
           "first_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -8793,7 +8856,7 @@
           "last_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -8819,6 +8882,22 @@
             "description": "Create or update the saved person after the hold. Never blocks the hold.",
             "title": "Save For Next Time",
             "type": "boolean"
+          },
+          "single_name": {
+            "anyOf": [
+              {
+                "enum": [
+                  "first_name",
+                  "last_name"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set by the gateway from a saved person whose passport has only one name (the field holding it); refused when sent with typed details. The ticket name is made from each airline's rule when booking.",
+            "title": "Single Name"
           },
           "title": {
             "anyOf": [
@@ -10519,7 +10598,7 @@
           "first_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -10531,7 +10610,7 @@
           "last_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -10655,7 +10734,7 @@
           "first_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -10682,7 +10761,7 @@
           "last_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -10708,6 +10787,22 @@
             "description": "Create or update the saved person after the hold. Never blocks the hold.",
             "title": "Save For Next Time",
             "type": "boolean"
+          },
+          "single_name": {
+            "anyOf": [
+              {
+                "enum": [
+                  "first_name",
+                  "last_name"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set by the gateway from a saved person whose passport has only one name (the field holding it); refused when sent with typed details. The ticket name is made from each airline's rule when booking.",
+            "title": "Single Name"
           },
           "title": {
             "anyOf": [
@@ -10818,6 +10913,12 @@
             "minLength": 8,
             "title": "Quote Id",
             "type": "string"
+          },
+          "ticket_names_confirmed": {
+            "default": false,
+            "description": "Required (true) when a passenger's passport has only one name: staff confirmed the ticket names shown by POST /flights/ticket-names. Without it nothing is booked (ticket_names_not_confirmed).",
+            "title": "Ticket Names Confirmed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -13908,6 +14009,66 @@
         "title": "PassengerRequest",
         "type": "object"
       },
+      "PassengerTicketName": {
+        "properties": {
+          "airlines": {
+            "items": {
+              "$ref": "#/components/schemas/AirlineTicketName"
+            },
+            "title": "Airlines",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why booking stops (no_rule, differs): confirm with the airline or supplier.",
+            "title": "Message"
+          },
+          "passport_name": {
+            "title": "Passport Name",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "no_rule",
+              "differs"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "ticket_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The final ticket name, when every airline's rule gives the same.",
+            "title": "Ticket Name"
+          }
+        },
+        "required": [
+          "position",
+          "passport_name",
+          "status",
+          "airlines"
+        ],
+        "title": "PassengerTicketName",
+        "type": "object"
+      },
       "PassengerView": {
         "properties": {
           "cost": {
@@ -14350,6 +14511,47 @@
           "content_type"
         ],
         "title": "PictureUploadRequest",
+        "type": "object"
+      },
+      "PreviewPassenger": {
+        "properties": {
+          "position": {
+            "description": "The passenger's place in the hold request, from 0.",
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "enum": [
+                  "MR",
+                  "MRS",
+                  "MISS",
+                  "MASTER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "traveler_id": {
+            "description": "The saved person; the gateway reads the passport name from it.",
+            "maxLength": 36,
+            "minLength": 8,
+            "title": "Traveler Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "traveler_id"
+        ],
+        "title": "PreviewPassenger",
         "type": "object"
       },
       "ProductResults": {
@@ -18126,7 +18328,7 @@
                 "type": "null"
               }
             ],
-            "description": "Airports in travel order, e.g. \"LHE \u2192 DXB \u2192 LHE\". Omitted when the flights were not recorded.",
+            "description": "Airports in travel order, e.g. \"LHE → DXB → LHE\". Omitted when the flights were not recorded.",
             "title": "Route"
           },
           "selling_price": {
@@ -18241,15 +18443,45 @@
             ],
             "title": "Email"
           },
+          "father_husband_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional. Never used on a ticket unless the airline's rule allows it.",
+            "title": "Father Husband Name"
+          },
           "first_name": {
-            "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+            "default": "",
+            "description": "Required unless passport_single_name and the one name is the last name.",
+            "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
             "title": "First Name",
             "type": "string"
           },
           "last_name": {
-            "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+            "default": "",
+            "description": "Required unless passport_single_name and the one name is the first name.",
+            "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
             "title": "Last Name",
             "type": "string"
+          },
+          "name_note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional.",
+            "title": "Name Note"
           },
           "nationality": {
             "anyOf": [
@@ -18262,6 +18494,31 @@
               }
             ],
             "title": "Nationality"
+          },
+          "other_names": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional: other names shown in the passport.",
+            "title": "Other Names"
+          },
+          "passport_single_name": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"Passport has only one name\": that name is required, the other is not.",
+            "title": "Passport Single Name"
           },
           "phone": {
             "anyOf": [
@@ -18305,10 +18562,6 @@
             "title": "Title"
           }
         },
-        "required": [
-          "first_name",
-          "last_name"
-        ],
         "title": "SavedPersonCreate",
         "type": "object"
       },
@@ -18387,6 +18640,17 @@
             ],
             "title": "Email"
           },
+          "father_husband_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Father Husband Name"
+          },
           "first_name": {
             "title": "First Name",
             "type": "string"
@@ -18439,6 +18703,17 @@
             ],
             "title": "Merged Into Id"
           },
+          "name_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Note"
+          },
           "nationality": {
             "anyOf": [
               {
@@ -18449,6 +18724,24 @@
               }
             ],
             "title": "Nationality"
+          },
+          "other_names": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Other names shown in the passport.",
+            "title": "Other Names"
+          },
+          "passport_single_name": {
+            "default": false,
+            "description": "Passport has only one name: saved as it is in first_name or last_name; the other is empty.",
+            "title": "Passport Single Name",
+            "type": "boolean"
           },
           "phone": {
             "anyOf": [
@@ -18586,6 +18879,17 @@
             ],
             "title": "Email"
           },
+          "father_husband_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Father Husband Name"
+          },
           "first_name": {
             "title": "First Name",
             "type": "string"
@@ -18627,6 +18931,17 @@
             "description": "Search only: what matched.",
             "title": "Match"
           },
+          "name_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Note"
+          },
           "nationality": {
             "anyOf": [
               {
@@ -18637,6 +18952,24 @@
               }
             ],
             "title": "Nationality"
+          },
+          "other_names": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Other names shown in the passport.",
+            "title": "Other Names"
+          },
+          "passport_single_name": {
+            "default": false,
+            "description": "Passport has only one name: saved as it is in first_name or last_name; the other is empty.",
+            "title": "Passport Single Name",
+            "type": "boolean"
           },
           "phone": {
             "anyOf": [
@@ -18703,10 +19036,22 @@
             ],
             "title": "Email"
           },
+          "father_husband_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Father Husband Name"
+          },
           "first_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -18718,7 +19063,7 @@
           "last_name": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z][A-Za-z '\\-]{0,24}$",
+                "pattern": "^([A-Za-z][A-Za-z '\\-]{0,24})?$",
                 "type": "string"
               },
               {
@@ -18726,6 +19071,18 @@
               }
             ],
             "title": "Last Name"
+          },
+          "name_note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Note"
           },
           "nationality": {
             "anyOf": [
@@ -18738,6 +19095,29 @@
               }
             ],
             "title": "Nationality"
+          },
+          "other_names": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Names"
+          },
+          "passport_single_name": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passport Single Name"
           },
           "phone": {
             "anyOf": [
@@ -21428,6 +21808,161 @@
         "title": "TestEmailResult",
         "type": "object"
       },
+      "TicketNamePreview": {
+        "properties": {
+          "can_continue": {
+            "description": "False while any passenger has no rule or the airlines differ: nothing can be booked.",
+            "title": "Can Continue",
+            "type": "boolean"
+          },
+          "passengers": {
+            "items": {
+              "$ref": "#/components/schemas/PassengerTicketName"
+            },
+            "title": "Passengers",
+            "type": "array"
+          },
+          "warnings": {
+            "description": "e.g. the UAE warning for a single-name passenger.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "passengers",
+          "can_continue"
+        ],
+        "title": "TicketNamePreview",
+        "type": "object"
+      },
+      "TicketNamePreviewRequest": {
+        "properties": {
+          "passengers": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewPassenger"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Passengers",
+            "type": "array"
+          },
+          "quote_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Quote Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote_id",
+          "passengers"
+        ],
+        "title": "TicketNamePreviewRequest",
+        "type": "object"
+      },
+      "TicketNameRule": {
+        "properties": {
+          "airline_code": {
+            "title": "Airline Code",
+            "type": "string"
+          },
+          "airline_name": {
+            "title": "Airline Name",
+            "type": "string"
+          },
+          "checked_on": {
+            "description": "The date the rule was checked.",
+            "format": "date",
+            "title": "Checked On",
+            "type": "string"
+          },
+          "filler": {
+            "description": "FNU: the passport name is the surname and FNU the given name (Aqsa -> AQSA/FNU). LNU: the passport name is the given name and LNU the surname.",
+            "enum": [
+              "FNU",
+              "LNU"
+            ],
+            "title": "Filler",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the rule comes from (the airline, the supplier, or a written confirmation).",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "airline_code",
+          "airline_name",
+          "filler",
+          "source",
+          "checked_on"
+        ],
+        "title": "TicketNameRule",
+        "type": "object"
+      },
+      "TicketNameRuleInput": {
+        "properties": {
+          "airline_name": {
+            "maxLength": 80,
+            "minLength": 2,
+            "title": "Airline Name",
+            "type": "string"
+          },
+          "checked_on": {
+            "format": "date",
+            "title": "Checked On",
+            "type": "string"
+          },
+          "filler": {
+            "enum": [
+              "FNU",
+              "LNU"
+            ],
+            "title": "Filler",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "airline_name",
+          "filler",
+          "source",
+          "checked_on"
+        ],
+        "title": "TicketNameRuleInput",
+        "type": "object"
+      },
+      "TicketNameRuleList": {
+        "properties": {
+          "can_edit": {
+            "description": "The caller may add, change and delete rules (manage people).",
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/TicketNameRule"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules",
+          "can_edit"
+        ],
+        "title": "TicketNameRuleList",
+        "type": "object"
+      },
       "TicketNumber": {
         "properties": {
           "position": {
@@ -23966,6 +24501,148 @@
         "summary": "Revoke",
         "tags": [
           "agency integrations"
+        ]
+      }
+    },
+    "/v1/admin/airline-ticket-name-rules": {
+      "get": {
+        "operationId": "list_rules_v1_admin_airline_ticket_name_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketNameRuleList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Not back office, or missing the manage people permission."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Rules",
+        "tags": [
+          "ticket names"
+        ]
+      }
+    },
+    "/v1/admin/airline-ticket-name-rules/{airline_code}": {
+      "delete": {
+        "operationId": "delete_rule_v1_admin_airline_ticket_name_rules__airline_code__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "airline_code",
+            "required": true,
+            "schema": {
+              "maxLength": 3,
+              "minLength": 2,
+              "pattern": "^[A-Za-z0-9]{2,3}$",
+              "title": "Airline Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Not back office, or missing the manage people permission."
+          },
+          "404": {
+            "description": "No rule for this airline."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Rule",
+        "tags": [
+          "ticket names"
+        ]
+      },
+      "put": {
+        "description": "Add the airline's rule, or change it.",
+        "operationId": "save_rule_v1_admin_airline_ticket_name_rules__airline_code__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "airline_code",
+            "required": true,
+            "schema": {
+              "maxLength": 3,
+              "minLength": 2,
+              "pattern": "^[A-Za-z0-9]{2,3}$",
+              "title": "Airline Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketNameRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketNameRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Not back office, or missing the manage people permission."
+          },
+          "422": {
+            "description": "Checked date in the future."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Rule",
+        "tags": [
+          "ticket names"
         ]
       }
     },
@@ -31940,7 +32617,7 @@
             }
           },
           {
-            "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
+            "description": "Purchased from: a supplier id, or none (Travelian — Direct, no platform).",
             "in": "query",
             "name": "supplier",
             "required": false,
@@ -31955,7 +32632,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
+              "description": "Purchased from: a supplier id, or none (Travelian — Direct, no platform).",
               "title": "Supplier"
             }
           },
@@ -41756,6 +42433,61 @@
         ]
       }
     },
+    "/v1/live-ticketing/flights/ticket-names": {
+      "post": {
+        "operationId": "preview_ticket_names_v1_live_ticketing_flights_ticket_names_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketNamePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketNamePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Quote expired or saved person not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Ticket Names",
+        "tags": [
+          "ticket names"
+        ]
+      }
+    },
     "/v1/logos/{logo_id}": {
       "get": {
         "operationId": "logo_v1_logos__logo_id__get",
@@ -42580,7 +43312,7 @@
     },
     "/v1/public/card-fee": {
       "post": {
-        "description": "The card / 1Link fee shown before payment (\"Card fee (3%): Rs X \u00b7 Total Rs Y\"). Display only: the amount PayFast is\ncharged is worked out again by the gateway from the booking when payment starts (travelian#74).",
+        "description": "The card / 1Link fee shown before payment (\"Card fee (3%): Rs X · Total Rs Y\"). Display only: the amount PayFast is\ncharged is worked out again by the gateway from the booking when payment starts (travelian#74).",
         "operationId": "card_fee_quote_v1_public_card_fee_post",
         "requestBody": {
           "content": {

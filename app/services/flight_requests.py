@@ -39,6 +39,7 @@ async def create(request: HoldRequest, viewer: BackOfficeUser, channel: str = "s
     if {kind: sum(p.type == kind for p in request.passengers) for kind in counts} != counts:
         raise HoldError(422, "The passengers must match the search (adults, children, infants).", code="passengers_mismatch")
     request, links = await run_in_threadpool(flight_holds.resolve_saved, request, None)
+    request = await run_in_threadpool(flight_holds.apply_ticket_names, request, quote)
     with ExitStack() as stack:
         flags = await flight_holds.no_double_booking(request, viewer, quote.request, stack)
         view = await _save(request, viewer, quote, links, channel)

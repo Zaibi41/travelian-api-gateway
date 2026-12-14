@@ -25,7 +25,7 @@ from app.db import saved_people, supplier_bookings
 from app.schemas.customer_card import ContactError
 from app.schemas.live_flights import IDENTITY_FIELDS, FlightMoney, HoldContact, HoldPassenger, HoldRequest, HoldView
 from app.schemas.saved_people import SaveOutcomeView
-from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds
+from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds, ticket_names
 from app.services.live_flights import RepriceError, get_quote, price_selection, sell
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairError, configured_client
@@ -167,6 +167,9 @@ def resolve_saved(request: HoldRequest, owner: str | None) -> tuple[HoldRequest,
     passengers = []
     for index, passenger in enumerate(request.passengers):
         if passenger.traveler_id is None:
+            if passenger.single_name is not None:
+                raise HoldError(422, "A passport with only one name comes from a saved customer: pick the saved person, or save the customer first.",
+                                code="single_name_needs_saved_person", field_errors=[(["passengers", index, "single_name"], "Pick the saved person.")])
             passengers.append(passenger)
             continue
         sent = [name for name in IDENTITY_FIELDS if getattr(passenger, name) is not None]
@@ -186,6 +189,7 @@ def resolve_saved(request: HoldRequest, owner: str | None) -> tuple[HoldRequest,
                             field_errors=[(["passengers", index, "traveler_id"], "No date of birth saved.")])
         values = passenger.model_dump(exclude={"traveler_id"}) | {
             "title": passenger.title or saved.title, "first_name": saved.first_name, "last_name": saved.last_name,
+            "single_name": (("first_name" if saved.first_name else "last_name") if saved.passport_single_name else None),
             "date_of_birth": saved.date_of_birth, "id_type": saved.id_type, "document_number": (saved.document_number or "").replace(" ", "").replace("-", "") or None,
             "document_country": saved.document_country, "nationality": saved.nationality, "document_expiry": saved.document_expiry,
         }
@@ -203,7 +207,8 @@ def resolve_saved(request: HoldRequest, owner: str | None) -> tuple[HoldRequest,
         except saved_people.PeopleError as error:
             raise _people_error(error, ["contact", "customer_id"]) from None
         values = {name: getattr(contact, name) or getattr(person, name) for name in ("first_name", "last_name", "email", "phone_code", "phone")}
-        missing = [name for name, value in values.items() if not value]
+        # Issue 333: a customer whose passport has only one name has the other part empty; the booking keeps it as it is.
+        missing = [name for name, value in values.items() if not value and not (person.passport_single_name and name in ("first_name", "last_name"))]
         if missing:
             raise HoldError(422, "The saved customer has no phone or email. Add them for this booking.", code="contact_incomplete",
                             field_errors=[(["contact", name], "Required.") for name in missing])
@@ -213,6 +218,32 @@ def resolve_saved(request: HoldRequest, owner: str | None) -> tuple[HoldRequest,
             raise HoldError(422, "The saved customer's details don't pass the checks.", code="invalid_saved_customer",
                             field_errors=[(["contact", *e["loc"]], e["msg"]) for e in error.errors()]) from None
     return request.model_copy(update={"passengers": passengers, "contact": contact}), links
+
+
+def single_names(request: HoldRequest) -> list[tuple[int, str, str | None]]:
+    """(position, the name as on the passport, title) of each passenger whose passport has only one name."""
+    return [(index, (passenger.first_name or passenger.last_name or "").strip(), passenger.title)
+            for index, passenger in enumerate(request.passengers) if passenger.single_name]
+
+
+def apply_ticket_names(request: HoldRequest, quote) -> HoldRequest:
+    """Issue 333: write each single-name passenger's ticket name from the rule of every airline on the journey. Stops (nothing
+    is booked) when an airline has no rule, when the airlines' rules differ, or until staff confirmed the names shown."""
+    singles = single_names(request)
+    if not singles:
+        return request
+    results = ticket_names.for_passengers(singles, ticket_names.airlines_of(quote.refs))
+    for result in results:
+        if result.status != "ok":
+            raise HoldError(409, f"{result.passport_name}: {result.message} Nothing was booked.",
+                            code="ticket_name_rule_missing" if result.status == "no_rule" else "ticket_name_differs")
+    if not request.ticket_names_confirmed:
+        raise HoldError(409, "Confirm the ticket names before booking: " + "; ".join(f"{r.passport_name} as {r.ticket_name}" for r in results)
+                        + ". Nothing was booked.", code="ticket_names_not_confirmed")
+    passengers = list(request.passengers)
+    for result in results:
+        passengers[result.position] = passengers[result.position].model_copy(update={"first_name": result.first_name, "last_name": result.last_name})
+    return request.model_copy(update={"passengers": passengers})
 
 
 def customer_card_document(card, passengers) -> saved_people.DocumentInput | None:
@@ -366,6 +397,7 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
             raise HoldError(422, "Check the customer's details.", code="invalid_customer", field_errors=paths) from None
     owner = None  # back-office holds are Travelian's own (saved people are scoped by owner)
     request, links = await run_in_threadpool(resolve_saved, request, owner)
+    request = await run_in_threadpool(apply_ticket_names, request, quote)
     counts = {"ADT": quote.request.adults, "CHD": quote.request.children, "INF": quote.request.infants}
     given = {kind: sum(p.type == kind for p in request.passengers) for kind in counts}
     if given != counts:

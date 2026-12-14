@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.schemas.booking_common import BookingMoney, BookingStatuses
 
 _NAME = r"^[A-Za-z][A-Za-z '\-]{0,24}$"
+_NAME_OR_BLANK = r"^([A-Za-z][A-Za-z '\-]{0,24})?$"  # issue 333: one name may be empty when the passport has only one
 Title = Literal["MR", "MRS", "MISS", "MASTER"]
 IdType = Literal["PSPT", "NATI"]
 
@@ -31,6 +32,10 @@ class SavedPersonSummary(BaseModel):
     last_name: str
     date_of_birth: date | None = None
     nationality: str | None = None
+    passport_single_name: bool = Field(False, description="Passport has only one name: saved as it is in first_name or last_name; the other is empty.")
+    father_husband_name: str | None = None
+    other_names: str | None = Field(None, description="Other names shown in the passport.")
+    name_note: str | None = None
     phone: str | None = Field(None, description="With country code, e.g. +92 3001234567.")
     email: str | None = None
     documents: list[SavedDocument] = []
@@ -101,10 +106,21 @@ class DuplicateChoice(BaseModel):
                                   description="The possible duplicate the choice is about (required for add_to_existing).")
 
 
+_EXTRA_NAMES = {"father_husband_name": 64, "other_names": 128, "name_note": 200}
+
+
+def _blank_to_none(values: dict) -> dict:
+    return {k: ((v.strip() or None) if isinstance(v, str) and k in _EXTRA_NAMES else v) for k, v in values.items()}
+
+
 class SavedPersonCreate(BaseModel):
     title: Title | None = None
-    first_name: str = Field(pattern=_NAME)
-    last_name: str = Field(pattern=_NAME)
+    first_name: str = Field("", pattern=_NAME_OR_BLANK, description="Required unless passport_single_name and the one name is the last name.")
+    last_name: str = Field("", pattern=_NAME_OR_BLANK, description="Required unless passport_single_name and the one name is the first name.")
+    passport_single_name: bool | None = Field(None, description='"Passport has only one name": that name is required, the other is not.')
+    father_husband_name: str | None = Field(None, max_length=64, description="Optional. Never used on a ticket unless the airline's rule allows it.")
+    other_names: str | None = Field(None, max_length=128, description="Optional: other names shown in the passport.")
+    name_note: str | None = Field(None, max_length=200, description="Optional.")
     date_of_birth: date | None = None
     nationality: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     phone_code: str | None = Field(None, pattern=r"^[1-9]\d{0,3}$")
@@ -114,6 +130,20 @@ class SavedPersonCreate(BaseModel):
     documents: list[DocumentInput] | None = Field(None, max_length=2, description=(
         "Issue 316: the ID card and the passport together (one of each type at most), saved in one step. Instead of document."))
     duplicate_choice: DuplicateChoice | None = Field(None, description="Send after a possible_duplicate answer.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def blank_extras(cls, data):
+        return _blank_to_none(data) if isinstance(data, dict) else data
+
+    @model_validator(mode="after")
+    def names(self):
+        from app.db.saved_people import name_problem
+
+        problem = name_problem(self.first_name, self.last_name, self.passport_single_name)
+        if problem:
+            raise ValueError(problem)
+        return self
 
     @model_validator(mode="after")
     def one_document_list(self):
@@ -126,13 +156,22 @@ class SavedPersonCreate(BaseModel):
 
 class SavedPersonUpdate(BaseModel):
     title: Title | None = None
-    first_name: str | None = Field(None, pattern=_NAME)
-    last_name: str | None = Field(None, pattern=_NAME)
+    first_name: str | None = Field(None, pattern=_NAME_OR_BLANK)
+    last_name: str | None = Field(None, pattern=_NAME_OR_BLANK)
+    passport_single_name: bool | None = None
+    father_husband_name: str | None = Field(None, max_length=64)
+    other_names: str | None = Field(None, max_length=128)
+    name_note: str | None = Field(None, max_length=200)
     date_of_birth: date | None = None
     nationality: str | None = Field(None, pattern=r"^[A-Z]{3}$")
     phone_code: str | None = Field(None, pattern=r"^[1-9]\d{0,3}$")
     phone: str | None = Field(None, pattern=r"^\d{5,10}$")
     email: str | None = Field(None, max_length=50, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def blank_extras(cls, data):
+        return _blank_to_none(data) if isinstance(data, dict) else data
 
 
 class SavedPersonCreated(BaseModel):
