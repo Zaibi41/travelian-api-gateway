@@ -57,6 +57,27 @@ class CityChange(BaseModel):
         return _text(value, 100)
 
 
+class AgencyProfileChange(BaseModel):
+    """Super Admin edit of the Profile tab. Send every field; fields left as they are aren't audited."""
+    model_config = ConfigDict(extra="forbid")
+    agency_name: str = Field(min_length=1, max_length=200)
+    contact_name: ContactName
+    contact_email: ContactEmail
+    contact_phone: ContactPhone
+    city: str | None = Field(None, max_length=100)
+    expected_revision: int = Field(ge=1)
+
+    @field_validator("agency_name")
+    @classmethod
+    def name(cls, value):
+        return _text(value, 200)
+
+    @field_validator("city")
+    @classmethod
+    def city_name(cls, value):
+        return _text(value, 100)
+
+
 class AgencyView(BaseModel):
     agency_id: str
     agency_name: str
@@ -115,6 +136,13 @@ async def agency_profile(agency_id: AgencyId, viewer: Reader):
 @router.put("/{agency_id}/city", response_model=AgencyView)
 async def set_city(agency_id: AgencyId, body: CityChange, viewer: Writer):
     return await run_in_threadpool(store.set_city, viewer, agency_id, body.city, body.expected_revision)
+
+
+@router.patch("/{agency_id}/profile", response_model=AgencyView)
+async def change_profile(agency_id: AgencyId, body: AgencyProfileChange, viewer: Writer):
+    """Super Admin only (checked in the store): name, contact person, email, phone and city. Wallet, bookings, users and
+    sub-agencies are untouched. Each changed field is audited with its old and new value."""
+    return await run_in_threadpool(store.change_profile, viewer, agency_id, body)
 
 
 @router.get("/{agency_id}/users", response_model=list[AgencyUser])

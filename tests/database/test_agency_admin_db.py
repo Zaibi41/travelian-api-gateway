@@ -105,3 +105,41 @@ def test_who_may_manage_agencies(agencies, role, read, write):
     app.dependency_overrides[require_authenticated_user] = lambda: who
     assert http.get("/v1/admin/agencies/list").status_code == read
     assert http.post("/v1/admin/agencies", json={**AGENCY, "agency_name": f"A{role}"}).status_code == write
+
+
+def test_super_admin_edits_agency_profile(agencies):
+    http, connection = agencies
+    agency = http.post("/v1/admin/agencies", json=AGENCY).json()
+    other = http.post("/v1/admin/agencies", json={**AGENCY, "agency_name": "Other", "contact_email": "o@other.pk",
+                                                  "contact_phone": "+923009999999"}).json()
+    url = f"/v1/admin/agencies/{agency['agency_id']}/profile"
+    edit = {"agency_name": "Al Haider Group", "contact_name": "Sana Haider", "contact_email": "sana@alhaider.pk",
+            "contact_phone": "+923331112222", "city": "Karachi", "expected_revision": agency["revision"]}
+    # An Admin (not Super Admin) is refused by the API.
+    assert http.patch(url, json=edit).status_code == 403
+    superadmin, _ = person(connection, "ag-super", 3)
+    app.dependency_overrides[require_authenticated_user] = lambda: superadmin
+    # Bad formats, and email, phone or name already used by another account.
+    assert http.patch(url, json={**edit, "contact_email": "nope"}).status_code == 422
+    assert http.patch(url, json={**edit, "contact_phone": "0333"}).status_code == 422
+    assert http.patch(url, json={**edit, "contact_email": "O@Other.pk"}).status_code == 409
+    assert http.patch(url, json={**edit, "contact_phone": "+923009999999"}).status_code == 409
+    assert http.patch(url, json={**edit, "agency_name": "other"}).status_code == 409
+    person(connection, "someone", 1, "taken@elsewhere.pk")
+    assert http.patch(url, json={**edit, "contact_email": "taken@elsewhere.pk"}).status_code == 409
+    done = http.patch(url, json=edit)
+    assert done.status_code == 200
+    saved = done.json()
+    assert (saved["agency_name"], saved["contact_name"], saved["contact_email"], saved["contact_phone"], saved["city"]) == (
+        "Al Haider Group", "Sana Haider", "sana@alhaider.pk", "+923331112222", "Karachi")
+    assert saved["revision"] == agency["revision"] + 1 and saved["wallet_balance_minor"] == 0
+    assert http.get(url).json()["agency_name"] == "Al Haider Group"
+    assert "Al Haider Group" in [a["agency_name"] for a in http.get("/v1/admin/agencies/list").json()]
+    assert http.patch(url, json=edit).status_code == 409  # stale revision
+    unchanged = http.patch(url, json={**edit, "expected_revision": saved["revision"]}).json()
+    assert unchanged["revision"] == saved["revision"]
+    rows = connection.execute(text("SELECT actor_role, before, after FROM finance_audit_log WHERE action='agency_updated'"
+                                   " AND entity_id=:id ORDER BY id"), {"id": agency["agency_id"]}).all()
+    assert len(rows) == 5 and {r[0] for r in rows} == {"super_admin"}
+    assert {"name": "Al Haider Travel & Tours"} in [r[1] for r in rows] and {"contact_phone": "+923331112222"} in [r[2] for r in rows]
+    assert other["agency_name"] == http.get(f"/v1/admin/agencies/{other['agency_id']}/profile").json()["agency_name"]
