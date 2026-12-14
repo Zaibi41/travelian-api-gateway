@@ -41,6 +41,24 @@ SOURCE_TYPES = {"direct": "own_airline_id", "api": "b2b_partner", "b2b": "b2b_pa
 MAX_PASSENGERS = 30
 
 
+def split_total(total_minor: int, count: int) -> list[int]:
+    """Issue 314 (Total for PNR): a total split equally across the passengers in whole rupees; what is left over (the
+    rounding difference, and any paisa) goes to Passenger 1, so the shares add up to the total exactly.
+    Rs 155,000 for 3: Rs 51,668, 51,666, 51,666."""
+    if count <= 0:
+        return []
+    share = total_minor // 100 // count * 100
+    return [total_minor - share * (count - 1)] + [share] * (count - 1)
+
+
+def is_split_total(passengers) -> bool:
+    """The passengers' amounts are a Total for PNR split (issue 314): shown again as the two totals when the entry is edited."""
+    if len(passengers) < 2:
+        return False
+    return ([p.cost_minor for p in passengers] == split_total(sum(p.cost_minor for p in passengers), len(passengers))
+            and [p.sale_minor for p in passengers] == split_total(sum(p.sale_minor for p in passengers), len(passengers)))
+
+
 class Passenger(NamedTuple):
     name: str
     ticket_number: str | None
