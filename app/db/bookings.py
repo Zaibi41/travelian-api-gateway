@@ -114,6 +114,13 @@ def list_agency_dashboard_bookings(agency_id: str) -> list[BookingRow]:
     return [_row(row) for row in rows]
 
 
+def stamp_agency(reference: str, agency_id: str) -> None:
+    """Record which agency a booking was made for (set once, from the verified caller; never from the request)."""
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("UPDATE bookings SET agency_id = :agency WHERE reference = :ref AND agency_id IS NULL"),
+                           {"agency": agency_id, "ref": reference})
+
+
 def list_dashboard_bookings() -> list[BookingRow]:
     try:
         # agencies.application_engine is resolved at call time (tests patch it).

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
+from app.core.agency_user import require_booking_user
 from app.core.field_visibility import BackOfficeUser, require_back_office, require_search_viewer
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightSearchView, HoldRequest, HoldView, RepriceRequest, RepriceView
@@ -65,7 +66,7 @@ async def reprice_flights(request: RepriceRequest, viewer: Viewer) -> RepriceVie
     responses={409: {"description": "Booking turned off, price changed, or no selling price."}, 404: {"description": "Quote expired."},
                422: {"description": "Passengers don't match."}, 502: {"description": "Supplier failed; nothing saved."}},
 )
-async def hold_flight(request: HoldRequest, viewer: Annotated[BackOfficeUser, Depends(require_back_office)]) -> HoldView:
+async def hold_flight(request: HoldRequest, viewer: Annotated[BackOfficeUser, Depends(require_booking_user)]) -> HoldView:
     """Hold only (no ticketing, no payment), when booking is turned on."""
     try:
         return await flight_holds.hold(request, viewer)
@@ -81,7 +82,7 @@ async def hold_flight(request: HoldRequest, viewer: Annotated[BackOfficeUser, De
     "/flights/requests", response_model=flight_requests.RequestView, status_code=201,
     responses={404: {"description": "Quote expired."}, 422: {"description": "Passengers don't match."}},
 )
-async def request_flight(request: HoldRequest, viewer: Annotated[BackOfficeUser, Depends(require_back_office)]):
+async def request_flight(request: HoldRequest, viewer: Annotated[BackOfficeUser, Depends(require_booking_user)]):
     """Request to book (restricted airlines, D32): saved for staff to arrange; never a supplier hold or booking call."""
     try:
         return await flight_requests.create(request, viewer)

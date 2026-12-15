@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from app.core.agency_user import AgencyViewer
 from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser
 from app.db import supplier_bookings
 from app.schemas.live_flights import FlightMoney, HoldRequest
@@ -30,8 +31,8 @@ class RequestView(BaseModel):
 
 async def create(request: HoldRequest, viewer: BackOfficeUser, channel: str = "staff") -> RequestView:
     HoldError = flight_holds.HoldError
-    if channel == "staff" and viewer.role not in BACK_OFFICE_ROLES:
-        raise HoldError(403, "Only back-office users can send booking requests here.", code="not_allowed")
+    if channel == "staff" and viewer.role not in BACK_OFFICE_ROLES and not isinstance(viewer, AgencyViewer):
+        raise HoldError(403, "Only back-office and agency users can send booking requests here.", code="not_allowed")
     quote = live_flights.get_quote(request.quote_id, viewer.user_id)
     if quote is None:
         raise HoldError(404, "The revalidated fare has expired. Revalidate again.", code="quote_expired")

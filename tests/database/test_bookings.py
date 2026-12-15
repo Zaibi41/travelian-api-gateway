@@ -84,3 +84,14 @@ def test_agency_dashboard_reads_only_that_agencys_bookings(database):
     connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-a', agency_id = 'agency-b' WHERE reference = :r"), {"r": stamped_b["reference"]})
     assert {r.booking_id for r in list_agency_dashboard_bookings("agency-a")} == {made_by_a["reference"], stamped_a["reference"]}
     assert {r.booking_id for r in list_agency_dashboard_bookings("agency-b")} == {other["reference"], stamped_b["reference"]}
+
+
+def test_stamp_agency_sets_the_agency_once(database):
+    from app.db.bookings import stamp_agency
+
+    connection, _, _ = database
+    connection.execute(sa.text("INSERT INTO agencies (id, name) VALUES ('ag-s1', 'S1'), ('ag-s2', 'S2')"))
+    stored = insert(connection)
+    stamp_agency(stored["reference"], "ag-s1")
+    stamp_agency(stored["reference"], "ag-s2")   # never re-assigned
+    assert connection.execute(sa.text("SELECT agency_id FROM bookings WHERE reference = :r"), {"r": stored["reference"]}).scalar_one() == "ag-s1"
