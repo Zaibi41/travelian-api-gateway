@@ -20621,6 +20621,43 @@
         "title": "SooperfareOperationInfo",
         "type": "object"
       },
+      "StaffInvite": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "name"
+        ],
+        "title": "StaffInvite",
+        "type": "object"
+      },
+      "StaffStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "title": "StaffStatus",
+        "type": "object"
+      },
       "StatementColumns": {
         "properties": {
           "amount": {
@@ -42036,6 +42073,203 @@
         "summary": "Set Logo",
         "tags": [
           "agency logo"
+        ]
+      }
+    },
+    "/v1/agency/staff": {
+      "get": {
+        "operationId": "agency_staff_v1_agency_staff_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyUser"
+                  },
+                  "title": "Response Agency Staff V1 Agency Staff Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the agency owner can manage staff."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Staff",
+        "tags": [
+          "agency staff"
+        ]
+      },
+      "post": {
+        "description": "Add an Agency Staff member: they get an emailed temporary password.",
+        "operationId": "add_staff_v1_agency_staff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyUser"
+                  },
+                  "title": "Response Add Staff V1 Agency Staff Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the agency owner can manage staff."
+          },
+          "409": {
+            "description": "This email can't be added."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Staff",
+        "tags": [
+          "agency staff"
+        ]
+      }
+    },
+    "/v1/agency/staff/{user_id}/reset-password": {
+      "post": {
+        "operationId": "staff_reset_password_v1_agency_staff__user_id__reset_password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the agency owner can manage staff."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Staff Reset Password",
+        "tags": [
+          "agency staff"
+        ]
+      }
+    },
+    "/v1/agency/staff/{user_id}/status": {
+      "patch": {
+        "operationId": "staff_status_v1_agency_staff__user_id__status_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffStatus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyUser"
+                  },
+                  "title": "Response Staff Status V1 Agency Staff  User Id  Status Patch",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the agency owner can manage staff."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Staff Status",
+        "tags": [
+          "agency staff"
         ]
       }
     },
