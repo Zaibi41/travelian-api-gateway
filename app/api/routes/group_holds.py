@@ -10,6 +10,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path
 from fastapi.responses import JSONResponse
 
+from starlette.concurrency import run_in_threadpool
+
+from app.core.agency_user import BookingViewer, agency_id_of
 from app.core.field_visibility import BackOfficeUser, require_back_office
 from app.schemas.group_holds import GroupHoldRequest, GroupHoldView, GroupIssueRequest, GroupIssueResult, GroupPriceCheck, GroupTicketsRequest
 from app.services import group_holds
@@ -22,6 +25,18 @@ router = APIRouter(
 )
 Staff = Annotated[BackOfficeUser, Depends(require_back_office)]
 Reference = Annotated[str, Path(max_length=64)]
+
+
+async def _own(viewer: BackOfficeUser, booking_id: str) -> JSONResponse | None:
+    """An agency user reaches only its own agency's bookings; any other booking reads as not found."""
+    agency_id = agency_id_of(viewer)
+    if agency_id is None:
+        return None
+    from app.db import bookings as booking_store
+
+    if await run_in_threadpool(booking_store.agency_owns, booking_id, agency_id):
+        return None
+    return JSONResponse({"detail": "Group booking not found.", "code": "not_found"}, status_code=404)
 
 
 def _error(error: group_holds.GroupHoldError) -> JSONResponse:
@@ -37,7 +52,7 @@ def _error(error: group_holds.GroupHoldError) -> JSONResponse:
                422: {"description": "Adults only; passengers must match the adults searched."},
                502: {"description": "The supplier didn't confirm the hold."}},
 )
-async def hold_group_seats(request: GroupHoldRequest, viewer: Staff):
+async def hold_group_seats(request: GroupHoldRequest, viewer: BookingViewer):
     """Hold the seats with the supplier (never retried). The answer carries the price per adult and total."""
     try:
         return await group_holds.hold(request, viewer)
@@ -46,8 +61,10 @@ async def hold_group_seats(request: GroupHoldRequest, viewer: Staff):
 
 
 @router.get("/{booking_id}", response_model=GroupHoldView, response_model_exclude_none=True)
-async def group_hold(booking_id: Reference, viewer: Staff):
+async def group_hold(booking_id: Reference, viewer: BookingViewer):
     """The hold with its countdown, price, payments and masked travelers. A hold past its time limit reads as expired."""
+    if (refused := await _own(viewer, booking_id)) is not None:
+        return refused
     try:
         return await group_holds.read(booking_id, viewer)
     except group_holds.GroupHoldError as error:
@@ -56,8 +73,10 @@ async def group_hold(booking_id: Reference, viewer: Staff):
 
 @router.post("/{booking_id}/price-check", response_model=GroupPriceCheck,
              responses={409: {"description": "Not on hold or expired."}, 502: {"description": "The supplier couldn't be asked."}})
-async def check_group_price(booking_id: Reference, viewer: Staff):
+async def check_group_price(booking_id: Reference, viewer: BookingViewer):
     """Ask the supplier for the current price (read-only). Nothing changes."""
+    if (refused := await _own(viewer, booking_id)) is not None:
+        return refused
     try:
         return await group_holds.price_check(booking_id, viewer)
     except group_holds.GroupHoldError as error:
@@ -76,8 +95,10 @@ async def accept_held_price(booking_id: Reference, viewer: Staff):
 
 @router.post("/{booking_id}/release", response_model=GroupHoldView, response_model_exclude_none=True,
              responses={409: {"description": "Not on hold, expired, or being issued."}, 502: {"description": "The supplier didn't confirm."}})
-async def release_group_hold(booking_id: Reference, viewer: Staff):
+async def release_group_hold(booking_id: Reference, viewer: BookingViewer):
     """Release the seats at the supplier, then mark the booking released (logged)."""
+    if (refused := await _own(viewer, booking_id)) is not None:
+        return refused
     try:
         return await group_holds.release(booking_id, viewer)
     except group_holds.GroupHoldError as error:

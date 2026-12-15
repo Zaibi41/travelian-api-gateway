@@ -28,6 +28,7 @@ from typing import Any, Iterable, Iterator
 
 from starlette.concurrency import run_in_threadpool
 
+from app.core.agency_user import AgencyViewer
 from app.core.field_visibility import BACK_OFFICE_ROLES
 from app.db import duplicate_bookings as store
 
@@ -151,7 +152,9 @@ def _route(journey: Journey) -> str:
 # ---------- who may be refused by which booking ----------
 
 def is_website(viewer: Any) -> bool:
-    return getattr(viewer, "role", None) == WEBSITE_ROLE
+    """The website's guest, or an agency user: neither may learn from a refusal or a warning that another booking exists (it could
+    belong to another tenant), so both are never refused or warned; a match is flagged for staff in the background."""
+    return getattr(viewer, "role", None) == WEBSITE_ROLE or isinstance(viewer, AgencyViewer)
 
 
 def paid_or_confirmed(row: store.ExistingTraveler) -> bool:

@@ -40,3 +40,14 @@ def test_customers_and_unknown_roles_are_still_refused():
 def test_agency_id_is_only_set_for_agency_viewers():
     assert agency_id_of(BackOfficeUser("u3", "staff", NONE)) is None
     assert agency_id_of(AgencyViewer("u1", "agency_staff", NONE, frozenset(), agency_id="ag-9")) == "ag-9"
+
+
+def test_an_agency_is_treated_like_the_website_by_the_double_booking_check():
+    # Neither may learn from a refusal or a warning that another (possibly another tenant's) booking exists.
+    from app.services import duplicate_bookings
+
+    agency = AgencyViewer("u1", "agency_owner", NONE, frozenset(), agency_id="ag-1")
+    assert duplicate_bookings.is_website(agency) is True
+    assert duplicate_bookings.is_website(BackOfficeUser("s1", "staff", NONE)) is False
+    assert duplicate_bookings.warnings_for(["anything"], agency) == []
+    assert duplicate_bookings.decide([], set(), [], agency) == []

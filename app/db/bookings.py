@@ -114,6 +114,12 @@ def list_agency_dashboard_bookings(agency_id: str) -> list[BookingRow]:
     return [_row(row) for row in rows]
 
 
+def agency_owns(reference: str, agency_id: str) -> bool:
+    """The booking belongs to this agency (same rule as the agency lists: stamped with it, or made by one of its users)."""
+    with agencies.application_engine().begin() as connection:
+        return connection.execute(text("SELECT 1 FROM bookings b WHERE b.reference = :ref" + _AGENCY_SCOPE), {"ref": reference, "agency_id": agency_id}).first() is not None
+
+
 def stamp_agency(reference: str, agency_id: str) -> None:
     """Record which agency a booking was made for (set once, from the verified caller; never from the request)."""
     with agencies.application_engine().begin() as connection:
