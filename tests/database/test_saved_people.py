@@ -51,6 +51,7 @@ def api(viewer=ADMIN):
     app = FastAPI()
     app.include_router(routes.router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: viewer
+    app.dependency_overrides[routes.require_people_user] = lambda: viewer
     return TestClient(app)
 
 
@@ -97,6 +98,7 @@ def test_agency_and_customer_roles_get_403():
     def deny():
         raise HTTPException(403, "Back-office access denied.")
     app.dependency_overrides[require_back_office] = deny
+    app.dependency_overrides[routes.require_people_user] = deny
     assert TestClient(app).get("/v1/admin/customers", params={"q": "test"}).status_code == 403
 
 
@@ -379,6 +381,7 @@ def test_identity_values_together_with_traveler_id_are_refused(db):
     app = FastAPI()
     app.include_router(live_router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: ADMIN
+    app.dependency_overrides[routes.require_people_user] = lambda: ADMIN
     quote()
     with patch.object(settings, "southair_booking_enabled", True):
         response = TestClient(app).post("/v1/live-ticketing/flights/bookings", json={
@@ -459,6 +462,7 @@ def booking_api(viewer=ADMIN):
     app = FastAPI()
     app.include_router(routes.booking_router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: viewer
+    app.dependency_overrides[routes.require_people_user] = lambda: viewer
     return TestClient(app)
 
 
@@ -655,6 +659,7 @@ def typeahead(path, q, viewer=ADMIN):
     app.include_router(routes.router, prefix="/v1")
     app.include_router(travelers_router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: viewer
+    app.dependency_overrides[routes.require_people_user] = lambda: viewer
     return TestClient(app).get(f"/v1/admin/{path}/search", params={"q": q})
 
 
@@ -704,6 +709,7 @@ def test_search_is_back_office_only(db):
     app.include_router(routes.router, prefix="/v1")
     app.include_router(travelers_router, prefix="/v1")
     app.dependency_overrides[dependency] = refuse
+    app.dependency_overrides[routes.require_people_user] = refuse
     client = TestClient(app)
     assert client.get("/v1/admin/customers/search", params={"q": "usm"}).status_code == 403
     assert client.get("/v1/admin/travelers/search", params={"q": "usm"}).status_code == 403
@@ -729,3 +735,25 @@ def test_a_website_booking_saves_its_customer_with_no_staff_actor_and_a_repeat_b
     assert linked == 2
     actors = connection.execute(text("SELECT DISTINCT created_by_user_id FROM saved_people WHERE first_name = 'Web'")).scalars().all()
     assert actors == [None]
+
+
+# ---------- an agency owner works in their own agency's scope only ----------
+
+def test_agency_owner_sees_and_saves_only_their_own_agencys_people(db):
+    from app.api.routes.saved_people import AgencyPeopleViewer
+    from app.core.field_visibility import MANAGE_PEOPLE
+
+    own = AgencyPeopleViewer(ACTOR, "agency_owner", NONE, frozenset({MANAGE_PEOPLE}), agency_id="ag-1")
+    person(owner=None, first="Travelian", last="Own", dob=date(1970, 1, 1))
+    person(owner="ag-2", first="Other", last="Agency", dob=date(1971, 1, 1))
+    client = api(own)
+    created = client.post("/v1/admin/customers", json={"title": "MR", "first_name": "Mine", "last_name": "Customer", "date_of_birth": "1990-01-31"})
+    assert created.status_code == 201
+    names = {r["first_name"] for r in client.get("/v1/admin/customers").json()["results"]}
+    assert names == {"Mine"}
+    assert client.get("/v1/admin/customers").json()["can_manage"] is True
+    assert client.get("/v1/admin/customers").json()["can_merge"] is False
+    other_id = store.recent("ag-2", 5)[0].id
+    assert client.get(f"/v1/admin/customers/{other_id}").status_code == 404
+    assert [p.first_name for p in store.recent("ag-1", 5)] == ["Mine"]
+    assert {p.first_name for p in store.recent(None, 5)} == {"Travelian"}
