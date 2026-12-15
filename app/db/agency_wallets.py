@@ -210,3 +210,28 @@ def pay_booking(agency_id: str, reference: str, user_id: str) -> tuple[int, int,
             "amount_minor": due, "currency": "PKR", "method": "wallet", "received_into": "Agency wallet",
             "payer_reference": f"WALLET-{reference}", "payment_status": status})
         return due, balance - due, status
+
+
+def refund_if_wallet_paid(reference: str) -> int:
+    """A booking paid from an agency wallet that then couldn't be made: put what was taken back, once (safe to call again; does
+    nothing for a booking that wasn't paid from a wallet). Returns the amount returned (0 when nothing was due back)."""
+    from app.db.supplier_bookings import _event
+
+    with agencies.application_engine().begin() as connection:
+        if not available(connection):
+            return 0
+        booking = connection.execute(text("SELECT id, agency_id FROM bookings WHERE reference = :r FOR UPDATE"), {"r": reference}).mappings().one_or_none()
+        if booking is None or booking["agency_id"] is None:
+            return 0
+        connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{booking['agency_id']}"})
+        taken = connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments WHERE booking_id = :b AND method = 'wallet'"), {"b": booking["id"]})
+        if not taken or connection.scalar(text("SELECT 1 FROM agency_wallet_entries WHERE agency_id = :a AND reference = :ref"),
+                                          {"a": booking["agency_id"], "ref": f"REFUND-{reference}"}):
+            return 0
+        connection.execute(text(
+            "INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reference, reason, account_id, occurred_at, created_by_user_id)"
+            " VALUES (:id, :a, 'adjustment', :m, :ref, :why, NULL, now(), NULL)"),
+            {"id": str(uuid.uuid4()), "a": booking["agency_id"], "m": int(taken), "ref": f"REFUND-{reference}",
+             "why": f"Returned: booking {reference} could not be confirmed."})
+        _event(connection, booking["id"], None, "wallet_refunded", {"amount_minor": int(taken), "reference": f"REFUND-{reference}"})
+        return int(taken)
