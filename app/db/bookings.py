@@ -97,6 +97,23 @@ def _row(row) -> BookingRow:
     )
 
 
+_AGENCY_SCOPE = """ AND (b.agency_id = :agency_id OR b.created_by_user_id IN (
+           SELECT user_id FROM agency_cognito_assignments WHERE agency_id = :agency_id))"""
+
+
+def list_agency_dashboard_bookings(agency_id: str) -> list[BookingRow]:
+    """One agency's bookings: made by any user assigned to it, or stamped with its agency_id."""
+    try:
+        with agencies.application_engine().begin() as connection:
+            rows = connection.execute(text(_SELECT.text + _AGENCY_SCOPE), {"agency_id": agency_id}).mappings().all()
+    except HTTPException:
+        raise BookingsUnavailable() from None
+    except SQLAlchemyError as error:
+        logger.warning("Agency bookings read failed: %s", _error_type(error))
+        raise BookingsUnavailable() from None
+    return [_row(row) for row in rows]
+
+
 def list_dashboard_bookings() -> list[BookingRow]:
     try:
         # agencies.application_engine is resolved at call time (tests patch it).

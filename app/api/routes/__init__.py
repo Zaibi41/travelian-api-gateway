@@ -5,6 +5,7 @@ from app.core.modules import module_guard
 from app.api.routes.admin_announcements import router as admin_announcements_router
 from app.api.routes.admin_bookings import router as admin_bookings_router
 from app.api.routes.admin_dashboard import router as admin_dashboard_router
+from app.api.routes.agency_dashboard import router as agency_dashboard_router
 from app.api.routes.admin_notifications import router as admin_notifications_router
 from app.api.routes.admin_uploads import router as admin_uploads_router
 from app.api.routes.admin_users import router as admin_users_router
@@ -71,6 +72,7 @@ router.include_router(integration_group_ticketing_router)
 router.include_router(admin_users_router)
 
 router.include_router(admin_dashboard_router)
+router.include_router(agency_dashboard_router)
 
 router.include_router(admin_bookings_router)
 router.include_router(flight_operations_router)
