@@ -16,9 +16,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from app.api.routes.admin_dashboard import Viewer, _read_bookings
+from dataclasses import dataclass
+
+from fastapi import Depends
+
+from app.api.routes.admin_dashboard import Viewer as BackOfficeOnly, _read_bookings
 from app.core import pii
-from app.core.field_visibility import MANAGE_PEOPLE, MERGE_PEOPLE, BackOfficeUser
+from app.core.authentication import AuthenticatedUser, require_authenticated_user
+from app.core.field_visibility import MANAGE_PEOPLE, MERGE_PEOPLE, NONE, BackOfficeUser, _back_office_user
 from app.db import saved_people as store
 from app.db.bookings import BookingRow
 from app.services import admin_bookings as bookings_service
@@ -36,9 +41,62 @@ logger = logging.getLogger(__name__)
 PersonId = Annotated[str, Path(min_length=8, max_length=36)]
 
 
+@dataclass(frozen=True)
+class AgencyPeopleViewer(BackOfficeUser):
+    """An active agency owner or agency staff member: works only in their own agency's scope."""
+
+    agency_id: str | None = None
+
+
+AGENCY_PEOPLE_ROLES = ("agency_owner", "agency_staff")
+
+
+def _people_viewer(identity: AuthenticatedUser) -> BackOfficeUser:
+    from sqlalchemy import text
+
+    from app.db.agencies import transaction
+    from app.db.users import ensure_user
+
+    with transaction() as connection:
+        profile = ensure_user(connection, identity)
+        agency_id = None
+        if profile.role in AGENCY_PEOPLE_ROLES:
+            agency_id = connection.execute(
+                text("SELECT a.id FROM agency_cognito_assignments x JOIN agencies a ON a.id = x.agency_id "
+                     "WHERE x.user_id = :user_id AND a.status = 'active'"), {"user_id": profile.id},
+            ).scalar_one_or_none()
+    if profile.role in AGENCY_PEOPLE_ROLES:
+        if agency_id is None:
+            raise HTTPException(403, "Customers access denied.")
+        # Module access (Users > Roles) still decides view or edit per role; agency roles never see supplier fields.
+        actions = frozenset({MANAGE_PEOPLE} | ({MERGE_PEOPLE} if profile.role == "agency_owner" else set()))
+        return AgencyPeopleViewer(user_id=profile.id, role=profile.role, visibility=NONE, actions=actions, agency_id=str(agency_id))
+    return _back_office_user(identity)
+
+
+async def require_people_user(user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)]) -> BackOfficeUser:
+    return await run_in_threadpool(_people_viewer, user)
+
+
+Viewer = Annotated[BackOfficeUser, Depends(require_people_user)]
+
+
 def owner_of(viewer: BackOfficeUser) -> str | None:
-    """Back-office users work in Travelian's own scope (owner None)."""
-    return None
+    """Back-office users work in Travelian's own scope (owner None); agency users in their agency's."""
+    return getattr(viewer, "agency_id", None)
+
+
+def _bookings_for(viewer: BackOfficeUser):
+    agency_id = getattr(viewer, "agency_id", None)
+    if agency_id is None:
+        return _read_bookings()
+    from app.db import bookings as booking_store
+    from app.db.bookings import BookingsUnavailable
+
+    try:
+        return booking_store.list_agency_dashboard_bookings(agency_id)
+    except BookingsUnavailable:
+        raise HTTPException(503, "Dashboard booking data is not available.") from None
 
 
 def documents(person: store.Person, today: date | None = None) -> list[SavedDocument]:
@@ -101,7 +159,7 @@ async def _detail(viewer: BackOfficeUser, person_id: str) -> SavedPersonDetail:
     rows = None
     if bookings:
         try:
-            rows = await run_in_threadpool(_read_bookings)
+            rows = await run_in_threadpool(_bookings_for, viewer)
         except HTTPException:
             logger.warning("Bookings read failed for a saved person's history")
     return detail(person, bookings, viewer, rows)
@@ -265,7 +323,7 @@ def _validate_booking_copy(values: dict, document: store.DocumentInput | None) -
     responses={409: {"description": "already_linked, document_belongs_to_another_person or person_merged."},
                422: {"description": "person_required (add_to_existing without person_id) or booking_values_invalid."}},
 )
-async def resolve_booking_person(viewer: Viewer, body: DuplicateChoice, role: BookingPersonRole,
+async def resolve_booking_person(viewer: BackOfficeOnly, body: DuplicateChoice, role: BookingPersonRole,
                                  booking_id: Annotated[str, Path(max_length=64)], position: Annotated[int, Path(ge=0, le=8)],
                                  response: Response):
     """Resolve a hold's needs_choice. The values come from the booking's own customer or traveler row (the
