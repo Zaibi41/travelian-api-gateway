@@ -7,6 +7,9 @@ from sqlalchemy import text
 from app.db import agencies
 
 MAX_BYTES = 512 * 1024
+#: A small file can decode to a huge image when the ticket is drawn; refuse by dimensions before anything is decoded.
+MAX_SIDE = 2000
+MAX_PIXELS = 4_000_000
 PNG = b"\x89PNG\r\n\x1a\n"
 JPEG = b"\xff\xd8\xff"
 
@@ -38,8 +41,17 @@ def check(data: bytes) -> str:
         from PIL import Image
         import io
 
-        with Image.open(io.BytesIO(data)) as image:
-            image.verify()
+        previous, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, MAX_PIXELS
+        try:
+            with Image.open(io.BytesIO(data)) as image:  # reads the header only
+                width, height = image.size
+                if width < 1 or height < 1 or width > MAX_SIDE or height > MAX_SIDE or width * height > MAX_PIXELS:
+                    raise LogoRefused(422, f"The logo is too large in pixels. Use an image up to {MAX_SIDE} px on each side.")
+                image.verify()
+        finally:
+            Image.MAX_IMAGE_PIXELS = previous
+    except LogoRefused:
+        raise
     except Exception:  # noqa: BLE001
         raise LogoRefused(422, "That file isn't a readable PNG or JPEG image.") from None
     return media

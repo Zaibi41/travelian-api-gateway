@@ -83,3 +83,10 @@ def test_the_itinerary_prints_the_agency_logo_not_travelians(store, monkeypatch)
     rendered = Image.open(io.BytesIO(png.content)).convert("RGB")
     assert any(pixel == (10, 200, 10) for pixel in rendered.crop((0, 0, rendered.width, 400)).getdata())
     assert api.get("/v1/agency/bookings/NOPE/itinerary.pdf").status_code == 404
+
+
+def test_a_small_file_with_huge_dimensions_is_refused(store):
+    api = client()
+    assert api.put("/v1/agency/logo", content=image(size=(2001, 10))).status_code == 422
+    assert api.put("/v1/agency/logo", content=image(size=(2000, 2000), color=(0, 0, 0))).status_code in (204, 413)  # 4M px is the limit
+    assert api.put("/v1/agency/logo", content=image(size=(2000, 2001))).status_code == 422
