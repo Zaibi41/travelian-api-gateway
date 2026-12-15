@@ -6,9 +6,11 @@ issue tickets, supplier cancel). Search by booking ID or PNR uses `q`.
 """
 
 import logging
-from typing import Annotated
+import re
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi.responses import Response
 from pydantic import create_model
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,10 +19,11 @@ from app.api.routes.admin_dashboard import _now
 from app.api.routes.agency_dashboard import Viewer, _read_bookings
 from app.core.config import settings
 from app.core.field_visibility import NONE
-from app.db import booking_people
+from app.db import agency_logos, booking_people
 from app.schemas.admin_bookings import BookingDetail, BookingList, BookingStatus, Card, DateType, IssuanceStatus, PaymentStatus, Product
 from app.schemas.admin_dashboard import Period
 from app.services import admin_bookings as service
+from app.services import itinerary_pdf as itinerary_pdf_service
 
 logger = logging.getLogger(__name__)
 
@@ -82,3 +85,41 @@ async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(
         people = None
     detail = service.build_detail(booking, NONE, people, today=_now().date(), can_record_payments=False, can_issue_tickets=False)
     return AgencyBookingDetail(**{name: getattr(detail, name) for name in AGENCY_DETAIL_FIELDS})
+
+
+@router.get(
+    "/{booking_id}/itinerary.pdf", response_class=Response,
+    responses={200: {"content": {"application/pdf": {}, "image/png": {}}}, 404: {"description": "No such booking in this agency."},
+               409: {"description": "A group booking that isn't Ticketed yet."}},
+)
+async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)],
+                           format: Literal["pdf", "png"] = "pdf", fare: bool = True):
+    """The booking's itinerary / e-ticket, printed with the agency's own logo (Travelian's when none is set). Same document and
+    rules as the admin one: never a supplier name, cost or profit."""
+    from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
+
+    bookings = await run_in_threadpool(_read_bookings, viewer)
+    booking = service.find_booking(bookings, booking_id)
+    if booking is None or not service.visible_to(booking, NONE):
+        raise HTTPException(404, "Booking not found.")
+    try:
+        people = await run_in_threadpool(booking_people.read, booking_id)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Booking details are not available.") from None
+    paid = sum(payment.amount_minor for payment in people.payments) if people else 0
+    pnr = service.visible_pnr(booking, NONE)
+    if booking.product == "group":
+        if ticketing_status(booking.status, booking.ticket_status, booking.final_pnr, paid >= (booking.total_minor or 0)) != "ticketed":
+            raise HTTPException(409, ITINERARY_NOT_YET)
+        pnr = booking.final_pnr
+    document = itinerary_pdf_service.document_for(booking, people, pnr=pnr, show_fare=fare)
+    logo = await run_in_threadpool(agency_logos.get, viewer.agency_id)
+    if logo is not None:
+        document.logo = logo[1]
+    content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
+    media, filename = "application/pdf", f"{safe}{'' if fare else '-no-fare'}.pdf"
+    if format == "png":
+        content = await run_in_threadpool(itinerary_pdf_service.to_png, content)
+        media, filename = "image/png", f"{safe}-itinerary{'' if fare else '-no-fare'}.png"
+    return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})

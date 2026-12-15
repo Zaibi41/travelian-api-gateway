@@ -172,6 +172,20 @@ def _image(path: Path, height: float, align: str = "LEFT") -> Image:
     return image
 
 
+def _agency_logo(data: bytes, height: float, max_width: float = 60 * mm):
+    """The agency's own logo at `height` (narrower if it is very wide); None when the bytes can't be read as an image."""
+    try:
+        width_px, height_px = ImageReader(io.BytesIO(data)).getSize()
+        width = height * width_px / height_px
+        if width > max_width:
+            width, height = max_width, max_width * height_px / width_px
+        image = Image(io.BytesIO(data), width=width, height=height)
+    except Exception:  # noqa: BLE001 - a bad logo never stops a ticket: Travelian's prints instead
+        return None
+    image.hAlign = "LEFT"
+    return image
+
+
 def _airline_logo(code: str | None, name: str | None, height: float):
     """The airline's logo from the website's shared manifest (gateway#62), else its IATA code as a badge, never an empty
     box; None only when neither the logo nor the code is known (the airline name is printed beside it anyway)."""
@@ -236,6 +250,7 @@ class Itinerary:
     fare_note: str | None = None  # shown next to the fare, e.g. "Non-refundable · Non-changeable" (group bookings that carry it)
     show_fare: bool = True  # False (issue #18): a print without fare: no FARE column, no Total / Paid / Due
     card_fee_minor: int = 0  # card fee paid on top of the fare (travelian#74); printed under Paid when not 0
+    logo: bytes | None = None  # an agency's own logo (PNG or JPEG) printed in place of Travelian's; None: Travelian's
 
     @property
     def state(self) -> str:
@@ -262,7 +277,8 @@ def _section(title: str, width: float) -> KeepTogether:
 
 
 def _header(doc: Itinerary, width: float) -> Table:
-    logo = _image(ASSETS / "travelian-logo.png", 15 * mm)
+    logo = _agency_logo(doc.logo, 15 * mm) if doc.logo else None
+    logo = logo or _image(ASSETS / "travelian-logo.png", 15 * mm)
     title = "E-TICKET & ITINERARY" if doc.state == "issued" else "BOOKING ITINERARY"
     right = [_p(title, size=13, bold=True, color=NAVY, align=TA_RIGHT), Spacer(1, 2),
              _p(f"Booking reference  {doc.reference}", size=9.5, bold=True, align=TA_RIGHT)]
