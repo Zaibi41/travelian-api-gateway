@@ -50,7 +50,8 @@ def _agency_viewer(identity: AuthenticatedUser) -> AgencyViewer:
         if profile.role not in AGENCY_ROLES:
             raise HTTPException(403, "Agency dashboard access denied.")
         agency_id = connection.execute(
-            text("SELECT agency_id FROM agency_cognito_assignments WHERE user_id = :user_id"), {"user_id": profile.id},
+            text("SELECT a.id FROM agency_cognito_assignments x JOIN agencies a ON a.id = x.agency_id "
+                 "WHERE x.user_id = :user_id AND a.status = 'active'"), {"user_id": profile.id},
         ).scalar_one_or_none()
     if agency_id is None:
         raise HTTPException(403, "Agency dashboard access denied.")

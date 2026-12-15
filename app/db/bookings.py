@@ -97,8 +97,8 @@ def _row(row) -> BookingRow:
     )
 
 
-_AGENCY_SCOPE = """ AND (b.agency_id = :agency_id OR b.created_by_user_id IN (
-           SELECT user_id FROM agency_cognito_assignments WHERE agency_id = :agency_id))"""
+_AGENCY_SCOPE = """ AND (b.agency_id = :agency_id OR (b.agency_id IS NULL AND b.created_by_user_id IN (
+           SELECT user_id FROM agency_cognito_assignments WHERE agency_id = :agency_id)))"""
 
 
 def list_agency_dashboard_bookings(agency_id: str) -> list[BookingRow]:
