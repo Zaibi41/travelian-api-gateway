@@ -61,3 +61,24 @@ def test_reference_is_unique(database):
     with pytest.raises(sa.exc.IntegrityError):
         with connection.begin_nested():
             insert(connection, reference="TRV-SAME")
+
+
+def test_agency_dashboard_reads_only_that_agencys_bookings(database):
+    from app.db.bookings import list_agency_dashboard_bookings
+
+    connection, _, _ = database
+    role = connection.execute(sa.text("SELECT id FROM roles WHERE name = 'agency_owner'")).scalar_one()
+    for agency in ("agency-a", "agency-b"):
+        connection.execute(sa.text("INSERT INTO agencies (id, name) VALUES (:id, :id)"), {"id": agency})
+    for user, agency in (("user-a", "agency-a"), ("user-b", "agency-b")):
+        connection.execute(sa.text("INSERT INTO users (id, cognito_issuer, cognito_sub, role_id) VALUES (:id, 'https://issuer.test', :id, :role)"), {"id": user, "role": role})
+        connection.execute(sa.text("INSERT INTO agency_cognito_assignments (agency_id, issuer, subject, user_id) VALUES (:agency, 'https://issuer.test', :user, :user)"), {"agency": agency, "user": user})
+    made_by_a = insert(connection)
+    stamped_a = insert(connection)
+    other = insert(connection)
+    insert(connection)  # no agency, no creator
+    connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-a' WHERE reference = :r"), {"r": made_by_a["reference"]})
+    connection.execute(sa.text("UPDATE bookings SET agency_id = 'agency-a' WHERE reference = :r"), {"r": stamped_a["reference"]})
+    connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-b' WHERE reference = :r"), {"r": other["reference"]})
+    assert {r.booking_id for r in list_agency_dashboard_bookings("agency-a")} == {made_by_a["reference"], stamped_a["reference"]}
+    assert {r.booking_id for r in list_agency_dashboard_bookings("agency-b")} == {other["reference"]}
