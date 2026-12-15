@@ -75,3 +75,8 @@ def put(agency_id: str, data: bytes, user_id: str) -> None:
 def delete(agency_id: str) -> None:
     with agencies.application_engine().begin() as connection:
         connection.execute(text("DELETE FROM agency_logos WHERE agency_id = :a"), {"a": agency_id})
+
+
+def agency_name(agency_id: str) -> str | None:
+    with agencies.application_engine().begin() as connection:
+        return connection.scalar(text("SELECT name FROM agencies WHERE id = :a"), {"a": agency_id})
