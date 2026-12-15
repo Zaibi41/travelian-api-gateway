@@ -44,6 +44,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
+from app.db import agency_wallets
 from app.db import hotel_bookings as store
 from app.db.supplier_bookings import CustomerRecord
 from app.schemas.hotels import HotelMoney
@@ -359,6 +360,39 @@ async def staff_book(request: HotelBookRequest, viewer: BackOfficeUser, client_f
     return HotelBookingView(reference=reference, status=status, message=STATUS_MESSAGES[status])
 
 
+async def agency_book(request: HotelBookRequest, viewer, client_factory=None) -> HotelBookingView:
+    """An agency books a quoted room: its wallet is charged first (the whole price, all or nothing), the booking is stamped with
+    the agency, then it is booked at the supplier. If the supplier can't confirm it, the wallet gets the money back."""
+    from app.core.agency_user import agency_id_of
+    from app.db import bookings as booking_store
+
+    agency_id = agency_id_of(viewer)
+    quote = _checked(request, viewer)
+    if not writes_enabled(quote.supplier):
+        raise HotelBookingError(409, "Hotel booking is switched off on this server.", "booking_off")
+    balance, _ = await run_in_threadpool(agency_wallets.agency_statement, agency_id)
+    if balance < quote.price.selling_minor:
+        raise HotelBookingError(409, f"Your wallet has Rs {balance // 100:,} and this room costs Rs {quote.price.selling_minor // 100:,}. "
+                                     "Nothing was booked. Ask Travelian to add funds to your wallet.", "insufficient_wallet")
+    client = (client_factory or (hotelbeds_client if quote.supplier == "hotelbeds" else configured_client))()
+    reference = await run_in_threadpool(lambda: store.create(
+        status="held", currency="PKR", total_minor=quote.price.selling_minor, cost_minor=quote.price.cost_minor,
+        actor_user_id=viewer.user_id, channel="staff", customer=_customer(request.contact), stay=_stay(quote, request),
+        book_hash=quote.book_hash, hold_expires_at=None, audit_details={"hotel": quote.hotel.name}, is_test=_sandbox(quote.supplier),
+        provider=quote.supplier))
+    _quotes.pop(quote.id, None)
+    await run_in_threadpool(booking_store.stamp_agency, reference, agency_id)
+    try:
+        await run_in_threadpool(agency_wallets.pay_booking, agency_id, reference, viewer.user_id)
+    except agency_wallets.Refused as error:
+        # Another booking used the money first: nothing was taken and nothing is booked at the supplier.
+        await run_in_threadpool(lambda: store.set_result(reference, booking_status="cancelled", issuance_status="not_issued", supplier_status=None,
+                                                         actor=viewer.user_id, action="hotel_booking_failed", details={"error_code": error.code}))
+        raise HotelBookingError(409, error.message, error.code) from None
+    status = await book_at_supplier(reference, viewer.user_id, STAFF_STATUSES, client=client, paid=False)
+    return HotelBookingView(reference=reference, status=status, message=STATUS_MESSAGES[status])
+
+
 STATUS_MESSAGES = {
     "confirmed": "Booked. The hotel voucher is on the booking.",
     "processing": "The hotel is confirming the booking. This can take a few minutes; the booking updates by itself.",
@@ -493,6 +527,11 @@ async def _failed(reference: str, actor: str | None, code: str, paid: bool) -> s
     await run_in_threadpool(lambda: store.set_result(
         reference, booking_status="paid_not_ticketed" if paid else "cancelled", issuance_status="not_issued", supplier_status=f"error:{code}"[:32],
         actor=actor, action="hotel_booking_failed", details={"error_code": code}))
+    # An agency that paid from its wallet gets the money back (once; nothing happens for other bookings).
+    try:
+        await run_in_threadpool(agency_wallets.refund_if_wallet_paid, reference)
+    except Exception as error:  # noqa: BLE001 - the failure is still recorded; the refund is safe to run again (once)
+        logger.error("Agency wallet refund not made", extra={"reference": reference, "exception_type": type(error).__name__})
     if paid:
         stored = await run_in_threadpool(store.read, reference)
         await notifications.booking_event(

@@ -63,3 +63,21 @@ def test_another_agency_cannot_pay_it_and_an_expired_hold_takes_no_payment(datab
 def test_staff_cannot_add_booking_payment_entries_by_hand(database):
     connection, _, _ = database
     assert "booking_payment" not in wallets.KINDS
+
+
+def test_a_failed_booking_gets_the_wallet_money_back_once(database):
+    connection, _, _ = database
+    ref = setup(connection, 5_000_000, total_minor=1_000_000)
+    wallets.pay_booking("ag-w1", ref, "user-w1")
+    assert balance(connection) == 4_000_000
+    assert wallets.refund_if_wallet_paid(ref) == 1_000_000
+    assert balance(connection) == 5_000_000
+    assert wallets.refund_if_wallet_paid(ref) == 0 and balance(connection) == 5_000_000
+
+
+def test_refund_does_nothing_for_bookings_not_paid_from_a_wallet(database):
+    connection, _, _ = database
+    ref = setup(connection, 5_000_000, total_minor=1_000_000)
+    assert wallets.refund_if_wallet_paid(ref) == 0
+    plain = insert(connection)["reference"]
+    assert wallets.refund_if_wallet_paid(plain) == 0 and balance(connection) == 5_000_000

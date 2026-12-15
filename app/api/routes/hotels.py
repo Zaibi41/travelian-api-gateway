@@ -9,7 +9,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from app.core.field_visibility import BackOfficeUser, require_back_office, require_search_viewer
+from app.core.agency_user import AgencyViewer, require_booking_user
+from app.core.field_visibility import BackOfficeUser, require_search_viewer
 from app.schemas.hotels import DestinationSuggestRequest, DestinationSuggestView, HotelSearchRequest, HotelSearchView
 from app.services import hotel_bookings, hotel_search
 from app.services.hotel_bookings import HotelBookingView, HotelBookRequest, HotelPriceCheckRequest, HotelQuoteView
@@ -62,10 +63,12 @@ async def price_check(request: HotelPriceCheckRequest, viewer: Viewer):
     responses={404: {"description": "Quote expired."}, 409: {"description": "Price changed, or hotel booking is off."},
                422: {"description": "Guest names don't match the rooms."}},
 )
-async def book_hotel(request: HotelBookRequest, viewer: Annotated[BackOfficeUser, Depends(require_back_office)]):
+async def book_hotel(request: HotelBookRequest, viewer: Annotated[BackOfficeUser, Depends(require_booking_user)]):
     """Book the quoted room at the hotel supplier now, on Travelian's balance (staff). The customer pays Travelian; record
     it on the booking's Payments tab. status 'processing': the hotel is still confirming; the booking updates itself."""
     try:
+        if isinstance(viewer, AgencyViewer):
+            return await hotel_bookings.agency_book(request, viewer)  # paid from the agency's wallet
         return await hotel_bookings.staff_book(request, viewer)
     except hotel_bookings.HotelBookingError as error:
         return _error(error)
