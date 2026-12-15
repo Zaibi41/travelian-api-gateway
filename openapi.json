@@ -812,6 +812,249 @@
         "title": "AgencyApplicationResponse",
         "type": "object"
       },
+      "AgencyBookingDetail": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "amount_due": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Total less recorded payments (and less an accepted difference, D57)."
+          },
+          "amount_paid": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sum of recorded payments."
+          },
+          "booking_id": {
+            "title": "Booking Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "customer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingCustomer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omitted when no customer was saved."
+          },
+          "customer_or_agency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Or Agency"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "fare": {
+            "$ref": "#/components/schemas/BookingFare"
+          },
+          "fare_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FareTermsView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group bookings: the stored non-refundable, non-changeable acknowledgement."
+          },
+          "final_pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group bookings: the airline's final PNR, recorded by staff after payment.",
+            "title": "Final Pnr"
+          },
+          "group_ticketing_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "awaiting_final_pnr",
+                  "final_pnr_received",
+                  "ticketed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group bookings after full payment: Paid \u2013 awaiting final PNR, Final PNR received, Ticketed.",
+            "title": "Group Ticketing Status"
+          },
+          "itinerary": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BookingSegment"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Itinerary tab: the flights as held, in travel order. Omitted when not recorded (bookings held before 14 Nov 2026).",
+            "title": "Itinerary"
+          },
+          "itinerary_available": {
+            "default": true,
+            "description": "The itinerary PDF / PNG can be downloaded. Group bookings: only once Ticketed.",
+            "title": "Itinerary Available",
+            "type": "boolean"
+          },
+          "passengers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/app__schemas__admin_bookings__BookingPassenger"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Passengers tab. Omitted when no travelers were saved.",
+            "title": "Passengers"
+          },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
+          "product": {
+            "enum": [
+              "flight",
+              "group",
+              "hotel",
+              "umrah"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "sample_label": {
+            "anyOf": [
+              {
+                "const": "Imported",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Label"
+          },
+          "sections_not_available": {
+            "description": "Tabs whose data the gateway doesn't record yet; the page shows them as not available.",
+            "items": {
+              "enum": [
+                "itinerary",
+                "passengers",
+                "payments",
+                "tickets",
+                "servicing",
+                "audit"
+              ],
+              "type": "string"
+            },
+            "title": "Sections Not Available",
+            "type": "array"
+          },
+          "source": {
+            "const": "gateway_bookings",
+            "default": "gateway_bookings",
+            "title": "Source",
+            "type": "string"
+          },
+          "statuses": {
+            "$ref": "#/components/schemas/BookingStatuses"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "sample",
+          "booking_id",
+          "product",
+          "statuses",
+          "amount",
+          "fare",
+          "sections_not_available"
+        ],
+        "title": "AgencyBookingDetail",
+        "type": "object"
+      },
       "AgencyCreate": {
         "additionalProperties": false,
         "properties": {
@@ -41231,7 +41474,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BookingDetail"
+                  "$ref": "#/components/schemas/AgencyBookingDetail"
                 }
               }
             },
