@@ -40966,6 +40966,308 @@
         ]
       }
     },
+    "/v1/agency/bookings": {
+      "get": {
+        "operationId": "list_agency_bookings_v1_agency_bookings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "product",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "flight",
+                    "group",
+                    "hotel",
+                    "umrah"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Product"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "today",
+                "yesterday",
+                "last-week",
+                "last-two-weeks",
+                "this-month",
+                "last-month",
+                "last-three-months",
+                "last-six-months",
+                "this-year",
+                "last-year"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_type",
+            "required": false,
+            "schema": {
+              "const": "created",
+              "default": "created",
+              "title": "Date Type",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Booking ID or PNR.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Booking ID or PNR.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "booking_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "held",
+                    "pending_payment",
+                    "payment_received",
+                    "confirmed",
+                    "ticket_issued",
+                    "cancelled",
+                    "expired",
+                    "hold_unrecorded",
+                    "requested",
+                    "paid_not_ticketed",
+                    "paid_issuance_pending"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Booking Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "payment_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "paid",
+                    "unpaid",
+                    "part_paid"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Payment Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "issuance_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "not_issued",
+                    "requested",
+                    "processing",
+                    "issued",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Issuance Status"
+            }
+          },
+          {
+            "description": "List only the rows this card counts.",
+            "in": "query",
+            "name": "card",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "confirmed",
+                    "on_hold",
+                    "cancelled",
+                    "unpaid",
+                    "expiring_soon",
+                    "awaiting_issuance",
+                    "hold_deadlines",
+                    "payment_pending",
+                    "paid_not_issued",
+                    "unknown_issuance"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List only the rows this card counts.",
+              "title": "Card"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an active agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Agency Bookings",
+        "tags": [
+          "agency bookings"
+        ]
+      }
+    },
+    "/v1/agency/bookings/{booking_id}": {
+      "get": {
+        "operationId": "agency_booking_detail_v1_agency_bookings__booking_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an active agency."
+          },
+          "404": {
+            "description": "No such booking in this agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Booking Detail",
+        "tags": [
+          "agency bookings"
+        ]
+      }
+    },
     "/v1/agency/dashboard/booking-report": {
       "get": {
         "operationId": "agency_booking_report_v1_agency_dashboard_booking_report_get",
