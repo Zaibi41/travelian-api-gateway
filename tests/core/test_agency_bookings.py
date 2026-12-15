@@ -55,3 +55,15 @@ def test_detail_has_no_actions_or_supplier_data(client):
     text = str(response.json())
     assert "SooperFare" not in text and "supplier_cost" not in text
     assert client.get("/v1/agency/bookings/NOPE").status_code == 404
+
+
+def test_detail_hides_staff_audit_payments_and_email_problems(client, monkeypatch):
+    from app.db.booking_people import AuditEvent, People
+
+    events = [AuditEvent("hold_created", "staff-user-9", datetime.now(PKT), {"supplier_pnr": "SUP999", "note": "internal"}, "staff"),
+              AuditEvent("customer_email_bounced", "staff-user-9", datetime.now(PKT), {"email": "x@example.invalid"}, "staff")]
+    monkeypatch.setattr(routes.booking_people, "read", lambda booking_id: People(None, [], events))
+    body = client.get("/v1/agency/bookings/B1").json()
+    text = str(body)
+    assert "audit" not in body and "customer_email_problems" not in body and "payments" not in body
+    assert "staff-user-9" not in text and "SUP999" not in text

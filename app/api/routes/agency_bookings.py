@@ -69,4 +69,9 @@ async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(
         people = None
     detail = service.build_detail(booking, NONE, people, today=_now().date(), can_record_payments=False, can_issue_tickets=False)
     detail.can_correct = False
+    # Internal to Travelian: staff audit trail (actor ids, supplier answers), email delivery problems, and the payment rows
+    # (receiving account, who recorded them). The agency keeps the amounts paid and due.
+    detail.audit = None
+    detail.customer_email_problems = None
+    detail.payments = None
     return detail
