@@ -94,7 +94,8 @@ def _bookings_for(viewer: BackOfficeUser):
     from app.db.bookings import BookingsUnavailable
 
     try:
-        return booking_store.list_agency_dashboard_bookings(agency_id)
+        # Same filter as the agency dashboard: a supplier hold Travelian could not record is not a booking.
+        return [row for row in booking_store.list_agency_dashboard_bookings(agency_id) if row.status != "hold_unrecorded"]
     except BookingsUnavailable:
         raise HTTPException(503, "Dashboard booking data is not available.") from None
 
