@@ -669,7 +669,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         raise GroupHoldError(409, f"Only {ticket.remaining} seat{'s' if ticket.remaining != 1 else ''} left on this fare. Nothing was held.",
                              "not_enough_seats")
 
-    owner = None  # back-office holds are Travelian's own (saved people are scoped by owner)
+    owner = agency_id_of(viewer)  # Travelian's own for back office (None); an agency's own scope for its users
     try:
         people = _People(contact=contact, passengers=[HoldPassenger.model_validate(p.model_dump(exclude={"gender"})) for p in request.passengers])
         resolved, links = await run_in_threadpool(flight_holds.resolve_saved, people, owner)
