@@ -1,0 +1,57 @@
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.routes import agency_bookings as routes
+from app.api.routes.agency_dashboard import AgencyViewer, require_agency_user
+from app.db import bookings as booking_store
+from app.db.bookings import BookingRow
+
+PKT = ZoneInfo("Asia/Karachi")
+
+
+def row(n, **overrides):
+    values = dict(
+        booking_id=f"B{n}", pnr=f"PNR{n}", product="flight", provider="SooperFare", status="ticket_issued",
+        payment_status="paid", ticket_status="issued", created_at=datetime.now(PKT) - timedelta(hours=1),
+        hold_expires_at=None, currency="PKR", total_minor=1_000_000, supplier_cost_minor=900_000,
+    )
+    values.update(overrides)
+    return BookingRow(**values)
+
+
+@pytest.fixture
+def client(monkeypatch):
+    seen = []
+    monkeypatch.setattr(booking_store, "list_agency_dashboard_bookings", lambda agency_id: seen.append(agency_id) or [row(1), row(2)])
+    monkeypatch.setattr(routes.booking_people, "read", lambda booking_id: None)
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/v1")
+    app.dependency_overrides[require_agency_user] = lambda: AgencyViewer(user_id="u1", role="agency_owner", agency_id="agency-1")
+    test_client = TestClient(app)
+    test_client.seen = seen
+    return test_client
+
+
+def test_list_is_scoped_and_hides_supplier_fields(client):
+    body = client.get("/v1/agency/bookings")
+    assert body.status_code == 200 and client.seen == ["agency-1"]
+    text = str(body.json())
+    assert "SooperFare" not in text and "supplier_cost" not in text and "margin" not in text.lower()
+
+
+def test_search_by_pnr(client):
+    results = client.get("/v1/agency/bookings?q=pnr2").json()
+    assert results["total"] == 1
+    assert [r["booking_id"] for r in results["items"]] == ["B2"]
+
+
+def test_detail_has_no_actions_or_supplier_data(client):
+    response = client.get("/v1/agency/bookings/B1")
+    assert response.status_code == 200
+    text = str(response.json())
+    assert "SooperFare" not in text and "supplier_cost" not in text
+    assert client.get("/v1/agency/bookings/NOPE").status_code == 404
