@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from app.api.routes import saved_people as routes
 from app.api.routes.live_ticketing import router as live_router
+from app.core.agency_user import require_booking_user
 from app.core.config import settings
 from app.core.field_visibility import ALL, NONE, BackOfficeUser, FieldVisibility, require_back_office, resolve_actions
 from app.db import booking_people, saved_people as store
@@ -381,6 +382,7 @@ def test_identity_values_together_with_traveler_id_are_refused(db):
     app = FastAPI()
     app.include_router(live_router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: ADMIN
+    app.dependency_overrides[require_booking_user] = lambda: ADMIN
     app.dependency_overrides[routes.require_people_user] = lambda: ADMIN
     quote()
     with patch.object(settings, "southair_booking_enabled", True):

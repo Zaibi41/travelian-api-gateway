@@ -23,7 +23,8 @@ from fastapi import Depends
 from app.api.routes.admin_dashboard import Viewer as BackOfficeOnly, _read_bookings
 from app.core import pii
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
-from app.core.field_visibility import MANAGE_PEOPLE, MERGE_PEOPLE, NONE, BackOfficeUser, _back_office_user
+from app.core.agency_user import AGENCY_ROLES, AgencyViewer, agency_id_of, resolve_agency_viewer
+from app.core.field_visibility import MANAGE_PEOPLE, MERGE_PEOPLE, NONE, BackOfficeUser
 from app.db import saved_people as store
 from app.db.bookings import BookingRow
 from app.services import admin_bookings as bookings_service
@@ -41,37 +42,17 @@ logger = logging.getLogger(__name__)
 PersonId = Annotated[str, Path(min_length=8, max_length=36)]
 
 
-@dataclass(frozen=True)
-class AgencyPeopleViewer(BackOfficeUser):
-    """An active agency owner or agency staff member: works only in their own agency's scope."""
-
-    agency_id: str | None = None
-
-
-AGENCY_PEOPLE_ROLES = ("agency_owner", "agency_staff")
+AgencyPeopleViewer = AgencyViewer
+AGENCY_PEOPLE_ROLES = AGENCY_ROLES
 
 
 def _people_viewer(identity: AuthenticatedUser) -> BackOfficeUser:
-    from sqlalchemy import text
-
-    from app.db.agencies import transaction
-    from app.db.users import ensure_user
-
-    with transaction() as connection:
-        profile = ensure_user(connection, identity)
-        agency_id = None
-        if profile.role in AGENCY_PEOPLE_ROLES:
-            agency_id = connection.execute(
-                text("SELECT a.id FROM agency_cognito_assignments x JOIN agencies a ON a.id = x.agency_id "
-                     "WHERE x.user_id = :user_id AND a.status = 'active'"), {"user_id": profile.id},
-            ).scalar_one_or_none()
-    if profile.role in AGENCY_PEOPLE_ROLES:
-        if agency_id is None:
-            raise HTTPException(403, "Customers access denied.")
+    viewer = resolve_agency_viewer(identity)
+    if isinstance(viewer, AgencyViewer):
         # Module access (Users > Roles) still decides view or edit per role; agency roles never see supplier fields.
-        actions = frozenset({MANAGE_PEOPLE} | ({MERGE_PEOPLE} if profile.role == "agency_owner" else set()))
-        return AgencyPeopleViewer(user_id=profile.id, role=profile.role, visibility=NONE, actions=actions, agency_id=str(agency_id))
-    return _back_office_user(identity)
+        actions = frozenset({MANAGE_PEOPLE} | ({MERGE_PEOPLE} if viewer.role == "agency_owner" else set()))
+        return AgencyViewer(user_id=viewer.user_id, role=viewer.role, visibility=NONE, actions=actions, agency_id=viewer.agency_id)
+    return viewer
 
 
 async def require_people_user(user: Annotated[AuthenticatedUser, Depends(require_authenticated_user)]) -> BackOfficeUser:
@@ -83,11 +64,11 @@ Viewer = Annotated[BackOfficeUser, Depends(require_people_user)]
 
 def owner_of(viewer: BackOfficeUser) -> str | None:
     """Back-office users work in Travelian's own scope (owner None); agency users in their agency's."""
-    return getattr(viewer, "agency_id", None)
+    return agency_id_of(viewer)
 
 
 def _bookings_for(viewer: BackOfficeUser):
-    agency_id = getattr(viewer, "agency_id", None)
+    agency_id = agency_id_of(viewer)
     if agency_id is None:
         return _read_bookings()
     from app.db import bookings as booking_store

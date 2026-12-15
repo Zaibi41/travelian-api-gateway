@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.agency_user import AgencyViewer, agency_id_of
 from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser
 from app.core.pakistan_airports import is_domestic
 from app.db import saved_people, supplier_bookings
@@ -359,15 +360,22 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, client_factory=None
                kyte_factory=None) -> HoldView:
     """into: re-hold the same fare for this existing (paid) booking instead of creating a new one (app.services.flight_payments)."""
     with ExitStack() as stack:
-        return await _hold(request, viewer, client_factory, sooperfare_factory, into, stack, kyte_factory)
+        view = await _hold(request, viewer, client_factory, sooperfare_factory, into, stack, kyte_factory)
+    agency_id = agency_id_of(viewer)
+    if agency_id and not into:
+        # The booking belongs to the caller's agency (from the verified token, never the request).
+        from app.db import bookings as booking_store
+
+        await run_in_threadpool(booking_store.stamp_agency, view.booking_id, agency_id)
+    return view
 
 
 async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, sooperfare_factory, into: str | None, stack: ExitStack,
                 kyte_factory=None) -> HoldView:
     if not (settings.southair_booking_enabled or settings.sooperfare_booking_enabled or live_flights.booking_enabled(live_flights.KYTE)):
         raise HoldError(409, "Booking is turned off. Nothing was booked.", code="booking_off")
-    if viewer.role not in BACK_OFFICE_ROLES and viewer.role != WEBSITE_ROLE:
-        raise HoldError(403, "Only back-office users can place holds.", code="not_allowed")
+    if viewer.role not in BACK_OFFICE_ROLES and viewer.role != WEBSITE_ROLE and not isinstance(viewer, AgencyViewer):
+        raise HoldError(403, "Only back-office and agency users can place holds.", code="not_allowed")
     quote = get_quote(request.quote_id, viewer.user_id)
     if quote is None:
         raise HoldError(404, "The revalidated fare has expired. Revalidate again.", code="quote_expired")
@@ -395,7 +403,7 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
             paths = [(["contact", fields.get(str(e["loc"][0]), str(e["loc"][0])) if e["loc"] else "first_name"], e["msg"].removeprefix("Value error, "))
                      for e in error.errors()]
             raise HoldError(422, "Check the customer's details.", code="invalid_customer", field_errors=paths) from None
-    owner = None  # back-office holds are Travelian's own (saved people are scoped by owner)
+    owner = agency_id_of(viewer)  # back-office holds are Travelian's own (None); an agency's are its own (saved people are scoped by owner)
     request, links = await run_in_threadpool(resolve_saved, request, owner)
     request = await run_in_threadpool(apply_ticket_names, request, quote)
     counts = {"ADT": quote.request.adults, "CHD": quote.request.children, "INF": quote.request.infants}

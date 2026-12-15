@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.core.config import settings
+from app.core.agency_user import require_booking_user
 from app.core.field_visibility import ALL, NONE, BackOfficeUser
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import HoldRequest
@@ -338,6 +339,7 @@ def test_hold_errors_carry_a_code_and_the_hold_facts_over_http(monkeypatch):
     app = FastAPI()
     app.include_router(router, prefix="/v1")
     app.dependency_overrides[require_back_office] = lambda: STAFF
+    app.dependency_overrides[require_booking_user] = lambda: STAFF
     body = hold_request().model_dump(mode="json")
     for error, expected in (
         (flight_holds.HoldError(409, "Booking is turned off. Nothing was booked.", code="booking_off"), {"code": "booking_off"}),
