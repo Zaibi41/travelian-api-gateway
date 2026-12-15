@@ -80,5 +80,7 @@ def test_agency_dashboard_reads_only_that_agencys_bookings(database):
     connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-a' WHERE reference = :r"), {"r": made_by_a["reference"]})
     connection.execute(sa.text("UPDATE bookings SET agency_id = 'agency-a' WHERE reference = :r"), {"r": stamped_a["reference"]})
     connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-b' WHERE reference = :r"), {"r": other["reference"]})
+    stamped_b = insert(connection)  # made by agency A's user but stamped with agency B: B's, not A's
+    connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-a', agency_id = 'agency-b' WHERE reference = :r"), {"r": stamped_b["reference"]})
     assert {r.booking_id for r in list_agency_dashboard_bookings("agency-a")} == {made_by_a["reference"], stamped_a["reference"]}
-    assert {r.booking_id for r in list_agency_dashboard_bookings("agency-b")} == {other["reference"]}
+    assert {r.booking_id for r in list_agency_dashboard_bookings("agency-b")} == {other["reference"], stamped_b["reference"]}
