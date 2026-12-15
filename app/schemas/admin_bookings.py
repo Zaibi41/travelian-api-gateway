@@ -21,7 +21,7 @@ from app.schemas.group_holds import FareTermsView
 Product = Literal["flight", "group", "hotel", "umrah"]
 PaymentMethod = Literal["bank_transfer", "jazzcash", "1link"]
 #: A payment as shown: also PayFast (online, recorded only by the gateway from a verified PayFast result).
-RecordedPaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah"]
+RecordedPaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah", "wallet"]
 Card = Literal["confirmed", "on_hold", "cancelled", "unpaid", "expiring_soon", "awaiting_issuance", "hold_deadlines", "payment_pending",
                "paid_not_issued", "unknown_issuance"]
 DateType = Literal["created"]  # travel date is not stored yet

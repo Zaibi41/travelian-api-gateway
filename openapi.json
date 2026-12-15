@@ -3872,7 +3872,8 @@
               "jazzcash",
               "1link",
               "payfast",
-              "alfalah"
+              "alfalah",
+              "wallet"
             ],
             "title": "Method",
             "type": "string"
@@ -7203,7 +7204,8 @@
               "jazzcash",
               "1link",
               "payfast",
-              "alfalah"
+              "alfalah",
+              "wallet"
             ],
             "title": "Method",
             "type": "string"
@@ -13114,6 +13116,62 @@
         "title": "JourneyView",
         "type": "object"
       },
+      "LedgerEntry": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "balance_minor": {
+            "title": "Balance Minor",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "deposit",
+              "adjustment",
+              "booking_payment"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "amount_minor",
+          "balance_minor"
+        ],
+        "title": "LedgerEntry",
+        "type": "object"
+      },
       "LedgerItemView": {
         "properties": {
           "amount": {
@@ -14699,7 +14757,8 @@
               "jazzcash",
               "1link",
               "payfast",
-              "alfalah"
+              "alfalah",
+              "wallet"
             ],
             "title": "Method",
             "type": "string"
@@ -23403,6 +23462,29 @@
         "title": "WalletHistoryItem",
         "type": "object"
       },
+      "WalletPayment": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "balance_minor": {
+            "title": "Balance Minor",
+            "type": "integer"
+          },
+          "payment_status": {
+            "title": "Payment Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_minor",
+          "balance_minor",
+          "payment_status"
+        ],
+        "title": "WalletPayment",
+        "type": "object"
+      },
       "WalletThresholdRequest": {
         "properties": {
           "threshold_minor": {
@@ -23421,6 +23503,33 @@
           }
         },
         "title": "WalletThresholdRequest",
+        "type": "object"
+      },
+      "WalletView": {
+        "properties": {
+          "balance_minor": {
+            "title": "Balance Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "const": "PKR",
+            "default": "PKR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "balance_minor",
+          "entries"
+        ],
+        "title": "WalletView",
         "type": "object"
       },
       "WhatsAppView": {
@@ -41593,6 +41702,64 @@
         ]
       }
     },
+    "/v1/agency/bookings/{booking_id}/pay-from-wallet": {
+      "post": {
+        "description": "Pay everything still due on a held booking from the agency wallet.",
+        "operationId": "pay_from_wallet_v1_agency_bookings__booking_id__pay_from_wallet_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletPayment"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "404": {
+            "description": "No such booking in this agency."
+          },
+          "409": {
+            "description": "Not enough in the wallet, hold expired, nothing due, or booking closed. Nothing was paid."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pay From Wallet",
+        "tags": [
+          "agency wallet"
+        ]
+      }
+    },
     "/v1/agency/dashboard/booking-report": {
       "get": {
         "operationId": "agency_booking_report_v1_agency_dashboard_booking_report_get",
@@ -41869,6 +42036,38 @@
         "summary": "Set Logo",
         "tags": [
           "agency logo"
+        ]
+      }
+    },
+    "/v1/agency/wallet": {
+      "get": {
+        "operationId": "agency_wallet_v1_agency_wallet_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "503": {
+            "description": "Wallets are not set up on the server yet."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Wallet",
+        "tags": [
+          "agency wallet"
         ]
       }
     },
