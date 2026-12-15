@@ -54,3 +54,10 @@ def test_issuing_and_ticket_numbers_stay_back_office_only():
     for suffix in ("/issue", "/tickets", "/accept-held-price"):
         path = next(p for p in deps if p.endswith(suffix))
         assert require_back_office in deps[path]
+
+
+def test_a_group_hold_uses_the_callers_saved_people_scope():
+    import inspect
+
+    source = inspect.getsource(group_holds._hold)
+    assert "owner = agency_id_of(viewer)" in source and "owner = None" not in source
