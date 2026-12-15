@@ -41511,6 +41511,88 @@
         ]
       }
     },
+    "/v1/agency/bookings/{booking_id}/itinerary.pdf": {
+      "get": {
+        "description": "The booking's itinerary / e-ticket, printed with the agency's own logo (Travelian's when none is set). Same document and\nrules as the admin one: never a supplier name, cost or profit.",
+        "operationId": "agency_itinerary_v1_agency_bookings__booking_id__itinerary_pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "pdf",
+              "enum": [
+                "pdf",
+                "png"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fare",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Fare",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {},
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an active agency."
+          },
+          "404": {
+            "description": "No such booking in this agency."
+          },
+          "409": {
+            "description": "A group booking that isn't Ticketed yet."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Itinerary",
+        "tags": [
+          "agency bookings"
+        ]
+      }
+    },
     "/v1/agency/dashboard/booking-report": {
       "get": {
         "operationId": "agency_booking_report_v1_agency_dashboard_booking_report_get",
@@ -41694,6 +41776,99 @@
         "summary": "Agency Dashboard Summary",
         "tags": [
           "agency dashboard"
+        ]
+      }
+    },
+    "/v1/agency/logo": {
+      "delete": {
+        "operationId": "remove_logo_v1_agency_logo_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency (or, to change it, not the agency owner)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Logo",
+        "tags": [
+          "agency logo"
+        ]
+      },
+      "get": {
+        "operationId": "read_logo_v1_agency_logo_get",
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {},
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency (or, to change it, not the agency owner)."
+          },
+          "404": {
+            "description": "No logo set."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Logo",
+        "tags": [
+          "agency logo"
+        ]
+      },
+      "put": {
+        "description": "The request body is the image file itself (Content-Type image/png or image/jpeg).",
+        "operationId": "set_logo_v1_agency_logo_put",
+        "requestBody": {
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            },
+            "image/png": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency (or, to change it, not the agency owner)."
+          },
+          "413": {
+            "description": "Larger than 512 KB."
+          },
+          "422": {
+            "description": "Not a PNG or JPEG image."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Logo",
+        "tags": [
+          "agency logo"
         ]
       }
     },
