@@ -36,6 +36,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.agency_user import AgencyViewer, agency_id_of
 from app.core.field_visibility import BACK_OFFICE_ROLES, ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser
 from app.db import booking_people, group_holds as store
 from app.db import issuance as issuance_store
@@ -613,13 +614,20 @@ async def hold(request: GroupHoldRequest, viewer: BackOfficeUser,
     """Hold seats at the supplier. request_only (website, live booking off): the same checks and record, saved as
     'requested', and the supplier is never called."""
     with ExitStack() as stack:
-        return await _hold(request, viewer, fetch, request_only, stack)
+        view = await _hold(request, viewer, fetch, request_only, stack)
+    agency_id = agency_id_of(viewer)
+    if agency_id:
+        # The booking belongs to the caller's agency (from the verified token, never the request).
+        from app.db import bookings as booking_store
+
+        await run_in_threadpool(booking_store.stamp_agency, view.booking_id, agency_id)
+    return view
 
 
 async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, request_only: bool, stack: ExitStack) -> GroupHoldView:
     website = viewer.role == WEBSITE_ROLE  # a guest on the public site (app.services.public_booking)
-    if viewer.role not in BACK_OFFICE_ROLES and not website:
-        raise GroupHoldError(403, "Only back-office users can hold group seats.", "not_allowed")
+    if viewer.role not in BACK_OFFICE_ROLES and not website and not isinstance(viewer, AgencyViewer):
+        raise GroupHoldError(403, "Only back-office and agency users can hold group seats.", "not_allowed")
     if not request.fare_terms_acknowledged:
         raise GroupHoldError(422, group_terms.REQUIRED, "fare_terms_not_acknowledged", [(["fare_terms_acknowledged"], group_terms.REQUIRED)])
     # gateway#105 (owner, 12 Dec 2026): children and infants are taken only as a website request (staff confirm their seats

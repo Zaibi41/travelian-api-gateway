@@ -95,3 +95,20 @@ def test_stamp_agency_sets_the_agency_once(database):
     stamp_agency(stored["reference"], "ag-s1")
     stamp_agency(stored["reference"], "ag-s2")   # never re-assigned
     assert connection.execute(sa.text("SELECT agency_id FROM bookings WHERE reference = :r"), {"r": stored["reference"]}).scalar_one() == "ag-s1"
+
+
+def test_agency_owns_matches_the_agency_lists(database):
+    from app.db.bookings import agency_owns
+
+    connection, _, _ = database
+    role = connection.execute(sa.text("SELECT id FROM roles WHERE name = 'agency_owner'")).scalar_one()
+    for agency in ("ag-o1", "ag-o2"):
+        connection.execute(sa.text("INSERT INTO agencies (id, name) VALUES (:id, :id)"), {"id": agency})
+    connection.execute(sa.text("INSERT INTO users (id, cognito_issuer, cognito_sub, role_id) VALUES ('user-o1', 'https://issuer.test', 'user-o1', :r)"), {"r": role})
+    connection.execute(sa.text("INSERT INTO agency_cognito_assignments (agency_id, issuer, subject, user_id) VALUES ('ag-o1', 'https://issuer.test', 'user-o1', 'user-o1')"))
+    mine, stamped_other, plain = insert(connection), insert(connection), insert(connection)
+    connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-o1' WHERE reference = :r"), {"r": mine["reference"]})
+    connection.execute(sa.text("UPDATE bookings SET created_by_user_id = 'user-o1', agency_id = 'ag-o2' WHERE reference = :r"), {"r": stamped_other["reference"]})
+    assert agency_owns(mine["reference"], "ag-o1") is True
+    assert agency_owns(stamped_other["reference"], "ag-o1") is False
+    assert agency_owns(plain["reference"], "ag-o1") is False
