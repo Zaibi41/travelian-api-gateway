@@ -17,7 +17,7 @@ from app.db import agencies, finance
 from app.db.supplier_ledger import _roles
 
 Refused = finance.FinanceRefused
-KINDS = ("deposit", "adjustment")
+KINDS = ("deposit", "adjustment")  # what staff may add; "booking_payment" is only written by pay_booking
 
 
 def available(connection=None) -> bool:
@@ -148,3 +148,65 @@ def set_low(actor: finance.Actor, agency_id: str, low_minor: int | None) -> Wall
         finance.audit(connection, actor, "agency_wallet_low_set", "agency_wallet", agency_id,
                       before={"wallet_low_minor": before.low_minor}, after={"wallet_low_minor": low_minor})
         return wallet(connection, agency_id)
+
+
+# ---------- an agency's own view, and paying a held booking from the wallet ----------
+
+def agency_statement(agency_id: str) -> tuple[int, list[Entry]]:
+    """The wallet as the agency sees it: balance and entries, no staff names."""
+    wallet_row, entries = statement(agency_id)
+    return wallet_row.balance_minor, entries
+
+
+def pay_booking(agency_id: str, reference: str, user_id: str) -> tuple[int, int, str]:
+    """Pay what is still due on one of the agency's own held bookings from its wallet, in one transaction (the wallet and the
+    booking are locked, so two payments can't both pass). Returns (amount paid, wallet balance after, payment status).
+    Refused (never partial) when the wallet holds less than what is due."""
+    from app.db import booking_payments as payments
+    from app.db.supplier_bookings import _event
+
+    with agencies.application_engine().begin() as connection:
+        _require(connection)
+        connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
+        booking = connection.execute(
+            text("SELECT b.id, b.currency, b.total_minor, b.booking_status, b.hold_expires_at <= now() AS hold_over,"
+                 " COALESCE(b.supplier_response -> 'price_change' ->> 'accepted', 'true') = 'false' AS price_change_pending,"
+                 " COALESCE(b.supplier_response ->> 'sandbox', 'false') = 'true' AS sandbox"
+                 " FROM bookings b WHERE b.reference = :r AND (b.agency_id = :a OR (b.agency_id IS NULL AND b.created_by_user_id IN"
+                 " (SELECT user_id FROM agency_cognito_assignments WHERE agency_id = :a))) FOR UPDATE"), {"r": reference, "a": agency_id},
+        ).mappings().one_or_none()
+        if booking is None:
+            raise Refused(404, "Booking not found.", "not_found")
+        if booking["sandbox"]:
+            raise Refused(409, "This is a test booking with no real seat: it can't take a payment.", "test_booking")
+        if booking["booking_status"] in payments.CLOSED_STATUSES:
+            raise Refused(409, "This booking is closed and can't take a payment.", "closed")
+        if booking["booking_status"] in ("held", "pending_payment") and booking["hold_over"]:
+            raise Refused(409, "The hold has expired. Search again and hold new seats.", "hold_expired")
+        if booking["price_change_pending"]:
+            raise Refused(409, "The supplier held the seats at a different price. Travelian's team will confirm the new price first.", "price_change")
+        if booking["currency"] != "PKR":
+            raise Refused(409, "Only Rs bookings can be paid from the wallet.", "currency")
+        paid = connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments WHERE booking_id = :b"), {"b": booking["id"]})
+        due = int(booking["total_minor"] or 0) - int(paid)
+        if due <= 0:
+            raise Refused(409, "Nothing is due on this booking.", "nothing_due")
+        balance = wallet(connection, agency_id).balance_minor
+        if balance < due:
+            raise Refused(409, f"Your wallet has Rs {balance // 100:,} and Rs {due // 100:,} is due. Nothing was paid. Ask Travelian to add funds to your wallet.", "insufficient_wallet")
+        connection.execute(text(
+            "INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reference, reason, account_id, occurred_at, created_by_user_id)"
+            " VALUES (:id, :a, 'booking_payment', :m, :ref, NULL, NULL, now(), :u)"),
+            {"id": str(uuid.uuid4()), "a": agency_id, "m": -due, "ref": reference, "u": user_id})
+        payment_id = str(uuid.uuid4())
+        connection.execute(text(
+            "INSERT INTO booking_payments (id, booking_id, amount_minor, currency, method, received_into, account_id, reference, received_at, recorded_by_user_id)"
+            " VALUES (:id, :b, :m, 'PKR', 'wallet', 'Agency wallet', NULL, :ref, now(), :u)"),
+            {"id": payment_id, "b": booking["id"], "m": due, "ref": f"WALLET-{reference}", "u": user_id})
+        status = payments.payment_status(int(paid) + due, int(booking["total_minor"]))
+        connection.execute(text("UPDATE bookings SET payment_status = :s, updated_at = now(), revision = revision + 1 WHERE id = :b"),
+                           {"s": status, "b": booking["id"]})
+        _event(connection, booking["id"], user_id, "payment_recorded", {
+            "amount_minor": due, "currency": "PKR", "method": "wallet", "received_into": "Agency wallet",
+            "payer_reference": f"WALLET-{reference}", "payment_status": status})
+        return due, balance - due, status

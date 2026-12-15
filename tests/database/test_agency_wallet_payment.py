@@ -1,0 +1,65 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+import sqlalchemy as sa
+
+from app.db import agency_wallets as wallets
+from tests.database.test_bookings import insert
+
+FUTURE = datetime.now(timezone.utc) + timedelta(days=2)
+
+
+def setup(connection, balance, **booking):
+    for agency in ("ag-w1", "ag-w2"):
+        connection.execute(sa.text("INSERT INTO agencies (id, name, status) VALUES (:id, :id, 'active') ON CONFLICT DO NOTHING"), {"id": agency})
+    role = connection.execute(sa.text("SELECT id FROM roles WHERE name = 'agency_owner'")).scalar_one()
+    connection.execute(sa.text("INSERT INTO users (id, cognito_issuer, cognito_sub, role_id) VALUES ('user-w1', 'https://issuer.test', 'user-w1', :r) ON CONFLICT DO NOTHING"), {"r": role})
+    if balance:
+        connection.execute(sa.text("INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reason, occurred_at) VALUES (gen_random_uuid()::text, 'ag-w1', 'adjustment', :m, 'test funds', now())"), {"m": balance})
+    made = insert(connection, hold_expires_at=booking.pop("hold_expires_at", FUTURE), **booking)
+    connection.execute(sa.text("UPDATE bookings SET agency_id = 'ag-w1' WHERE reference = :r"), {"r": made["reference"]})
+    return made["reference"]
+
+
+def balance(connection):
+    return connection.scalar(sa.text("SELECT COALESCE(SUM(amount_minor), 0) FROM agency_wallet_entries WHERE agency_id = 'ag-w1'"))
+
+
+def test_pays_what_is_due_from_the_wallet_once(database):
+    connection, _, _ = database
+    ref = setup(connection, 5_000_000, total_minor=1_000_000)
+    paid, after, status = wallets.pay_booking("ag-w1", ref, "user-w1")
+    assert (paid, after, status) == (1_000_000, 4_000_000, "paid")
+    assert balance(connection) == 4_000_000
+    row = connection.execute(sa.text("SELECT method, amount_minor, account_id FROM booking_payments")).one()
+    assert tuple(row) == ("wallet", 1_000_000, None)
+    with pytest.raises(wallets.Refused) as nothing:
+        wallets.pay_booking("ag-w1", ref, "user-w1")
+    assert nothing.value.code == "nothing_due" and balance(connection) == 4_000_000
+
+
+def test_refused_whole_when_the_wallet_is_short(database):
+    connection, _, _ = database
+    ref = setup(connection, 999_999, total_minor=1_000_000)
+    with pytest.raises(wallets.Refused) as short:
+        wallets.pay_booking("ag-w1", ref, "user-w1")
+    assert short.value.code == "insufficient_wallet" and short.value.status == 409
+    assert balance(connection) == 999_999
+    assert connection.scalar(sa.text("SELECT count(*) FROM booking_payments")) == 0
+
+
+def test_another_agency_cannot_pay_it_and_an_expired_hold_takes_no_payment(database):
+    connection, _, _ = database
+    ref = setup(connection, 5_000_000, total_minor=1_000_000)
+    with pytest.raises(wallets.Refused) as other:
+        wallets.pay_booking("ag-w2", ref, "user-w1")
+    assert other.value.status == 404
+    expired = setup(connection, 0, total_minor=1_000_000, hold_expires_at=datetime.now(timezone.utc) - timedelta(hours=1))
+    with pytest.raises(wallets.Refused) as late:
+        wallets.pay_booking("ag-w1", expired, "user-w1")
+    assert late.value.code == "hold_expired" and balance(connection) == 5_000_000
+
+
+def test_staff_cannot_add_booking_payment_entries_by_hand(database):
+    connection, _, _ = database
+    assert "booking_payment" not in wallets.KINDS

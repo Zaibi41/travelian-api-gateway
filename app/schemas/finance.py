@@ -143,7 +143,7 @@ class BookingFinanceView(BaseModel):
 
 
 PaymentStatus = Literal["awaiting_check", "confirmed", "rejected"]
-PaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah"]
+PaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah", "wallet"]
 
 
 class FinancePaymentRow(BaseModel):
