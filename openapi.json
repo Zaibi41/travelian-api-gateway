@@ -2658,7 +2658,7 @@
                 "type": "null"
               }
             ],
-            "description": "Group bookings after full payment: Paid – awaiting final PNR, Final PNR received, Ticketed.",
+            "description": "Group bookings after full payment: Paid \u2013 awaiting final PNR, Final PNR received, Ticketed.",
             "title": "Group Ticketing Status"
           },
           "hotel_stay": {
@@ -6525,7 +6525,7 @@
                 "type": "null"
               }
             ],
-            "description": "Short, hand carry first: '7 kg' (hand carry only), '7+20 kg', '7+1×23 kg', '7 kg + 1 pc', or 'Baggage: check with airline'.",
+            "description": "Short, hand carry first: '7 kg' (hand carry only), '7+20 kg', '7+1\u00d723 kg', '7 kg + 1 pc', or 'Baggage: check with airline'.",
             "title": "Baggage"
           },
           "baggage_detail": {
@@ -8310,7 +8310,7 @@
                 "type": "null"
               }
             ],
-            "description": "e.g. \"LHE → JED → LHE\".",
+            "description": "e.g. \"LHE \u2192 JED \u2192 LHE\".",
             "title": "Route"
           },
           "supplier_name": {
@@ -8591,7 +8591,7 @@
                 "type": "null"
               }
             ],
-            "description": "e.g. \"LHE → JED → LHE\".",
+            "description": "e.g. \"LHE \u2192 JED \u2192 LHE\".",
             "title": "Route"
           }
         },
@@ -18494,7 +18494,7 @@
                 "type": "null"
               }
             ],
-            "description": "Airports in travel order, e.g. \"LHE → DXB → LHE\". Omitted when the flights were not recorded.",
+            "description": "Airports in travel order, e.g. \"LHE \u2192 DXB \u2192 LHE\". Omitted when the flights were not recorded.",
             "title": "Route"
           },
           "selling_price": {
@@ -32840,7 +32840,7 @@
             }
           },
           {
-            "description": "Purchased from: a supplier id, or none (Travelian — Direct, no platform).",
+            "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
             "in": "query",
             "name": "supplier",
             "required": false,
@@ -32855,7 +32855,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Purchased from: a supplier id, or none (Travelian — Direct, no platform).",
+              "description": "Purchased from: a supplier id, or none (Travelian \u2014 Direct, no platform).",
               "title": "Supplier"
             }
           },
@@ -40890,6 +40890,268 @@
         ]
       }
     },
+    "/v1/agency/attention-queue": {
+      "get": {
+        "operationId": "agency_attention_queue_v1_agency_attention_queue_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 6,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "product",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "flight",
+                    "group"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Product"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionQueue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Dashboard booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Attention Queue",
+        "tags": [
+          "agency dashboard"
+        ]
+      }
+    },
+    "/v1/agency/dashboard/booking-report": {
+      "get": {
+        "operationId": "agency_booking_report_v1_agency_dashboard_booking_report_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "today",
+                "yesterday",
+                "last-week",
+                "last-two-weeks",
+                "this-month",
+                "last-month",
+                "last-three-months",
+                "last-six-months",
+                "this-year",
+                "last-year"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Dashboard booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Booking Report",
+        "tags": [
+          "agency dashboard"
+        ]
+      }
+    },
+    "/v1/agency/dashboard/filter-options": {
+      "get": {
+        "operationId": "agency_filter_options_v1_agency_dashboard_filter_options_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardFilterOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an agency."
+          },
+          "503": {
+            "description": "Dashboard booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Filter Options",
+        "tags": [
+          "agency dashboard"
+        ]
+      }
+    },
+    "/v1/agency/dashboard/summary": {
+      "get": {
+        "operationId": "agency_dashboard_summary_v1_agency_dashboard_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "today",
+                "yesterday",
+                "last-week",
+                "last-two-weeks",
+                "this-month",
+                "last-month",
+                "last-three-months",
+                "last-six-months",
+                "this-year",
+                "last-year"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "product",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "flight",
+                    "group"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Product"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Dashboard booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Dashboard Summary",
+        "tags": [
+          "agency dashboard"
+        ]
+      }
+    },
     "/v1/auth/forgot-password": {
       "post": {
         "operationId": "forgot_password_v1_auth_forgot_password_post",
@@ -43535,7 +43797,7 @@
     },
     "/v1/public/card-fee": {
       "post": {
-        "description": "The card / 1Link fee shown before payment (\"Card fee (3%): Rs X · Total Rs Y\"). Display only: the amount PayFast is\ncharged is worked out again by the gateway from the booking when payment starts (travelian#74).",
+        "description": "The card / 1Link fee shown before payment (\"Card fee (3%): Rs X \u00b7 Total Rs Y\"). Display only: the amount PayFast is\ncharged is worked out again by the gateway from the booking when payment starts (travelian#74).",
         "operationId": "card_fee_quote_v1_public_card_fee_post",
         "requestBody": {
           "content": {
