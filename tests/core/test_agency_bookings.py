@@ -67,3 +67,13 @@ def test_detail_hides_staff_audit_payments_and_email_problems(client, monkeypatc
     text = str(body)
     assert "audit" not in body and "customer_email_problems" not in body and "payments" not in body
     assert "staff-user-9" not in text and "SUP999" not in text
+
+
+def test_detail_only_has_allowlisted_fields(client):
+    from app.api.routes.agency_bookings import AGENCY_DETAIL_FIELDS
+
+    body = client.get("/v1/agency/bookings/B1").json()
+    assert set(body) <= set(AGENCY_DETAIL_FIELDS)
+    for hidden in ("provider", "supplier_payment", "audit", "payments", "chosen_account", "payment_slips", "payment_shortfall",
+                   "sold_through", "customer_email_problems", "supplier_booking", "hotel_stay", "can_record_payments", "can_issue_tickets"):
+        assert hidden not in body

@@ -9,6 +9,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
+from pydantic import create_model
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -22,6 +23,18 @@ from app.schemas.admin_dashboard import Period
 from app.services import admin_bookings as service
 
 logger = logging.getLogger(__name__)
+
+#: What an agency may see of a booking: an allowlist, so a field added to the admin detail later stays staff-only until it is
+#: listed here. Left out on purpose: supplier and provider data, cost, audit trail, payment rows and receiving accounts, payment
+#: slips and shortfall notes, reseller channel, email problems, hotel supplier state, and every can_* action flag.
+AGENCY_DETAIL_FIELDS = (
+    "fare_terms", "source", "sample", "sample_label", "booking_id", "pnr", "product", "customer_or_agency", "statuses", "amount",
+    "deadline", "created_at", "updated_at", "fare", "customer", "passengers", "itinerary", "amount_paid", "amount_due",
+    "sections_not_available", "final_pnr", "group_ticketing_status", "itinerary_available",
+)
+AgencyBookingDetail = create_model(
+    "AgencyBookingDetail", **{name: (BookingDetail.model_fields[name].annotation, BookingDetail.model_fields[name]) for name in AGENCY_DETAIL_FIELDS},
+)
 
 router = APIRouter(
     prefix="/agency/bookings",
@@ -56,7 +69,7 @@ async def list_agency_bookings(
     return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, NONE)
 
 
-@router.get("/{booking_id}", response_model=BookingDetail, response_model_exclude_none=True, responses={404: {"description": "No such booking in this agency."}})
+@router.get("/{booking_id}", response_model=AgencyBookingDetail, response_model_exclude_none=True, responses={404: {"description": "No such booking in this agency."}})
 async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
     bookings = await run_in_threadpool(_read_bookings, viewer)
     booking = service.find_booking(bookings, booking_id)
@@ -68,10 +81,4 @@ async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(
         logger.warning("Booking people read failed")
         people = None
     detail = service.build_detail(booking, NONE, people, today=_now().date(), can_record_payments=False, can_issue_tickets=False)
-    detail.can_correct = False
-    # Internal to Travelian: staff audit trail (actor ids, supplier answers), email delivery problems, and the payment rows
-    # (receiving account, who recorded them). The agency keeps the amounts paid and due.
-    detail.audit = None
-    detail.customer_email_problems = None
-    detail.payments = None
-    return detail
+    return AgencyBookingDetail(**{name: getattr(detail, name) for name in AGENCY_DETAIL_FIELDS})
