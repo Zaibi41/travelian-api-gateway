@@ -41657,6 +41657,63 @@
         ]
       }
     },
+    "/v1/agency/bookings/{booking_id}/invoice.pdf": {
+      "get": {
+        "description": "The agency's sale invoice for a booking: the agency's name and logo, the customer, the travelers with the fare, Total, Paid\nand Due. Never a supplier name, cost or profit. No tax lines (they wait for the accountant, spec item 9).",
+        "operationId": "agency_invoice_v1_agency_bookings__booking_id__invoice_pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an active agency."
+          },
+          "404": {
+            "description": "No such booking in this agency."
+          },
+          "409": {
+            "description": "Nothing to invoice yet (no price, or cancelled or expired)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Invoice",
+        "tags": [
+          "agency bookings"
+        ]
+      }
+    },
     "/v1/agency/bookings/{booking_id}/itinerary.pdf": {
       "get": {
         "description": "The booking's itinerary / e-ticket, printed with the agency's own logo (Travelian's when none is set). Same document and\nrules as the admin one: never a supplier name, cost or profit.",
