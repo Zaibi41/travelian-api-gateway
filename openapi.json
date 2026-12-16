@@ -18500,6 +18500,84 @@
         "title": "SaleView",
         "type": "object"
       },
+      "SalesReport": {
+        "properties": {
+          "bookings": {
+            "title": "Bookings",
+            "type": "integer"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "currency": {
+            "const": "PKR",
+            "default": "PKR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "date_from": {
+            "format": "date",
+            "title": "Date From",
+            "type": "string"
+          },
+          "date_to": {
+            "format": "date",
+            "title": "Date To",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SalesRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sold_minor": {
+            "title": "Sold Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date_from",
+          "date_to",
+          "bookings",
+          "sold_minor",
+          "cancelled",
+          "rows"
+        ],
+        "title": "SalesReport",
+        "type": "object"
+      },
+      "SalesRow": {
+        "properties": {
+          "bookings": {
+            "title": "Bookings",
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "product": {
+            "title": "Product",
+            "type": "string"
+          },
+          "sold_minor": {
+            "title": "Sold Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "product",
+          "bookings",
+          "sold_minor"
+        ],
+        "title": "SalesRow",
+        "type": "object"
+      },
       "SaveOutcomeView": {
         "description": "What a hold did with saved people. Saving never fails the hold.",
         "properties": {
@@ -41657,6 +41735,63 @@
         ]
       }
     },
+    "/v1/agency/bookings/{booking_id}/invoice.pdf": {
+      "get": {
+        "description": "The agency's sale invoice for a booking: the agency's name and logo, the customer, the travelers with the fare, Total, Paid\nand Due. Never a supplier name, cost or profit. No tax lines (they wait for the accountant, spec item 9).",
+        "operationId": "agency_invoice_v1_agency_bookings__booking_id__invoice_pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not an agency user with an active agency."
+          },
+          "404": {
+            "description": "No such booking in this agency."
+          },
+          "409": {
+            "description": "Nothing to invoice yet (no price, or cancelled or expired)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Invoice",
+        "tags": [
+          "agency bookings"
+        ]
+      }
+    },
     "/v1/agency/bookings/{booking_id}/itinerary.pdf": {
       "get": {
         "description": "The booking's itinerary / e-ticket, printed with the agency's own logo (Travelian's when none is set). Same document and\nrules as the admin one: never a supplier name, cost or profit.",
@@ -42073,6 +42208,88 @@
         "summary": "Set Logo",
         "tags": [
           "agency logo"
+        ]
+      }
+    },
+    "/v1/agency/reports/sales": {
+      "get": {
+        "operationId": "sales_report_v1_agency_reports_sales_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date From",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date To",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "product",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "flight",
+                    "group",
+                    "hotel"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Product"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sales Report",
+        "tags": [
+          "agency reports"
         ]
       }
     },
