@@ -235,3 +235,40 @@ def refund_if_wallet_paid(reference: str) -> int:
              "why": f"Returned: booking {reference} could not be confirmed."})
         _event(connection, booking["id"], None, "wallet_refunded", {"amount_minor": int(taken), "reference": f"REFUND-{reference}"})
         return int(taken)
+
+
+# ---------- the agency's complete account ledger ----------
+
+LEDGER_KINDS = ("booking", "payment", "cancellation", "refund")
+
+
+def account_ledger(agency_id: str) -> list[dict]:
+    """Everything between the agency and Travelian, oldest first, with a running balance (what the agency owes; a minus is
+    Travelian owing the agency): bookings charged (debit), payments of any method (credit), a cancelled or expired booking's
+    charge taken off (credit), and money returned (debit: a refund paid, or money put back in the wallet). Rs only."""
+    scope = (" b.currency = 'PKR' AND b.booking_status NOT IN ('hold_pending', 'hold_failed', 'hold_unrecorded') AND"
+             " (b.agency_id = :a OR (b.agency_id IS NULL AND b.created_by_user_id IN (SELECT user_id FROM agency_cognito_assignments WHERE agency_id = :a)))")
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text(f"""
+            SELECT b.created_at AS at, 'booking' AS kind, b.reference, b.product AS note, COALESCE(b.total_minor, 0) AS debit, 0 AS credit
+              FROM bookings b WHERE {scope}
+            UNION ALL
+            SELECT b.updated_at, 'cancellation', b.reference, b.booking_status, 0, COALESCE(b.total_minor, 0)
+              FROM bookings b WHERE {scope} AND b.booking_status IN ('cancelled', 'expired')
+            UNION ALL
+            SELECT p.received_at, 'payment', b.reference, p.method, 0, p.amount_minor
+              FROM booking_payments p JOIN bookings b ON b.id = p.booking_id WHERE {scope} AND p.currency = 'PKR'
+            UNION ALL
+            SELECT r.paid_at, 'refund', b.reference, r.method, r.amount_minor, 0
+              FROM refunds r JOIN bookings b ON b.id = r.booking_id WHERE {scope} AND r.status = 'paid' AND r.currency = 'PKR'
+            UNION ALL
+            SELECT e.occurred_at, 'refund', substr(e.reference, 8), 'wallet', e.amount_minor, 0
+              FROM agency_wallet_entries e WHERE e.agency_id = :a AND e.kind = 'adjustment' AND e.reference LIKE 'REFUND-%'
+            ORDER BY 1, 2
+        """), {"a": agency_id}).mappings().all() if available(connection) else []
+    out, balance = [], 0
+    for row in rows:
+        balance += int(row["debit"]) - int(row["credit"])
+        out.append({"at": row["at"], "kind": row["kind"], "reference": row["reference"], "note": row["note"],
+                    "debit_minor": int(row["debit"]), "credit_minor": int(row["credit"]), "balance_minor": balance})
+    return out

@@ -1141,7 +1141,7 @@ async def agency_wallets(viewer: Annotated[BackOfficeUser, Depends(require_finan
 
 class AgencyWalletEntryView(BaseModel):
     at: datetime
-    kind: Literal["deposit", "adjustment"]
+    kind: Literal["deposit", "adjustment", "booking_payment"]
     amount: BookingMoney
     balance_after: BookingMoney
     reference: str | None = None
@@ -1162,6 +1162,43 @@ async def agency_wallet_statement(viewer: Annotated[BackOfficeUser, Depends(requ
     return AgencyWalletStatement(wallet=_agency_wallet_view(w), entries=[AgencyWalletEntryView(
         at=e.at, kind=e.kind, amount=money(e.amount_minor), balance_after=money(e.balance_minor), reference=e.reference,  # type: ignore[arg-type]
         reason=e.reason, account=e.account, by_role=e.by_role) for e in entries])
+
+
+class AgencyLedgerEntryView(BaseModel):
+    at: datetime
+    kind: Literal["booking", "payment", "cancellation", "refund"]
+    booking_reference: str
+    note: str | None = None
+    debit: BookingMoney
+    credit: BookingMoney
+    balance: BookingMoney = Field(description="Running balance owed by the agency; a minus is owed to the agency.")
+
+
+class AgencyLedgerView(BaseModel):
+    agency_id: str
+    agency_name: str
+    billed: BookingMoney
+    paid: BookingMoney
+    balance: BookingMoney
+    wallet_balance: BookingMoney
+    entries: list[AgencyLedgerEntryView] = Field(description="Newest first.")
+
+
+@router.get("/agency-wallets/{agency_id}/ledger", response_model=AgencyLedgerView, responses={404: {}})
+async def agency_account_ledger(viewer: Annotated[BackOfficeUser, Depends(require_finance)],
+                                agency_id: str = PathParam(max_length=128)) -> AgencyLedgerView:
+    """One agency's complete account with Travelian (bookings charged, payments, cancellations, refunds) and its wallet
+    balance. The same figures the agency sees on its own Ledger."""
+    w, _ = await _call(wallets.statement, agency_id)
+    rows = await _call(wallets.account_ledger, agency_id)
+    entries = [AgencyLedgerEntryView(at=r["at"], kind=r["kind"], booking_reference=r["reference"], note=r["note"],
+                                     debit=money(r["debit_minor"]), credit=money(r["credit_minor"]), balance=money(r["balance_minor"]))  # type: ignore[arg-type]
+               for r in reversed(rows)]
+    return AgencyLedgerView(
+        agency_id=w.agency_id, agency_name=w.agency_name,
+        billed=money(sum(r["debit_minor"] for r in rows if r["kind"] == "booking")),  # type: ignore[arg-type]
+        paid=money(sum(r["credit_minor"] for r in rows if r["kind"] == "payment")),  # type: ignore[arg-type]
+        balance=money(rows[-1]["balance_minor"] if rows else 0), wallet_balance=money(w.balance_minor), entries=entries)  # type: ignore[arg-type]
 
 
 class AgencyWalletEntryRequest(BaseModel):

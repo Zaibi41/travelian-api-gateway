@@ -66,3 +66,32 @@ async def pay_from_wallet(viewer: Viewer, booking_id: Annotated[str, Path(max_le
         return JSONResponse({"detail": error.message, "code": error.code}, status_code=error.status)
     logger.info("Booking paid from agency wallet", extra={"agency_id": viewer.agency_id, "amount_minor": paid})
     return WalletPayment(amount_minor=paid, balance_minor=balance, payment_status=status)
+
+
+class AccountEntry(BaseModel):
+    at: datetime
+    kind: Literal["booking", "payment", "cancellation", "refund"]
+    reference: str
+    note: str | None = None
+    debit_minor: int
+    credit_minor: int
+    balance_minor: int
+
+
+class AccountLedger(BaseModel):
+    currency: Literal["PKR"] = "PKR"
+    billed_minor: int
+    paid_minor: int
+    balance_minor: int
+    entries: list[AccountEntry]
+
+
+@router.get("/ledger", response_model=AccountLedger, response_model_exclude_none=True)
+async def agency_account_ledger(viewer: Viewer):
+    """The agency's complete account with Travelian, newest first: bookings charged, payments, cancellations and refunds,
+    with a running balance (what is owed; a minus is owed to the agency). Never cost, margin or supplier data."""
+    rows = await run_in_threadpool(wallets.account_ledger, viewer.agency_id)
+    entries = [AccountEntry(**row) for row in rows]
+    return AccountLedger(billed_minor=sum(e.debit_minor for e in entries if e.kind == "booking"),
+                         paid_minor=sum(e.credit_minor for e in entries if e.kind == "payment"),
+                         balance_minor=entries[-1].balance_minor if entries else 0, entries=list(reversed(entries)))
