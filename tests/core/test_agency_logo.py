@@ -90,3 +90,23 @@ def test_a_small_file_with_huge_dimensions_is_refused(store):
     assert api.put("/v1/agency/logo", content=image(size=(2001, 10))).status_code == 422
     assert api.put("/v1/agency/logo", content=image(size=(2000, 2000), color=(0, 0, 0))).status_code in (204, 413)  # 4M px is the limit
     assert api.put("/v1/agency/logo", content=image(size=(2000, 2001))).status_code == 422
+
+
+def test_the_sale_invoice_is_the_agencys_own_and_never_for_a_cancelled_booking(store, monkeypatch):
+    monkeypatch.setattr(booking_store, "list_agency_dashboard_bookings",
+                        lambda agency_id: [row(1), row(2, status="cancelled"), row(3, total_minor=None)])
+    monkeypatch.setattr(agency_bookings.booking_people, "read", lambda ref: people(traveler(0, "Ali")))
+    monkeypatch.setattr(agency_logos, "agency_name", lambda agency_id: "Sky Travels")
+    api = client()
+    ok = api.get("/v1/agency/bookings/B1/invoice.pdf")
+    assert ok.status_code == 200 and ok.content.startswith(b"%PDF")
+    assert ok.headers["content-disposition"] == 'attachment; filename="B1-invoice.pdf"'
+    import pymupdf
+
+    with pymupdf.open(stream=ok.content, filetype="pdf") as pdf:
+        text = "".join(page.get_text() for page in pdf)
+    assert "SALE INVOICE" in text and "Sky Travels" in text and "Invoice for booking" in text
+    assert "SooperFare" not in text and "supplier" not in text.lower().replace("supplier rules", "")
+    assert api.get("/v1/agency/bookings/B2/invoice.pdf").status_code == 409
+    assert api.get("/v1/agency/bookings/B3/invoice.pdf").status_code == 409
+    assert api.get("/v1/agency/bookings/NOPE/invoice.pdf").status_code == 404

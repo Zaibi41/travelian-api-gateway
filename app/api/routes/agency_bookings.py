@@ -123,3 +123,30 @@ async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_l
         content = await run_in_threadpool(itinerary_pdf_service.to_png, content)
         media, filename = "image/png", f"{safe}-itinerary{'' if fare else '-no-fare'}.png"
     return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@router.get("/{booking_id}/invoice.pdf", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}, 404: {"description": "No such booking in this agency."},
+                       409: {"description": "Nothing to invoice yet (no price, or cancelled or expired)."}})
+async def agency_invoice(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+    """The agency's sale invoice for a booking: the agency's name and logo, the customer, the travelers with the fare, Total, Paid
+    and Due. Never a supplier name, cost or profit. No tax lines (they wait for the accountant, spec item 9)."""
+    bookings = await run_in_threadpool(_read_bookings, viewer)
+    booking = service.find_booking(bookings, booking_id)
+    if booking is None or not service.visible_to(booking, NONE):
+        raise HTTPException(404, "Booking not found.")
+    if not booking.total_minor or booking.status in ("cancelled", "expired"):
+        raise HTTPException(409, "There is no invoice for a booking without a price, or one that was cancelled or expired.")
+    try:
+        people = await run_in_threadpool(booking_people.read, booking_id)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Booking details are not available.") from None
+    document = itinerary_pdf_service.document_for(booking, people, pnr=service.visible_pnr(booking, NONE), show_fare=True)
+    document.kind = "invoice"
+    document.issuer = await run_in_threadpool(agency_logos.agency_name, viewer.agency_id)
+    logo = await run_in_threadpool(agency_logos.get, viewer.agency_id)
+    if logo is not None:
+        document.logo = logo[1]
+    content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
+    return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{safe}-invoice.pdf"', "Cache-Control": "no-store"})

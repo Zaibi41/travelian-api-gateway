@@ -250,6 +250,8 @@ class Itinerary:
     fare_note: str | None = None  # shown next to the fare, e.g. "Non-refundable · Non-changeable" (group bookings that carry it)
     show_fare: bool = True  # False (issue #18): a print without fare: no FARE column, no Total / Paid / Due
     card_fee_minor: int = 0  # card fee paid on top of the fare (travelian#74); printed under Paid when not 0
+    kind: str = "itinerary"  # "invoice": a sale invoice (no status banner; issued by `issuer`)
+    issuer: str | None = None  # the agency that issues an invoice
     logo: bytes | None = None  # an agency's own logo (PNG or JPEG) printed in place of Travelian's; None: Travelian's
 
     @property
@@ -279,9 +281,9 @@ def _section(title: str, width: float) -> KeepTogether:
 def _header(doc: Itinerary, width: float) -> Table:
     logo = _agency_logo(doc.logo, 15 * mm) if doc.logo else None
     logo = logo or _image(ASSETS / "travelian-logo.png", 15 * mm)
-    title = "E-TICKET & ITINERARY" if doc.state == "issued" else "BOOKING ITINERARY"
+    title = "SALE INVOICE" if doc.kind == "invoice" else ("E-TICKET & ITINERARY" if doc.state == "issued" else "BOOKING ITINERARY")
     right = [_p(title, size=13, bold=True, color=NAVY, align=TA_RIGHT), Spacer(1, 2),
-             _p(f"Booking reference  {doc.reference}", size=9.5, bold=True, align=TA_RIGHT)]
+             _p(f"{'Invoice for booking' if doc.kind == 'invoice' else 'Booking reference'}  {doc.reference}", size=9.5, bold=True, align=TA_RIGHT)]
     if doc.pnr:
         right.append(_p(f"PNR  {doc.pnr}", size=12, bold=True, color=TEAL, align=TA_RIGHT))
     table = Table([[logo, right]], colWidths=[width * 0.5, width * 0.5])
@@ -308,6 +310,15 @@ def _banner(doc: Itinerary, width: float) -> Table:
     table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), background), ("BOX", (0, 0), (-1, -1), 1, border), ("ROUNDEDCORNERS", [6, 6, 6, 6]),
                                ("LEFTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
     return table
+
+
+def _issued_by(doc: Itinerary, width: float) -> Table:
+    """A sale invoice: who issues it (the agency), the date and the customer; the booking is Travelian's."""
+    left = [_p(doc.issuer or TRAVELIAN["name"], size=10, bold=True, color=NAVY), _line("Invoice date", pkt(doc.created_at))]
+    if doc.customer:
+        left.append(_line("Customer", doc.customer))
+    right = [_p("Booked through Travelian", size=10, bold=True, color=NAVY), _p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9)]
+    return _card([[left, right]], [width / 2, width / 2], [("LINEAFTER", (0, 0), (0, 0), 0.6, LINE)])
 
 
 def _booked_by(doc: Itinerary, width: float) -> Table:
@@ -413,9 +424,12 @@ def render(doc: Itinerary, now: datetime) -> bytes:
 
     template = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin, bottomMargin=26 * mm,
                                  title=f"Travelian {doc.reference}", author="Travelian", subject="Booking itinerary", creator="Travelian")
-    story = [_header(doc, width), Spacer(1, 4 * mm), _banner(doc, width),
-             _section("Booked by / Contact", width), _booked_by(doc, width),
+    invoice = doc.kind == "invoice"
+    story = [_header(doc, width), Spacer(1, 4 * mm)] + ([] if invoice else [_banner(doc, width)]) + [
+             _section("Issued by" if invoice else "Booked by / Contact", width), (_issued_by if invoice else _booked_by)(doc, width),
              _section("Travelers", width), _travelers(doc, width)]
+    if invoice:
+        story += [Spacer(1, 2 * mm), _p("This is a sale invoice for the booking above. It does not include tax details.", size=8.5, color=MUTED)]
     if doc.fare_note:
         story += [Spacer(1, 1.5 * mm), _p(doc.fare_note, size=8.5, bold=True, color=NAVY, align=TA_RIGHT)]
     story.append(_section("Flights", width))
