@@ -1,6 +1,99 @@
 {
   "components": {
     "schemas": {
+      "AccountEntry": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "balance_minor": {
+            "title": "Balance Minor",
+            "type": "integer"
+          },
+          "credit_minor": {
+            "title": "Credit Minor",
+            "type": "integer"
+          },
+          "debit_minor": {
+            "title": "Debit Minor",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "booking",
+              "payment",
+              "cancellation",
+              "refund"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "reference",
+          "debit_minor",
+          "credit_minor",
+          "balance_minor"
+        ],
+        "title": "AccountEntry",
+        "type": "object"
+      },
+      "AccountLedger": {
+        "properties": {
+          "balance_minor": {
+            "title": "Balance Minor",
+            "type": "integer"
+          },
+          "billed_minor": {
+            "title": "Billed Minor",
+            "type": "integer"
+          },
+          "currency": {
+            "const": "PKR",
+            "default": "PKR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AccountEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "paid_minor": {
+            "title": "Paid Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "billed_minor",
+          "paid_minor",
+          "balance_minor",
+          "entries"
+        ],
+        "title": "AccountLedger",
+        "type": "object"
+      },
       "AccountList": {
         "properties": {
           "business": {
@@ -1152,6 +1245,103 @@
         "title": "AgencyEvent",
         "type": "object"
       },
+      "AgencyLedgerEntryView": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "balance": {
+            "$ref": "#/components/schemas/BookingMoney",
+            "description": "Running balance owed by the agency; a minus is owed to the agency."
+          },
+          "booking_reference": {
+            "title": "Booking Reference",
+            "type": "string"
+          },
+          "credit": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "debit": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "kind": {
+            "enum": [
+              "booking",
+              "payment",
+              "cancellation",
+              "refund"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "booking_reference",
+          "debit",
+          "credit",
+          "balance"
+        ],
+        "title": "AgencyLedgerEntryView",
+        "type": "object"
+      },
+      "AgencyLedgerView": {
+        "properties": {
+          "agency_id": {
+            "title": "Agency Id",
+            "type": "string"
+          },
+          "agency_name": {
+            "title": "Agency Name",
+            "type": "string"
+          },
+          "balance": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "billed": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "entries": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/AgencyLedgerEntryView"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "paid": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "wallet_balance": {
+            "$ref": "#/components/schemas/BookingMoney"
+          }
+        },
+        "required": [
+          "agency_id",
+          "agency_name",
+          "billed",
+          "paid",
+          "balance",
+          "wallet_balance",
+          "entries"
+        ],
+        "title": "AgencyLedgerView",
+        "type": "object"
+      },
       "AgencyProfileChange": {
         "additionalProperties": false,
         "description": "Super Admin edit of the Profile tab. Send every field; fields left as they are aren't audited.",
@@ -1608,7 +1798,8 @@
           "kind": {
             "enum": [
               "deposit",
-              "adjustment"
+              "adjustment",
+              "booking_payment"
             ],
             "title": "Kind",
             "type": "string"
@@ -29136,6 +29327,64 @@
         ]
       }
     },
+    "/v1/admin/finance/agency-wallets/{agency_id}/ledger": {
+      "get": {
+        "description": "One agency's complete account with Travelian (bookings charged, payments, cancellations, refunds) and its wallet\nbalance. The same figures the agency sees on its own Ledger.",
+        "operationId": "agency_account_ledger_v1_admin_finance_agency_wallets__agency_id__ledger_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyLedgerView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Account Ledger",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
     "/v1/admin/finance/agency-wallets/{agency_id}/low": {
       "put": {
         "operationId": "set_agency_wallet_low_v1_admin_finance_agency_wallets__agency_id__low_put",
@@ -42115,6 +42364,36 @@
         "summary": "Agency Dashboard Summary",
         "tags": [
           "agency dashboard"
+        ]
+      }
+    },
+    "/v1/agency/ledger": {
+      "get": {
+        "description": "The agency's complete account with Travelian, newest first: bookings charged, payments, cancellations and refunds,\nwith a running balance (what is owed; a minus is owed to the agency). Never cost, margin or supplier data.",
+        "operationId": "agency_account_ledger_v1_agency_ledger_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLedger"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Account Ledger",
+        "tags": [
+          "agency wallet"
         ]
       }
     },

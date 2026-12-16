@@ -81,3 +81,19 @@ def test_refund_does_nothing_for_bookings_not_paid_from_a_wallet(database):
     assert wallets.refund_if_wallet_paid(ref) == 0
     plain = insert(connection)["reference"]
     assert wallets.refund_if_wallet_paid(plain) == 0 and balance(connection) == 5_000_000
+
+
+def test_account_ledger_has_bookings_payments_cancellations_and_refunds_with_a_running_balance(database):
+    connection, _, _ = database
+    ref = setup(connection, 5_000_000, total_minor=1_000_000)
+    other = setup(connection, 0, total_minor=400_000)
+    wallets.pay_booking("ag-w1", ref, "user-w1")
+    connection.execute(sa.text("UPDATE bookings SET booking_status = 'cancelled' WHERE reference = :r"), {"r": other})
+    wallets.refund_if_wallet_paid(ref)
+    foreign = insert(connection, total_minor=777_000)  # another tenant's booking never appears
+    rows = wallets.account_ledger("ag-w1")
+    kinds = sorted((r["kind"], r["reference"]) for r in rows)
+    assert kinds == sorted([("booking", ref), ("booking", other), ("payment", ref), ("cancellation", other), ("refund", ref)])
+    assert foreign["reference"] not in {r["reference"] for r in rows}
+    assert rows[-1]["balance_minor"] == (1_000_000 + 400_000) - 1_000_000 - 400_000 + 1_000_000
+    assert wallets.account_ledger("ag-w2") == []

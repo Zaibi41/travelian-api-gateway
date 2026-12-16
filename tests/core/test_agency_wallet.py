@@ -37,3 +37,30 @@ def test_pay_from_wallet_uses_the_callers_agency_and_passes_refusals_through(mon
     monkeypatch.setattr(wallets, "pay_booking", short)
     refused = client().post("/v1/agency/bookings/TRV-1/pay-from-wallet")
     assert refused.status_code == 409 and refused.json()["code"] == "insufficient_wallet"
+
+
+def test_account_ledger_totals_and_order(monkeypatch):
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rows = [dict(at=at, kind="booking", reference="TRV-1", note="flight", debit_minor=100_000, credit_minor=0, balance_minor=100_000),
+            dict(at=at, kind="payment", reference="TRV-1", note="wallet", debit_minor=0, credit_minor=60_000, balance_minor=40_000)]
+    monkeypatch.setattr(wallets, "account_ledger", lambda agency_id: rows)
+    body = client().get("/v1/agency/ledger").json()
+    assert (body["billed_minor"], body["paid_minor"], body["balance_minor"]) == (100_000, 60_000, 40_000)
+    assert [e["kind"] for e in body["entries"]] == ["payment", "booking"]
+
+
+def test_finance_sees_one_agencys_complete_ledger_and_others_are_refused(monkeypatch):
+    import app.core.field_visibility as fv
+    from tests.core.test_finance import _client
+
+    at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rows = [dict(at=at, kind="booking", reference="TRV-1", note="flight", debit_minor=100_000, credit_minor=0, balance_minor=100_000),
+            dict(at=at, kind="payment", reference="TRV-1", note="wallet", debit_minor=0, credit_minor=60_000, balance_minor=40_000)]
+    seen = []
+    monkeypatch.setattr(wallets, "account_ledger", lambda agency_id: seen.append(agency_id) or rows)
+    monkeypatch.setattr(wallets, "statement", lambda agency_id: (wallets.Wallet(agency_id, "Sky Travels", "active", 25_000, 0, None, None), []))
+    body = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/agency-wallets/ag-9/ledger").json()
+    assert seen == ["ag-9"] and body["agency_name"] == "Sky Travels"
+    assert (body["billed"]["amount_minor"], body["paid"]["amount_minor"], body["balance"]["amount_minor"], body["wallet_balance"]["amount_minor"]) == (100_000, 60_000, 40_000, 25_000)
+    assert [e["kind"] for e in body["entries"]] == ["payment", "booking"]
+    assert _client(monkeypatch, "agency_owner", {fv.FINANCE}).get("/v1/admin/finance/agency-wallets/ag-9/ledger").status_code == 403
