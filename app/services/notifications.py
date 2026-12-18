@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 KINDS = {"hold_created", "booking_requested", "restricted_request", "bank_transfer_hold", "paid_issuance_pending", "auto_issued",
          "auto_issue_failed", "paid_not_ticketed", "book_only_hold", *("paid_not_issued", "paid_not_issued_30m", "paid_hold_lost"),
-         "contact_message", "ticket_deadline"}
+         "contact_message", "ticket_deadline", "agency_application"}
 
 #: Red alerts: a customer paid by card and has no ticket. Shown as urgent in the admin (Notifications > Booking alerts).
 URGENT_KINDS = frozenset({"paid_not_issued", "paid_not_issued_30m", "paid_hold_lost", "low_supplier_balance"})
@@ -210,3 +210,30 @@ async def contact_message(*, name: str, email: str | None, phone: str | None, me
             await run_in_threadpool(_mark_emailed, notification_id)
         except Exception:  # noqa: BLE001
             pass
+
+
+async def agency_application(*, agency_id: str, agency_name: str, contact_name: str, contact_email: str, contact_phone: str) -> None:
+    """A Travel Partner has applied: recorded in the admin (Notifications) first, then emailed to the team, so the request
+    can't be missed. Never raises: the application is already saved. The team's own email list and switch apply
+    (System > Settings); only what the applicant typed on the sign-up form is included."""
+    one_line = " ".join(agency_name.split())[:80]
+    title = f"New Travel Partner application: {one_line}"
+    details = {"agency_id": agency_id, "agency_name": one_line, "contact_name": " ".join(contact_name.split())[:80],
+               "contact_email": contact_email, "contact_phone": contact_phone}
+    try:
+        notification_id = await run_in_threadpool(_record, "agency_application", None, title, details)
+    except Exception as error:  # noqa: BLE001
+        logger.error("Agency application notification not recorded", extra={"agency_id": agency_id, "error_type": type(error).__name__})
+        return
+    body = "\n".join([title, "", f"Agency: {one_line}", f"Contact: {details['contact_name']}", f"Email: {contact_email}",
+                      f"Mobile: {contact_phone}", "", "Review it in the admin under Agencies > Pending requests, then approve or reject it.",
+                      "The applicant cannot sign in until a super admin approves."])
+    sent, why = await run_in_threadpool(_send_email_reporting, title, body, None)
+    if sent:
+        try:
+            await run_in_threadpool(_mark_emailed, notification_id)
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        logger.warning(f"Agency application email not sent ({why}); it is in the admin under Notifications",
+                       extra={"agency_id": agency_id})
