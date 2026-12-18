@@ -118,8 +118,9 @@ class PublicQuotationView(BaseModel):
 
 
 class QuotationShare(BaseModel):
-    whatsapp_text: str = Field(description="Plain text for a WhatsApp message, with the PDF link.")
+    whatsapp_text: str = Field(description="Plain text for a WhatsApp message, with the page link and the PDF link.")
     whatsapp_url: str = Field(description="https://wa.me/?text=... for the same text: opens WhatsApp to choose who gets it.")
+    page_url: str = Field(description="Public link to the quotation page on the website (PUBLIC_SITE_URL + /quotation/<token>; no sign-in).")
     pdf_url: str = Field(description="Public link to the quotation PDF (no sign-in).")
 
 

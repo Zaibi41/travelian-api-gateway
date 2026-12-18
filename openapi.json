@@ -16479,13 +16479,18 @@
       },
       "QuotationShare": {
         "properties": {
+          "page_url": {
+            "description": "Public link to the quotation page on the website (PUBLIC_SITE_URL + /quotation/<token>; no sign-in).",
+            "title": "Page Url",
+            "type": "string"
+          },
           "pdf_url": {
             "description": "Public link to the quotation PDF (no sign-in).",
             "title": "Pdf Url",
             "type": "string"
           },
           "whatsapp_text": {
-            "description": "Plain text for a WhatsApp message, with the PDF link.",
+            "description": "Plain text for a WhatsApp message, with the page link and the PDF link.",
             "title": "Whatsapp Text",
             "type": "string"
           },
@@ -16498,6 +16503,7 @@
         "required": [
           "whatsapp_text",
           "whatsapp_url",
+          "page_url",
           "pdf_url"
         ],
         "title": "QuotationShare",

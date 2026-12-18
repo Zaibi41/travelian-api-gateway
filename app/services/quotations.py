@@ -278,6 +278,11 @@ def public_view(quotation: Quotation) -> PublicQuotationView:
 
 # ---------- sharing ----------
 
+def page_url(quotation: Quotation) -> str:
+    """The site's public page for this quotation (PUBLIC_SITE_URL, never hard-coded)."""
+    return f"{settings.public_site_url.rstrip('/')}/quotation/{quotation.share_token}"
+
+
 def pdf_url(quotation: Quotation) -> str:
     return f"{settings.public_api_url}/v1/public/quotations/{quotation.share_token}/pdf"
 
@@ -306,10 +311,11 @@ def whatsapp_text(quotation: Quotation) -> str:
             lines.append("  " + " · ".join(extras))
     lines += ["", f"Travelers: {_travelers_text(travelers)} ({trip.cabin.replace('_', ' ')})",
               f"Total: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}",
-              f"Valid until: {itinerary_pdf.pkt(quotation.valid_until)}", "", f"Quotation PDF: {pdf_url(quotation)}"]
+              f"Valid until: {itinerary_pdf.pkt(quotation.valid_until)}", "", f"View your quotation: {page_url(quotation)}", f"PDF: {pdf_url(quotation)}"]
     return "\n".join(lines)
 
 
 def share(quotation: Quotation) -> QuotationShare:
     text = whatsapp_text(quotation)
-    return QuotationShare(whatsapp_text=text, whatsapp_url="https://wa.me/?text=" + urllib.parse.quote(text, safe=""), pdf_url=pdf_url(quotation))
+    return QuotationShare(whatsapp_text=text, whatsapp_url="https://wa.me/?text=" + urllib.parse.quote(text, safe=""), page_url=page_url(quotation),
+                          pdf_url=pdf_url(quotation))

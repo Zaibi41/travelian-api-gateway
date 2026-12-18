@@ -21,3 +21,9 @@ edit to change). The public share routes (`/v1/public/quotations/{token}`, `/pdf
 
 `GET /v1/quotations/summary` -> `{ "pending": n }`: quotes drafted but not sent or accepted, and still valid, in the caller's scope
 (an agency's own; back office all). `0` is a real zero; an error means no data (hide the card).
+
+## Sharing
+
+`GET /v1/quotations/{id}/share` -> `{ whatsapp_text, whatsapp_url, page_url, pdf_url }`. `page_url` is the website's public quotation
+page: `PUBLIC_SITE_URL` (an existing setting, default https://travelian.pk) + `/quotation/<share_token>`. The message text carries
+the page link and the PDF link; `whatsapp_url` is the wa.me link for the same text; `pdf_url` stays as its own field.

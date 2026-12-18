@@ -439,6 +439,19 @@ def test_an_unknown_token_is_a_404(api):
         assert api.get("/v1/public/quotations/" + "U" * 32).status_code == 404
 
 
+def test_the_share_message_and_link_point_to_the_sites_quotation_page_from_the_configured_address(api):
+    import urllib.parse
+    from app.core.config import settings
+
+    with patch.object(store, "get", return_value=quotation()), patch.object(settings, "public_site_url", "https://site.example.test/"):
+        share = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111/share").json()
+    page = "https://site.example.test/quotation/" + "T" * 32
+    assert share["page_url"] == page
+    assert f"View your quotation: {page}" in share["whatsapp_text"]
+    assert urllib.parse.quote(page, safe="") in share["whatsapp_url"]          # the wa.me link carries the page link
+    assert share["pdf_url"].endswith("/pdf") and share["pdf_url"] != page       # the PDF link stays, as its own field
+
+
 def test_the_share_text_has_the_flights_total_validity_and_the_pdf_link(api):
     with patch.object(store, "get", return_value=quotation()):
         share = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111/share").json()
@@ -446,6 +459,7 @@ def test_the_share_text_has_the_flights_total_validity_and_the_pdf_link(api):
     assert "Fare quotation from Travelian" in text and "For: Ayesha Khan" in text and "Karachi (KHI)" in text and "PK211" in text
     assert "2 Adults, 1 Child" in text and "Total: Rs 95,000" in text and "Valid until:" in text
     assert share["pdf_url"] in text and share["pdf_url"].endswith("/v1/public/quotations/" + "T" * 32 + "/pdf")
+    assert share["page_url"] in text and share["page_url"].endswith("/quotation/" + "T" * 32)
     assert share["whatsapp_url"].startswith("https://wa.me/?text=") and "AIRSIALAPI" not in text
     assert "Rs 90,000" not in text and "Rs 5,000" not in text  # the fare/markup split is not shared
 
