@@ -16268,6 +16268,27 @@
             "title": "Flights",
             "type": "array"
           },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sending agency's logo (public link), only when the agency has set one. Quotes made by Travelian carry none: the page and PDF use the Travelian logo.",
+            "title": "Logo Url"
+          },
+          "product": {
+            "default": "flight",
+            "enum": [
+              "flight",
+              "group"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
           "quoted_by": {
             "title": "Quoted By",
             "type": "string"
@@ -16347,6 +16368,22 @@
       },
       "QuotationCreate": {
         "properties": {
+          "adults": {
+            "default": 1,
+            "description": "Group fares only: the travelers quoted.",
+            "maximum": 9.0,
+            "minimum": 1.0,
+            "title": "Adults",
+            "type": "integer"
+          },
+          "children": {
+            "default": 0,
+            "description": "Group fares only.",
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Children",
+            "type": "integer"
+          },
           "customer_name": {
             "anyOf": [
               {
@@ -16360,14 +16397,42 @@
             "title": "Customer Name"
           },
           "fare_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Outbound fare, then the return fare for a round trip; one per flight for multi-city: the same ids reprice takes.",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 4,
-            "minItems": 1,
-            "title": "Fare Ids",
-            "type": "array"
+            "title": "Fare Ids"
+          },
+          "group_ticket_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f-]{36}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Group Ticketing fare (its id from the group search), instead of search_id and fare_ids. Priced on the server for adults, children and infants.",
+            "title": "Group Ticket Id"
+          },
+          "infants": {
+            "default": 0,
+            "description": "Group fares only; at most one per adult.",
+            "maximum": 9.0,
+            "minimum": 0.0,
+            "title": "Infants",
+            "type": "integer"
           },
           "markup_minor": {
             "default": 0,
@@ -16378,11 +16443,18 @@
             "type": "integer"
           },
           "search_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "The flight search the fares come from (admin Search > Flights).",
-            "maxLength": 64,
-            "minLength": 8,
-            "title": "Search Id",
-            "type": "string"
+            "title": "Search Id"
           },
           "valid_until": {
             "anyOf": [
@@ -16398,10 +16470,6 @@
             "title": "Valid Until"
           }
         },
-        "required": [
-          "search_id",
-          "fare_ids"
-        ],
         "title": "QuotationCreate",
         "type": "object"
       },
@@ -16593,6 +16661,16 @@
           },
           "markup": {
             "$ref": "#/components/schemas/FlightMoney"
+          },
+          "product": {
+            "default": "flight",
+            "description": "group: made from a Group Ticketing fare.",
+            "enum": [
+              "flight",
+              "group"
+            ],
+            "title": "Product",
+            "type": "string"
           },
           "quoted_by": {
             "description": "The agency's name, or Travelian.",
@@ -47120,6 +47198,58 @@
           }
         ],
         "summary": "Public Quotation",
+        "tags": [
+          "public quotations"
+        ]
+      }
+    },
+    "/v1/public/quotations/{token}/logo": {
+      "get": {
+        "description": "The logo of the agency that made this quotation. Quotes made by Travelian have none.",
+        "operationId": "public_quotation_logo_v1_public_quotations__token__logo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{20,64}$",
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {},
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such quotation, or its sender has no logo."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Quotation Logo",
         "tags": [
           "public quotations"
         ]
