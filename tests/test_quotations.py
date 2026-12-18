@@ -351,3 +351,75 @@ def test_a_database_problem_is_a_503_in_words(api):
     with patch.object(store, "get", side_effect=OperationalError("x", {}, Exception("down"))):
         answer = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111")
     assert answer.status_code == 503 and "not available" in answer.json()["detail"]
+
+
+# ---------- module access (Bookings): view reads, edit changes, the public link needs neither ----------
+
+@pytest.fixture
+def guarded():
+    """The real module_guard on the quotation routes, with a role whose Bookings level the test sets."""
+    from fastapi import Depends, HTTPException
+
+    from app.core import modules
+    from app.core.authentication import require_authenticated_user
+
+    level = {"bookings": "view"}
+
+    def check(identity, module, needed):
+        if not modules.allows(level.get(module), needed):
+            raise HTTPException(403, "Your role can only view Bookings." if level.get(module) else "Your role can't open Bookings.")
+
+    app = FastAPI(dependencies=[Depends(modules.module_guard)])
+    app.include_router(routes.router, prefix="/v1")
+    app.include_router(routes.public_router, prefix="/v1")
+    app.dependency_overrides[require_booking_user] = lambda: BACK
+    app.dependency_overrides[require_authenticated_user] = lambda: SimpleNamespace(subject="u-staff")
+    with patch.object(modules, "_check", side_effect=check), patch.object(routes, "PUBLIC_LIMIT", public_booking.RateLimiter(50, 60)):
+        client = TestClient(app)
+        client.level = level
+        yield client
+
+
+QID = "11111111-1111-1111-1111-111111111111"
+CHANGES = [("post", "/v1/quotations", {"search_id": "search-123", "fare_ids": ["fare-1"]}), ("post", f"/v1/quotations/{QID}/send", None),
+           ("post", f"/v1/quotations/{QID}/revise", {"markup_minor": 1}), ("post", f"/v1/quotations/{QID}/accept", {})]
+READS = [("get", "/v1/quotations", None), ("get", f"/v1/quotations/{QID}", None), ("get", f"/v1/quotations/{QID}/share", None),
+         ("get", f"/v1/quotations/{QID}/pdf", None)]
+
+
+@pytest.mark.module_access
+@pytest.mark.parametrize("method,path,body", CHANGES)
+def test_view_only_bookings_cannot_create_send_revise_or_accept(guarded, method, path, body):
+    with patch.object(store, "get") as get, patch.object(store, "insert") as insert, patch.object(store, "revise") as revise, \
+         patch.object(store, "mark_sent") as sent, patch.object(store, "mark_accepted") as accepted:
+        answer = guarded.request(method, path, json=body)
+    assert answer.status_code == 403 and "only view Bookings" in answer.json()["detail"]
+    for untouched in (get, insert, revise, sent, accepted):
+        untouched.assert_not_called()
+
+
+@pytest.mark.module_access
+@pytest.mark.parametrize("method,path,body", READS)
+def test_view_only_bookings_can_still_read_and_share(guarded, method, path, body):
+    with patch.object(store, "get", return_value=quotation()), patch.object(store, "listing", return_value=(0, [])):
+        assert guarded.request(method, path, json=body).status_code == 200
+
+
+@pytest.mark.module_access
+@pytest.mark.parametrize("method,path,body", CHANGES + READS)
+def test_no_bookings_access_cannot_use_quotations_at_all(guarded, method, path, body):
+    guarded.level.clear()
+    with patch.object(store, "get", return_value=quotation()), patch.object(store, "listing", return_value=(0, [])):
+        assert guarded.request(method, path, json=body).status_code == 403
+
+
+@pytest.mark.module_access
+def test_the_public_share_link_works_without_sign_in_or_any_module_access(guarded):
+    from app.core.authentication import require_authenticated_user
+
+    guarded.level.clear()
+    del guarded.app.dependency_overrides[require_authenticated_user]  # nobody is signed in
+    token = "T" * 32
+    with patch.object(store, "get_by_token", return_value=quotation()):
+        assert guarded.get(f"/v1/public/quotations/{token}").status_code == 200
+        assert guarded.get(f"/v1/public/quotations/{token}/pdf").status_code == 200
