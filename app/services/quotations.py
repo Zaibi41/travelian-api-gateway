@@ -1,0 +1,261 @@
+"""Ticket quotations (gateway#101).
+
+A quotation is made from a flight search result: the fares are repriced with the supplier now (the existing reprice, which
+also prices them for the caller's own channel: an agency's price, or Travelian's), and what the customer needs is kept:
+the flights as shown, the fare, the sender's markup and a valid-until time. Supplier names, supplier cost, margin and
+internal ids are never stored or sent. Accepting one repeats the search and the reprice, so a fare that changed is shown
+(and must be accepted) before anything is held: the hold itself is the existing flow, run with the returned search_id and
+fare_ids.
+"""
+
+from __future__ import annotations
+
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+
+from starlette.concurrency import run_in_threadpool
+
+from app.core.agency_user import agency_id_of
+from app.core.config import settings
+from app.core.field_visibility import BackOfficeUser
+from app.db import quotations as store
+from app.db.quotations import Quotation
+from app.schemas.flights import FlightSearchRequest
+from app.schemas.live_flights import FlightMoney, FlightSearchView
+from app.schemas.quotations import (PublicQuotationView, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationRevise, QuotationShare,
+                                    QuotationView, Revalidation, Travelers, Trip)
+from app.services import itinerary_pdf, live_flights
+
+MAX_VALIDITY = timedelta(days=30)
+DEFAULT_VALIDITY = timedelta(hours=24)
+#: What of a flight is kept: what the customer is shown. No provider, supplier name, cost or internal reference.
+_FLIGHT_KEYS = ("direction", "leg", "origin", "destination", "airline_code", "airline_name", "flight_number", "departure_local",
+                "arrival_local", "duration_minutes", "stops", "stop_cities", "fare_name", "baggage", "meal")
+
+
+class QuotationError(Exception):
+    """code: a stable reason for the page; message: the sentence to show."""
+
+    def __init__(self, status: int, message: str, code: str, **extra):
+        super().__init__(message)
+        self.status, self.message, self.code, self.extra = status, message, code, extra
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _valid_until(value: datetime | None) -> datetime:
+    at = now()
+    if value is None:
+        return at + DEFAULT_VALIDITY
+    value = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if value <= at:
+        raise QuotationError(422, "Choose a valid-until time in the future.", "invalid_valid_until")
+    if value > at + MAX_VALIDITY:
+        raise QuotationError(422, "A quotation can be valid for 30 days at most.", "invalid_valid_until")
+    return value
+
+
+def in_scope(quotation: Quotation, viewer: BackOfficeUser) -> bool:
+    """May this viewer see it at all: an agency user, only their agency's; back office, every quotation."""
+    agency = agency_id_of(viewer)
+    return agency is None or quotation.agency_id == agency
+
+
+def can_change(quotation: Quotation, viewer: BackOfficeUser) -> bool:
+    """Send, revise and accept need the sender's own price channel: an agency's own, or Travelian's own for back office."""
+    return quotation.agency_id == agency_id_of(viewer)
+
+
+def _flights(refs) -> list[dict]:
+    flights = []
+    for ref in refs:
+        if not ref.segment:
+            raise QuotationError(422, "This fare can't be quoted: its flight details are missing. Search again.", "not_quotable")
+        flight = {key: ref.segment.get(key) for key in _FLIGHT_KEYS if ref.segment.get(key) is not None}
+        if ref.leg and "leg" not in flight:
+            flight["leg"] = ref.leg
+        flights.append(flight)
+    return flights
+
+
+async def create(viewer: BackOfficeUser, body: QuotationCreate) -> Quotation:
+    session = live_flights.get_session(body.search_id, viewer.user_id)
+    if session is None:
+        raise QuotationError(404, "This search has expired. Search again.", "search_expired")
+    try:
+        refs = live_flights._selected_refs(session, body.fare_ids)
+        priced = await live_flights.reprice(body.search_id, body.fare_ids, viewer)
+    except live_flights.RepriceError as error:
+        raise QuotationError(error.status, error.message, error.code) from None
+    valid_until = _valid_until(body.valid_until)
+    return await run_in_threadpool(
+        store.insert, agency_id=agency_id_of(viewer), user_id=viewer.user_id, customer_name=(body.customer_name or "").strip() or None,
+        search_request=session.request.model_dump(mode="json"), itinerary=_flights(refs), currency=priced.selling_total.currency,
+        fare_minor=priced.selling_total.amount_minor, markup_minor=body.markup_minor, valid_until=valid_until)
+
+
+def _match(view: FlightSearchView, flights: list[dict]) -> list[str] | None:
+    """The fare ids, in the order reprice takes them, of the same flights and fares in a fresh search; None when gone."""
+    def same(flight, stored) -> bool:
+        return flight.flight_number == stored.get("flight_number") and flight.departure_local == stored.get("departure_local")
+
+    if view.itineraries is not None:  # multi-city
+        for itinerary in view.itineraries:
+            if len(itinerary.flights) != len(flights) or not all(same(a, b) for a, b in zip(itinerary.flights, flights)):
+                continue
+            wanted = [flight.get("fare_name") for flight in flights]
+            for fare in itinerary.fares:
+                if [leg.name for leg in fare.legs] == wanted:
+                    return list(fare.fare_ids)
+        return None
+    ids = []
+    for stored in flights:
+        journey = next((j for j in view.journeys if j.direction == stored.get("direction", "outbound")), None)
+        flight = next((f for f in journey.flights if same(f, stored)), None) if journey else None
+        fare = next((f for f in flight.fares if f.name == stored.get("fare_name")), None) if flight else None
+        if fare is None:
+            return None
+        ids.append(fare.id)
+    return ids
+
+
+async def revalidate(quotation: Quotation, viewer: BackOfficeUser) -> Revalidation:
+    """Search the same trip again, find the same flights and fare, and reprice them for the caller. Nothing is changed."""
+    request = FlightSearchRequest.model_validate(quotation.search_request)
+    if request.departure_date < now().date():
+        raise QuotationError(409, "The departure date has passed. Make a new quotation.", "trip_in_the_past")
+    view = await live_flights.search(request, viewer)
+    if view.status != "complete":
+        raise QuotationError(502, "The flight supplier couldn't be reached. Try again in a moment.", "supplier_unavailable")
+    fare_ids = _match(view, quotation.itinerary)
+    if fare_ids is None:
+        raise QuotationError(409, "These flights or this fare aren't offered any more. Make a new quotation.", "fare_gone")
+    try:
+        priced = await live_flights.reprice(view.search_id, fare_ids, viewer)
+    except live_flights.RepriceError as error:
+        raise QuotationError(error.status, error.message, error.code) from None
+    current = priced.selling_total.amount_minor
+    return Revalidation(
+        search_id=view.search_id, fare_ids=fare_ids, expires_at=view.expires_at,
+        quoted_fare=FlightMoney(amount_minor=quotation.fare_minor, currency=quotation.currency),
+        current_fare=FlightMoney(amount_minor=current, currency=priced.selling_total.currency),
+        price_changed=current != quotation.fare_minor or priced.selling_total.currency != quotation.currency,
+        current_total=FlightMoney(amount_minor=current + quotation.markup_minor, currency=priced.selling_total.currency))
+
+
+def _need_open(quotation: Quotation) -> None:
+    if quotation.status() == "accepted":
+        raise QuotationError(409, "This quotation was already accepted.", "already_accepted")
+    if quotation.status() == "expired":
+        raise QuotationError(409, "This quotation has expired. Revise it to set a new valid-until time.", "expired")
+
+
+async def accept(quotation: Quotation, viewer: BackOfficeUser, accept_price_change: bool) -> QuotationAccepted:
+    _need_open(quotation)
+    result = await revalidate(quotation, viewer)
+    if result.price_changed and not accept_price_change:
+        raise QuotationError(409, f"The fare changed from {itinerary_pdf.money(result.quoted_fare.amount_minor, result.quoted_fare.currency)} to "
+                                  f"{itinerary_pdf.money(result.current_fare.amount_minor, result.current_fare.currency)} since this quotation was made.",
+                             "price_changed", quoted_fare=result.quoted_fare.model_dump(), current_fare=result.current_fare.model_dump(),
+                             current_total=result.current_total.model_dump())
+    saved = await run_in_threadpool(store.mark_accepted, quotation.id, fare_minor=result.current_fare.amount_minor)
+    return QuotationAccepted(quotation=view(saved, viewer), revalidation=result)
+
+
+async def revise(quotation: Quotation, viewer: BackOfficeUser, body: QuotationRevise) -> Quotation:
+    if quotation.status() == "accepted":
+        raise QuotationError(409, "This quotation was already accepted.", "already_accepted")
+    fields = {}
+    if "customer_name" in body.model_fields_set:
+        fields["customer_name"] = (body.customer_name or "").strip() or None
+    if body.markup_minor is not None:
+        fields["markup_minor"] = body.markup_minor
+    if body.valid_until is not None:
+        fields["valid_until"] = _valid_until(body.valid_until)
+    elif quotation.status() == "expired":
+        raise QuotationError(422, "This quotation has expired: choose a new valid-until time.", "invalid_valid_until")
+    fare_minor = None
+    if body.refresh_price:
+        fare_minor = (await revalidate(quotation, viewer)).current_fare.amount_minor
+    return await run_in_threadpool(store.revise, quotation.id, fields=fields, fare_minor=fare_minor)
+
+
+async def send(quotation: Quotation) -> Quotation:
+    _need_open(quotation)
+    return await run_in_threadpool(store.mark_sent, quotation.id)
+
+
+# ---------- views ----------
+
+def _trip(quotation: Quotation) -> tuple[Trip, Travelers]:
+    request = quotation.search_request
+    return (Trip(origin=request["origin"], destination=request["destination"], departure_date=request["departure_date"],
+                 return_date=request.get("return_date"), multi_city=bool(request.get("legs")), cabin=request.get("cabin", "economy")),
+            Travelers(adults=request.get("adults", 1), children=request.get("children", 0), infants=request.get("infants", 0)))
+
+
+def quoted_by(quotation: Quotation) -> str:
+    return quotation.agency_name or "Travelian"
+
+
+def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
+    trip, travelers = _trip(quotation)
+    money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
+    at = now()
+    return QuotationView(
+        id=quotation.id, status=quotation.status(at), expiring=quotation.expiring(at), customer_name=quotation.customer_name,
+        quoted_by=quoted_by(quotation), trip=trip, travelers=travelers, flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
+        fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), total=money(quotation.total_minor),
+        valid_until=quotation.valid_until, sent_at=quotation.sent_at, accepted_at=quotation.accepted_at, revision=quotation.revision,
+        created_at=quotation.created_at, share_token=quotation.share_token, can_change=can_change(quotation, viewer))
+
+
+def public_view(quotation: Quotation) -> PublicQuotationView:
+    trip, travelers = _trip(quotation)
+    at = now()
+    return PublicQuotationView(
+        quoted_by=quoted_by(quotation), customer_name=quotation.customer_name, trip=trip, travelers=travelers,
+        flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
+        total=FlightMoney(amount_minor=quotation.total_minor, currency=quotation.currency), valid_until=quotation.valid_until,
+        expired=quotation.status(at) == "expired", accepted=quotation.status(at) == "accepted")
+
+
+# ---------- sharing ----------
+
+def pdf_url(quotation: Quotation) -> str:
+    return f"{settings.public_api_url}/v1/public/quotations/{quotation.share_token}/pdf"
+
+
+def _travelers_text(travelers: Travelers) -> str:
+    parts = [(travelers.adults, "Adult"), (travelers.children, "Child"), (travelers.infants, "Infant")]
+    return ", ".join(f"{count} {label if count == 1 else label + ('ren' if label == 'Child' else 's')}" for count, label in parts if count)
+
+
+def whatsapp_text(quotation: Quotation) -> str:
+    trip, travelers = _trip(quotation)
+    lines = [f"Fare quotation from {quoted_by(quotation)}"]
+    if quotation.customer_name:
+        lines.append(f"For: {quotation.customer_name}")
+    lines.append("")
+    for flight in quotation.itinerary:
+        label = f"Flight {flight['leg']}" if flight.get("leg") else "Return" if flight.get("direction") == "return" else "Outbound"
+        origin, destination = flight["origin"], flight["destination"]
+        number = " ".join(part for part in (flight.get("airline_name"), flight.get("flight_number")) if part)
+        lines.append(f"{label}: {itinerary_pdf.city(origin) or origin} ({origin}) to {itinerary_pdf.city(destination) or destination} ({destination})")
+        departs = " ".join(itinerary_pdf._local(flight.get("departure_local"))).strip()
+        arrives = " ".join(itinerary_pdf._local(flight.get("arrival_local"))).strip()
+        lines.append("  " + " · ".join(part for part in (number, f"departs {departs}" if departs else "", f"arrives {arrives}" if arrives else "") if part))
+        extras = [value for value in (flight.get("fare_name"), f"Baggage {flight['baggage']}" if flight.get("baggage") else "") if value]
+        if extras:
+            lines.append("  " + " · ".join(extras))
+    lines += ["", f"Travelers: {_travelers_text(travelers)} ({trip.cabin.replace('_', ' ')})",
+              f"Total: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}",
+              f"Valid until: {itinerary_pdf.pkt(quotation.valid_until)}", "", f"Quotation PDF: {pdf_url(quotation)}"]
+    return "\n".join(lines)
+
+
+def share(quotation: Quotation) -> QuotationShare:
+    text = whatsapp_text(quotation)
+    return QuotationShare(whatsapp_text=text, whatsapp_url="https://wa.me/?text=" + urllib.parse.quote(text, safe=""), pdf_url=pdf_url(quotation))

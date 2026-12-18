@@ -383,7 +383,7 @@ def _leg(doc: Itinerary, segment: dict, width: float) -> KeepTogether:
             cells.append(_p(f"Terminal {segment[f'{prefix}_terminal']}", size=8, color=MUTED))
         return cells
 
-    status = {"issued": "Ticketed", "paid": "Confirmed, not ticketed", "hold": "On hold"}.get(doc.state) or doc.booking_status.replace("_", " ").capitalize()
+    status = None if doc.kind == "quotation" else {"issued": "Ticketed", "paid": "Confirmed, not ticketed", "hold": "On hold"}.get(doc.state) or doc.booking_status.replace("_", " ").capitalize()
     logo = _airline_logo(code, airline, 8 * mm)
     side = ([logo, Spacer(1, 2)] if logo else []) + [_p(airline or "Airline not recorded", size=9.5, bold=True, color=NAVY)]
     if flight:

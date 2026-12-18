@@ -1,0 +1,144 @@
+"""Ticket quotations (migration 0060). One row per quotation; the money is whole minor units, the flights a snapshot."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+from sqlalchemy import text
+
+from app.db import agencies
+
+EXPIRING_WINDOW = timedelta(hours=2)
+
+_SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, q.created_by_user_id, q.customer_name, q.search_request,
+       q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at
+       FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id"""
+
+
+@dataclass(frozen=True)
+class Quotation:
+    id: str
+    share_token: str
+    agency_id: str | None
+    agency_name: str | None
+    created_by_user_id: str
+    customer_name: str | None
+    search_request: dict
+    itinerary: list[dict]
+    currency: str
+    fare_minor: int
+    markup_minor: int
+    valid_until: datetime
+    stored_status: str
+    sent_at: datetime | None
+    accepted_at: datetime | None
+    revision: int
+    created_at: datetime
+
+    @property
+    def total_minor(self) -> int:
+        return self.fare_minor + self.markup_minor
+
+    def status(self, now: datetime | None = None) -> str:
+        """draft, sent, accepted, or expired (valid_until passed and not accepted)."""
+        if self.stored_status == "accepted":
+            return "accepted"
+        return "expired" if self.valid_until <= (now or datetime.now(timezone.utc)) else self.stored_status
+
+    def expiring(self, now: datetime | None = None) -> bool:
+        now = now or datetime.now(timezone.utc)
+        return self.stored_status != "accepted" and now < self.valid_until <= now + EXPIRING_WINDOW
+
+
+def _quotation(row) -> Quotation:
+    return Quotation(row["id"], row["share_token"], row["agency_id"], row["agency_name"], row["created_by_user_id"], row["customer_name"],
+                     row["search_request"], row["itinerary"], row["currency"], int(row["fare_minor"]), int(row["markup_minor"]),
+                     row["valid_until"], row["status"], row["sent_at"], row["accepted_at"], int(row["revision"]), row["created_at"])
+
+
+def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, search_request: dict, itinerary: list[dict], currency: str,
+           fare_minor: int, markup_minor: int, valid_until: datetime) -> Quotation:
+    quotation_id = str(uuid4())
+    with agencies.application_engine().begin() as connection:
+        connection.execute(
+            text("INSERT INTO quotations (id, share_token, agency_id, created_by_user_id, customer_name, search_request, itinerary, currency,"
+                 " fare_minor, markup_minor, valid_until) VALUES (:id, :token, :agency, :user, :customer, CAST(:request AS jsonb),"
+                 " CAST(:itinerary AS jsonb), :currency, :fare, :markup, :valid)"),
+            {"id": quotation_id, "token": secrets.token_urlsafe(24), "agency": agency_id, "user": user_id, "customer": customer_name,
+             "request": json.dumps(search_request), "itinerary": json.dumps(itinerary), "currency": currency, "fare": fare_minor,
+             "markup": markup_minor, "valid": valid_until})
+        row = connection.execute(text(_SELECT + " WHERE q.id = :id"), {"id": quotation_id}).mappings().one()
+    return _quotation(row)
+
+
+def get(quotation_id: str) -> Quotation | None:
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(text(_SELECT + " WHERE q.id = :id"), {"id": quotation_id}).mappings().one_or_none()
+    return _quotation(row) if row else None
+
+
+def get_by_token(token: str) -> Quotation | None:
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(text(_SELECT + " WHERE q.share_token = :token"), {"token": token}).mappings().one_or_none()
+    return _quotation(row) if row else None
+
+
+def listing(*, agency_id: str | None, scoped: bool, status: str | None, q: str | None, limit: int, offset: int,
+            now: datetime | None = None) -> tuple[int, list[Quotation]]:
+    """Newest first. `scoped`: only this agency's quotations (an agency user); otherwise every quotation (back office)."""
+    now = now or datetime.now(timezone.utc)
+    where, params = [], {"now": now, "soon": now + EXPIRING_WINDOW, "limit": limit, "offset": offset}
+    if scoped:
+        where.append("q.agency_id = :agency")
+        params["agency"] = agency_id
+    if status == "draft" or status == "sent":
+        where.append("q.status = :status AND q.valid_until > :now")
+        params["status"] = status
+    elif status == "accepted":
+        where.append("q.status = 'accepted'")
+    elif status == "expired":
+        where.append("q.status <> 'accepted' AND q.valid_until <= :now")
+    elif status == "expiring":
+        where.append("q.status <> 'accepted' AND q.valid_until > :now AND q.valid_until <= :soon")
+    if q:
+        where.append("(q.customer_name ILIKE :q OR a.name ILIKE :q)")
+        params["q"] = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    clause = (" WHERE " + " AND ".join(where)) if where else ""
+    with agencies.application_engine().begin() as connection:
+        total = connection.scalar(text("SELECT count(*) FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id" + clause), params)
+        rows = connection.execute(text(_SELECT + clause + " ORDER BY q.created_at DESC, q.id LIMIT :limit OFFSET :offset"), params).mappings().all()
+    return int(total or 0), [_quotation(row) for row in rows]
+
+
+def mark_sent(quotation_id: str) -> Quotation | None:
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("UPDATE quotations SET status = 'sent', sent_at = now(), updated_at = now()"
+                                " WHERE id = :id AND status <> 'accepted'"), {"id": quotation_id})
+    return get(quotation_id)
+
+
+def revise(quotation_id: str, *, fields: dict, fare_minor: int | None = None) -> Quotation | None:
+    """A revised quotation goes back to a draft (it has to be sent again). `fields`: any of customer_name, markup_minor, valid_until."""
+    sets, params = ["status = 'draft'", "sent_at = NULL", "revision = revision + 1", "updated_at = now()"], {"id": quotation_id}
+    for name in ("customer_name", "markup_minor", "valid_until"):
+        if name in fields:
+            sets.append(f"{name} = :{name}")
+            params[name] = fields[name]
+    if fare_minor is not None:
+        sets.append("fare_minor = :fare")
+        params["fare"] = fare_minor
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text(f"UPDATE quotations SET {', '.join(sets)} WHERE id = :id AND status <> 'accepted'"), params)
+    return get(quotation_id)
+
+
+def mark_accepted(quotation_id: str, *, fare_minor: int) -> Quotation | None:
+    """Accepted at the fare just revalidated (the same fare when it did not change)."""
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("UPDATE quotations SET status = 'accepted', accepted_at = now(), fare_minor = :fare, updated_at = now()"
+                                " WHERE id = :id AND status <> 'accepted'"), {"id": quotation_id, "fare": fare_minor})
+    return get(quotation_id)

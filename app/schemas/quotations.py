@@ -1,0 +1,128 @@
+"""Ticket quotations (gateway#101): create from a flight search result, share, revise, accept after revalidation.
+
+What each viewer receives is decided in app.services.quotations. A quotation never carries supplier names, supplier cost,
+margin or internal ids; the public view carries even less (no agency or user ids, no markup split).
+"""
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.schemas.live_flights import FlightMoney
+
+Status = Literal["draft", "sent", "accepted", "expired"]
+StatusFilter = Literal["draft", "sent", "expiring", "expired", "accepted"]
+
+
+class QuotationCreate(BaseModel):
+    search_id: str = Field(min_length=8, max_length=64, description="The flight search the fares come from (admin Search > Flights).")
+    fare_ids: list[str] = Field(min_length=1, max_length=4, description="Outbound fare, then the return fare for a round trip; one per flight "
+                                "for multi-city: the same ids reprice takes.")
+    customer_name: str | None = Field(None, max_length=120)
+    markup_minor: int = Field(0, ge=0, le=100_000_000, description="The sender's own markup on the fare, for the whole quotation, in minor units.")
+    valid_until: datetime | None = Field(None, description="Default: 24 hours from now. At most 30 days ahead.")
+
+
+class QuotationRevise(BaseModel):
+    customer_name: str | None = Field(None, max_length=120, description="Send null to clear it.")
+    markup_minor: int | None = Field(None, ge=0, le=100_000_000)
+    valid_until: datetime | None = Field(None, description="At most 30 days ahead.")
+    refresh_price: bool = Field(False, description="Take the fare's current price (revalidated with the supplier) instead of the saved one.")
+
+
+class QuotationAccept(BaseModel):
+    accept_price_change: bool = Field(False, description="Needed when the fare costs something different now than in the quotation.")
+
+
+class QuoteFlight(BaseModel):
+    direction: Literal["outbound", "return"] = "outbound"
+    leg: int | None = Field(None, description="Multi-city: which flight (1, 2, ...).")
+    origin: str
+    destination: str
+    airline_code: str | None = None
+    airline_name: str | None = None
+    flight_number: str | None = None
+    departure_local: str | None = Field(None, description="Local time at origin, YYYY-MM-DDTHH:MM.")
+    arrival_local: str | None = None
+    duration_minutes: int | None = None
+    stops: int | None = None
+    stop_cities: list[str] = []
+    fare_name: str | None = None
+    baggage: str | None = None
+    meal: str | None = None
+
+
+class Travelers(BaseModel):
+    adults: int
+    children: int
+    infants: int
+
+
+class Trip(BaseModel):
+    origin: str
+    destination: str
+    departure_date: date
+    return_date: date | None = None
+    multi_city: bool = False
+    cabin: str
+
+
+class QuotationView(BaseModel):
+    id: str
+    status: Status = Field(description="expired: valid_until has passed and it was not accepted.")
+    expiring: bool = Field(description="Not expired, and valid for less than 2 more hours.")
+    customer_name: str | None = None
+    quoted_by: str = Field(description="The agency's name, or Travelian.")
+    trip: Trip
+    travelers: Travelers
+    flights: list[QuoteFlight]
+    fare: FlightMoney = Field(description="The fare as the sender's role is priced for it, when it was quoted.")
+    markup: FlightMoney
+    total: FlightMoney = Field(description="fare + markup: what the customer sees.")
+    valid_until: datetime
+    sent_at: datetime | None = None
+    accepted_at: datetime | None = None
+    revision: int
+    created_at: datetime
+    share_token: str = Field(description="The key of the public view and PDF; share only with the customer.")
+    can_change: bool = Field(description="The caller may send, revise and accept it: it was made in the caller's own scope "
+                                         "(their agency, or Travelian's own for back office).")
+
+
+class QuotationList(BaseModel):
+    total: int
+    items: list[QuotationView]
+
+
+class PublicQuotationView(BaseModel):
+    quoted_by: str
+    customer_name: str | None = None
+    trip: Trip
+    travelers: Travelers
+    flights: list[QuoteFlight]
+    total: FlightMoney
+    valid_until: datetime
+    expired: bool
+    accepted: bool
+
+
+class QuotationShare(BaseModel):
+    whatsapp_text: str = Field(description="Plain text for a WhatsApp message, with the PDF link.")
+    whatsapp_url: str = Field(description="https://wa.me/?text=... for the same text: opens WhatsApp to choose who gets it.")
+    pdf_url: str = Field(description="Public link to the quotation PDF (no sign-in).")
+
+
+class Revalidation(BaseModel):
+    search_id: str = Field(description="A fresh search for the same trip: continue with reprice and the hold using these.")
+    fare_ids: list[str] = Field(description="The same flights and fare, found in the fresh search, in the order reprice takes.")
+    expires_at: datetime
+    quoted_fare: FlightMoney
+    current_fare: FlightMoney
+    price_changed: bool
+    current_total: FlightMoney = Field(description="current_fare + the quotation's markup.")
+
+
+class QuotationAccepted(BaseModel):
+    quotation: QuotationView
+    revalidation: Revalidation
