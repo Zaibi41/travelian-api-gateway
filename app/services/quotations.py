@@ -5,19 +5,22 @@ also prices them for the caller's own channel: an agency's price, or Travelian's
 the flights as shown, the fare, the sender's markup and a valid-until time. Supplier names, supplier cost, margin and
 internal ids are never stored or sent. Accepting one repeats the search and the reprice, so a fare that changed is shown
 (and must be accepted) before anything is held: the hold itself is the existing flow, run with the returned search_id and
-fare_ids.
+fare_ids. The quotation becomes Accepted only when the booking made from it is recorded (link_booking).
 """
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.agency_user import agency_id_of
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
+from app.db import bookings as booking_store
 from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.schemas.flights import FlightSearchRequest
@@ -153,6 +156,8 @@ def _need_open(quotation: Quotation) -> None:
 
 
 async def accept(quotation: Quotation, viewer: BackOfficeUser, accept_price_change: bool) -> QuotationAccepted:
+    """The customer said yes: revalidate. Nothing is saved here: a failed hold must not leave an Accepted quotation. The caller
+    holds with the returned search_id and fare_ids, then records the booking (link_booking)."""
     _need_open(quotation)
     result = await revalidate(quotation, viewer)
     if result.price_changed and not accept_price_change:
@@ -160,8 +165,56 @@ async def accept(quotation: Quotation, viewer: BackOfficeUser, accept_price_chan
                                   f"{itinerary_pdf.money(result.current_fare.amount_minor, result.current_fare.currency)} since this quotation was made.",
                              "price_changed", quoted_fare=result.quoted_fare.model_dump(), current_fare=result.current_fare.model_dump(),
                              current_total=result.current_total.model_dump())
-    saved = await run_in_threadpool(store.mark_accepted, quotation.id, fare_minor=result.current_fare.amount_minor)
-    return QuotationAccepted(quotation=view(saved, viewer), revalidation=result)
+    return QuotationAccepted(quotation=view(quotation, viewer), revalidation=result)
+
+
+def _flight_key(flight: dict) -> tuple[str, str, str, str]:
+    return (re.sub(r"[\s-]", "", str(flight.get("flight_number") or "")).upper(), str(flight.get("departure_local") or ""),
+            str(flight.get("origin") or ""), str(flight.get("destination") or ""))
+
+
+def _booking_in_scope(booking: dict, viewer: BackOfficeUser) -> bool:
+    agency = agency_id_of(viewer)
+    if agency is None:  # back office: Travelian's own bookings
+        return booking["agency_id"] is None
+    return booking_store.agency_owns(booking["reference"], agency)
+
+
+def _booking_mismatch(quotation: Quotation, booking: dict) -> str | None:
+    """Why this booking is not the one made from this quotation (None when it is, as far as the data shows)."""
+    if booking["product"] != "flight":
+        return "This booking is not a flight booking."
+    if booking["currency"] and booking["currency"] != quotation.currency:
+        return "This booking is in a different currency than the quotation."
+    if booking["created_at"] < quotation.created_at:
+        return "This booking was made before the quotation."
+    flights = booking["itinerary"] if isinstance(booking["itinerary"], list) else []
+    if not flights:
+        return "This booking's flights can't be checked against the quotation."
+    if sorted(_flight_key(flight) for flight in flights) != sorted(_flight_key(flight) for flight in quotation.itinerary):
+        return "This booking's flights are not the flights of the quotation."
+    return None
+
+
+async def link_booking(quotation: Quotation, viewer: BackOfficeUser, reference: str) -> Quotation:
+    """Record the booking made from this quotation: it becomes Accepted and keeps the booking. Refused when the booking is not
+    the caller's (same scope as the quotation), is not these flights, or already belongs to a quotation."""
+    if quotation.booking_id:
+        raise QuotationError(409, f"This quotation already became booking {quotation.booking_reference}.", "already_converted",
+                             booking_id=quotation.booking_reference)
+    booking = await run_in_threadpool(store.find_booking, reference.strip())
+    if booking is None or not await run_in_threadpool(_booking_in_scope, booking, viewer):  # another scope's: the same answer as none
+        raise QuotationError(404, "No such booking.", "booking_not_found")
+    problem = _booking_mismatch(quotation, booking)
+    if problem:
+        raise QuotationError(422, problem, "booking_not_matching")
+    try:
+        saved = await run_in_threadpool(store.link_booking, quotation.id, booking["id"])
+    except IntegrityError:
+        raise QuotationError(409, "This booking already belongs to another quotation.", "booking_already_linked") from None
+    if saved is None or saved.booking_id != booking["id"]:  # another request linked this quotation first
+        raise QuotationError(409, "This quotation already became a booking.", "already_converted")
+    return saved
 
 
 async def revise(quotation: Quotation, viewer: BackOfficeUser, body: QuotationRevise) -> Quotation:
@@ -209,7 +262,8 @@ def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
         quoted_by=quoted_by(quotation), trip=trip, travelers=travelers, flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
         fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), total=money(quotation.total_minor),
         valid_until=quotation.valid_until, sent_at=quotation.sent_at, accepted_at=quotation.accepted_at, revision=quotation.revision,
-        created_at=quotation.created_at, share_token=quotation.share_token, can_change=can_change(quotation, viewer))
+        created_at=quotation.created_at, share_token=quotation.share_token, can_change=can_change(quotation, viewer),
+        booking_id=quotation.booking_reference)
 
 
 def public_view(quotation: Quotation) -> PublicQuotationView:

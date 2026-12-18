@@ -171,26 +171,108 @@ def revalidated(current):
 
 
 @async_test
-async def test_accepting_an_unchanged_fare_marks_it_accepted_and_returns_the_search_to_hold_from():
-    saved = quotation(stored_status="accepted", accepted_at=NOW)
-    with patch.object(service, "revalidate", new=revalidated(9_000_000)), patch.object(store, "mark_accepted", return_value=saved) as mark:
+async def test_accepting_revalidates_and_saves_nothing_so_a_failed_hold_leaves_no_accepted_quotation():
+    with patch.object(service, "revalidate", new=revalidated(9_000_000)), patch.object(store, "link_booking") as link:
         result = await service.accept(quotation(), BACK, False)
-    mark.assert_called_once_with("11111111-1111-1111-1111-111111111111", fare_minor=9_000_000)
-    assert result.quotation.status == "accepted" and result.revalidation.search_id == "search-new" and result.revalidation.fare_ids == ["new-fare"]
+    link.assert_not_called()
+    assert result.quotation.status == "draft" and result.quotation.booking_id is None
+    assert result.revalidation.search_id == "search-new" and result.revalidation.fare_ids == ["new-fare"]
 
 
 @async_test
 async def test_a_changed_fare_is_not_accepted_until_the_new_price_is_accepted():
-    with patch.object(service, "revalidate", new=revalidated(9_400_000)), patch.object(store, "mark_accepted") as mark:
+    with patch.object(service, "revalidate", new=revalidated(9_400_000)):
         with pytest.raises(service.QuotationError) as error:
             await service.accept(quotation(), BACK, False)
-    assert (error.value.status, error.value.code) == (409, "price_changed")
-    assert error.value.extra["current_fare"]["amount_minor"] == 9_400_000 and error.value.extra["current_total"]["amount_minor"] == 9_900_000
-    mark.assert_not_called()
-    with patch.object(service, "revalidate", new=revalidated(9_400_000)), \
-         patch.object(store, "mark_accepted", return_value=quotation(stored_status="accepted", fare_minor=9_400_000)) as mark:
-        await service.accept(quotation(), BACK, True)
-    mark.assert_called_once_with("11111111-1111-1111-1111-111111111111", fare_minor=9_400_000)
+        assert (error.value.status, error.value.code) == (409, "price_changed")
+        assert error.value.extra["current_fare"]["amount_minor"] == 9_400_000 and error.value.extra["current_total"]["amount_minor"] == 9_900_000
+        result = await service.accept(quotation(), BACK, True)
+    assert result.revalidation.price_changed and result.revalidation.current_total.amount_minor == 9_900_000
+
+
+# ---------- becoming a booking ----------
+
+def booking_row(**changes):
+    values = dict(id="b-1", reference="TRV-ABC123", product="flight", agency_id=None, created_by_user_id="u-staff", created_at=NOW + timedelta(minutes=5),
+                  currency="PKR", itinerary=[{k: v for k, v in SEGMENT.items() if k in service._FLIGHT_KEYS}])
+    values.update(changes)
+    return values
+
+
+def linked(**changes):
+    return quotation(stored_status="accepted", accepted_at=NOW, booking_id="b-1", booking_reference="TRV-ABC123", **changes)
+
+
+@async_test
+async def test_recording_the_booking_accepts_the_quotation_and_keeps_the_booking():
+    with patch.object(store, "find_booking", return_value=booking_row()), patch.object(store, "link_booking", return_value=linked()) as link:
+        saved = await service.link_booking(quotation(), BACK, " TRV-ABC123 ")
+    link.assert_called_once_with("11111111-1111-1111-1111-111111111111", "b-1")
+    view = service.view(saved, BACK)
+    assert view.status == "accepted" and view.booking_id == "TRV-ABC123"
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({"product": "hotel"}, "not a flight booking"), ({"currency": "USD"}, "different currency"),
+    ({"created_at": NOW - timedelta(minutes=5)}, "before the quotation"), ({"itinerary": None}, "can't be checked"),
+    ({"itinerary": [{"flight_number": "PK999", "departure_local": f"{TRIP}T08:30", "origin": "KHI", "destination": "DXB"}]}, "not the flights"),
+])
+@async_test
+async def test_a_booking_that_is_not_this_quotations_flights_is_refused(changes, message):
+    with patch.object(store, "find_booking", return_value=booking_row(**changes)), patch.object(store, "link_booking") as link:
+        with pytest.raises(service.QuotationError) as error:
+            await service.link_booking(quotation(), BACK, "TRV-ABC123")
+    assert (error.value.status, error.value.code) == (422, "booking_not_matching") and message in error.value.message
+    link.assert_not_called()
+
+
+@async_test
+async def test_flight_numbers_match_ignoring_spaces_and_case():
+    row = booking_row(itinerary=[{"flight_number": "pk 211", "departure_local": f"{TRIP}T08:30", "origin": "KHI", "destination": "DXB"}])
+    with patch.object(store, "find_booking", return_value=row), patch.object(store, "link_booking", return_value=linked()):
+        await service.link_booking(quotation(), BACK, "TRV-ABC123")
+
+
+@async_test
+async def test_a_booking_outside_the_callers_scope_is_the_same_answer_as_none():
+    for viewer, row, quote in [(BACK, booking_row(agency_id="agency-a"), quotation()), (AGENCY_A, booking_row(agency_id="agency-b"), quotation(agency_id="agency-a"))]:
+        with patch.object(store, "find_booking", return_value=row), patch.object(service.booking_store, "agency_owns", return_value=False), \
+             patch.object(store, "link_booking") as link:
+            with pytest.raises(service.QuotationError) as error:
+                await service.link_booking(quote, viewer, "TRV-ABC123")
+        assert (error.value.status, error.value.code) == (404, "booking_not_found")
+        link.assert_not_called()
+    with patch.object(store, "find_booking", return_value=None):
+        with pytest.raises(service.QuotationError) as error:
+            await service.link_booking(quotation(), BACK, "TRV-NOPE")
+    assert error.value.code == "booking_not_found"
+
+
+@async_test
+async def test_an_agency_links_a_booking_its_own_users_made():
+    with patch.object(store, "find_booking", return_value=booking_row()), patch.object(service.booking_store, "agency_owns", return_value=True) as owns, \
+         patch.object(store, "link_booking", return_value=linked(agency_id="agency-a")):
+        await service.link_booking(quotation(agency_id="agency-a"), AGENCY_A, "TRV-ABC123")
+    owns.assert_called_once_with("TRV-ABC123", "agency-a")
+
+
+@async_test
+async def test_a_quotation_converts_once_and_a_booking_belongs_to_one_quotation():
+    with patch.object(store, "find_booking") as find:
+        with pytest.raises(service.QuotationError) as error:
+            await service.link_booking(linked(), BACK, "TRV-OTHER")
+    assert (error.value.status, error.value.code) == (409, "already_converted") and error.value.extra["booking_id"] == "TRV-ABC123"
+    find.assert_not_called()
+    from sqlalchemy.exc import IntegrityError
+    with patch.object(store, "find_booking", return_value=booking_row()), patch.object(store, "link_booking", side_effect=IntegrityError("x", {}, Exception())):
+        with pytest.raises(service.QuotationError) as error:
+            await service.link_booking(quotation(), BACK, "TRV-ABC123")
+    assert (error.value.status, error.value.code) == (409, "booking_already_linked")
+    with patch.object(store, "find_booking", return_value=booking_row()), patch.object(store, "link_booking", return_value=linked()), \
+         patch.object(store, "link_booking", return_value=quotation(stored_status="accepted", booking_id="b-other", booking_reference="TRV-X")):
+        with pytest.raises(service.QuotationError) as error:   # another request linked this quotation first
+            await service.link_booking(quotation(), BACK, "TRV-ABC123")
+    assert error.value.code == "already_converted"
 
 
 @pytest.mark.parametrize("changes,code", [({"valid_until": NOW - timedelta(minutes=1)}, "expired"), ({"stored_status": "accepted"}, "already_accepted")])
@@ -295,6 +377,29 @@ def test_back_office_sees_every_quotation_but_changes_only_its_own(api):
     assert sent["status"] == "sent" and sent["can_change"] is True
 
 
+def test_the_booking_route_links_and_the_summary_counts_in_the_callers_scope(api):
+    path = "/v1/quotations/11111111-1111-1111-1111-111111111111/booking"
+    with patch.object(store, "get", return_value=quotation()), patch.object(store, "find_booking", return_value=booking_row()), \
+         patch.object(store, "link_booking", return_value=linked()):
+        answer = api.post(path, json={"booking_id": "TRV-ABC123"})
+    assert answer.status_code == 200 and answer.json()["status"] == "accepted" and answer.json()["booking_id"] == "TRV-ABC123"
+    with patch.object(store, "get", return_value=linked()):
+        again = api.post(path, json={"booking_id": "TRV-OTHER"})
+    assert again.status_code == 409 and again.json()["code"] == "already_converted"
+    with patch.object(store, "get", return_value=quotation(agency_id="agency-a", agency_name="Al Noor")):   # back office can't convert an agency's
+        assert api.post(path, json={"booking_id": "TRV-ABC123"}).status_code == 403
+    with patch.object(store, "get", return_value=quotation()):
+        assert api.post(path, json={}).status_code == 422
+    with patch.object(store, "pending_count", return_value=0) as count:
+        answer = api.get("/v1/quotations/summary")
+    assert answer.status_code == 200 and answer.json() == {"pending": 0}      # a real zero, not 'no data'
+    assert count.call_args.kwargs == {"agency_id": None, "scoped": False}
+    as_viewer(api, AGENCY_A)
+    with patch.object(store, "pending_count", return_value=3) as count:
+        assert api.get("/v1/quotations/summary").json() == {"pending": 3}
+    assert count.call_args.kwargs == {"agency_id": "agency-a", "scoped": True}
+
+
 def test_the_accept_route_answers_a_changed_fare_with_the_new_price(api):
     with patch.object(store, "get", return_value=quotation()), patch.object(service, "revalidate", new=revalidated(9_400_000)):
         answer = api.post("/v1/quotations/11111111-1111-1111-1111-111111111111/accept", json={})
@@ -382,8 +487,9 @@ def guarded():
 
 QID = "11111111-1111-1111-1111-111111111111"
 CHANGES = [("post", "/v1/quotations", {"search_id": "search-123", "fare_ids": ["fare-1"]}), ("post", f"/v1/quotations/{QID}/send", None),
-           ("post", f"/v1/quotations/{QID}/revise", {"markup_minor": 1}), ("post", f"/v1/quotations/{QID}/accept", {})]
-READS = [("get", "/v1/quotations", None), ("get", f"/v1/quotations/{QID}", None), ("get", f"/v1/quotations/{QID}/share", None),
+           ("post", f"/v1/quotations/{QID}/revise", {"markup_minor": 1}), ("post", f"/v1/quotations/{QID}/accept", {}),
+           ("post", f"/v1/quotations/{QID}/booking", {"booking_id": "TRV-ABC123"})]
+READS = [("get", "/v1/quotations", None), ("get", "/v1/quotations/summary", None), ("get", f"/v1/quotations/{QID}", None), ("get", f"/v1/quotations/{QID}/share", None),
          ("get", f"/v1/quotations/{QID}/pdf", None)]
 
 
@@ -391,7 +497,7 @@ READS = [("get", "/v1/quotations", None), ("get", f"/v1/quotations/{QID}", None)
 @pytest.mark.parametrize("method,path,body", CHANGES)
 def test_view_only_bookings_cannot_create_send_revise_or_accept(guarded, method, path, body):
     with patch.object(store, "get") as get, patch.object(store, "insert") as insert, patch.object(store, "revise") as revise, \
-         patch.object(store, "mark_sent") as sent, patch.object(store, "mark_accepted") as accepted:
+         patch.object(store, "mark_sent") as sent, patch.object(store, "link_booking") as accepted:
         answer = guarded.request(method, path, json=body)
     assert answer.status_code == 403 and "only view Bookings" in answer.json()["detail"]
     for untouched in (get, insert, revise, sent, accepted):
@@ -401,7 +507,8 @@ def test_view_only_bookings_cannot_create_send_revise_or_accept(guarded, method,
 @pytest.mark.module_access
 @pytest.mark.parametrize("method,path,body", READS)
 def test_view_only_bookings_can_still_read_and_share(guarded, method, path, body):
-    with patch.object(store, "get", return_value=quotation()), patch.object(store, "listing", return_value=(0, [])):
+    with patch.object(store, "get", return_value=quotation()), patch.object(store, "listing", return_value=(0, [])), \
+         patch.object(store, "pending_count", return_value=0):
         assert guarded.request(method, path, json=body).status_code == 200
 
 

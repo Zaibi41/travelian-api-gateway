@@ -1,36 +1,23 @@
 # Ticket quotations (gateway#101)
 
-A priced flight offer that agencies and Travelian staff share with the person who asked for a ticket price.
+A quotation is a priced flight offer, made from a flight search result, shared by WhatsApp text and PDF, revised, and turned
+into a booking after the fare is revalidated. Back office sees every quotation; agency owner and staff only their own agency's.
+Send, revise, accept and record-booking need the sender's own price channel (`can_change`). Module: Bookings (view to read,
+edit to change). The public share routes (`/v1/public/quotations/{token}`, `/pdf`) need no sign-in.
 
-**Make one:** search flights as usual (`/v1/live-ticketing/flights/search`), then `POST /v1/quotations` with the `search_id` and the
-selected `fare_ids` (the same ids reprice takes), an optional `customer_name`, `markup_minor` (the sender's own markup, whole quotation)
-and `valid_until` (default 24 hours, at most 30 days). The fares are repriced with the supplier now, for the caller's own channel
-(an agency's price, or Travelian's). Kept: the flights as shown, the fare, the markup, the valid-until time. Never kept or sent:
-supplier names, supplier cost, margin, internal ids.
+## Becoming a booking (three steps)
 
-| Call | What |
-| --- | --- |
-| `POST /v1/quotations` | Make one from a search result (201). |
-| `GET /v1/quotations?status=&q=&limit=&offset=` | Newest first. `status`: draft, sent, expiring, expired, accepted. `q`: customer or agency name. |
-| `GET /v1/quotations/{id}` | One quotation. `can_change` says whether the caller may send, revise and accept it. |
-| `POST /v1/quotations/{id}/send` | Record that it was sent. |
-| `POST /v1/quotations/{id}/revise` | New markup, valid-until or customer name; `refresh_price` takes the fare's current price. Back to a draft. |
-| `POST /v1/quotations/{id}/accept` | Revalidate, then accept (below). |
-| `GET /v1/quotations/{id}/share` | `whatsapp_text`, `whatsapp_url` (wa.me), `pdf_url`. |
-| `GET /v1/quotations/{id}/pdf` | The PDF. |
-| `GET /v1/public/quotations/{token}` | What the customer sees, by the unguessable `share_token`, no sign-in. Rate limited per IP. |
-| `GET /v1/public/quotations/{token}/pdf` | The same as a PDF. |
+1. `POST /v1/quotations/{id}/accept` `{ "accept_price_change": false }` revalidates the fare with the supplier and **saves
+   nothing**. 409 `price_changed` (with `quoted_fare`, `current_fare`, `current_total`) until `accept_price_change: true` is sent.
+   200 returns `{ quotation, revalidation: { search_id, fare_ids, ... } }`; hold with those ids (reprice, then booking).
+2. The existing hold/booking flow creates the booking.
+3. `POST /v1/quotations/{id}/booking` `{ "booking_id": "TRV-..." }` records it. Only now is the quotation `accepted`; the answer is
+   the quotation with `booking_id` (the booking reference). Errors: 404 `booking_not_found` (no such booking in the caller's
+   scope), 422 `booking_not_matching` (not a flight booking, other currency, made before the quotation, or not the same flights),
+   409 `already_converted` (the quotation already has a booking), 409 `booking_already_linked` (the booking belongs to another
+   quotation), 403 (not the sender's scope).
 
-**Status:** stored as draft, sent or accepted; `expired` (valid-until passed, not accepted) and `expiring` (under 2 hours left) come from
-`valid_until`. Accepted is final.
+## Pending count
 
-**Who sees what:** back office sees every quotation; an agency owner or staff member only their own agency's (another agency's is a 404).
-Send, revise and accept need the sender's own price channel, so only the agency that made a quotation, or back office for Travelian's own,
-can change it (403 otherwise).
-
-**Accept = revalidate before converting:** the stored trip is searched again, the same flights and fare are found (flight number,
-departure time, fare name) and repriced for the caller. If the fare changed the answer is 409 `price_changed` with the new fare and total,
-and nothing is accepted until the request is repeated with `accept_price_change: true`. A success returns the quotation and a fresh
-`search_id` + `fare_ids`: the booking is the existing hold flow (`/v1/live-ticketing/flights/reprice`, then `/bookings`) run with those.
-Other refusals: `expired`, `already_accepted`, `fare_gone` (the flights or fare are not offered any more), `trip_in_the_past`,
-`supplier_unavailable`.
+`GET /v1/quotations/summary` -> `{ "pending": n }`: quotes drafted but not sent or accepted, and still valid, in the caller's scope
+(an agency's own; back office all). `0` is a real zero; an error means no data (hide the card).
