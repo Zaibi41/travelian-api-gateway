@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
-from app.core.field_visibility import BackOfficeUser, require_back_office, require_finance_accounts
+from app.core.agency_user import BookingViewer
+from app.core.field_visibility import BackOfficeUser, require_finance_accounts
 from app.db import agencies
 from app.services import assets
 
@@ -43,9 +44,9 @@ class PictureUploadRequest(BaseModel):
 
 
 @router.post("/me/picture-upload", response_model=SignedUploadView, responses={503: {"description": "S3 not set up."}})
-async def sign_profile_picture(body: PictureUploadRequest, viewer: Annotated[BackOfficeUser, Depends(require_back_office)]) -> SignedUploadView:
+async def sign_profile_picture(body: PictureUploadRequest, viewer: BookingViewer) -> SignedUploadView:
     """A one-time S3 upload for the signed-in user's own profile picture (PNG, JPEG or WebP, 2 MB at most). Any back-office
-    user. The picture is public (a random name under site/profile/); the browser then saves `public_url` on the user's own
+    user and any active agency owner or agency staff member (their own picture only; no other upload is opened to them). The picture is public (a random name under site/profile/); the browser then saves `public_url` on the user's own
     sign-in account, as it does for the name."""
     try:
         signed = await run_in_threadpool(assets.sign_upload, "profile_picture", body.content_type)

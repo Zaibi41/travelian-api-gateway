@@ -178,7 +178,8 @@ def test_site_logo_route_saves_only_an_uploaded_logo_key():
 def test_any_back_office_user_can_sign_an_upload_for_their_own_picture(monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app.core.field_visibility import NONE, BackOfficeUser, require_back_office
+    from app.core.agency_user import require_booking_user
+    from app.core.field_visibility import NONE, BackOfficeUser
     from app.main import app
 
     for name, value in {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLEEXAMPLE", "AWS_SECRET_ACCESS_KEY": "dummy", "AWS_CONFIG_FILE": "/dev/null",
@@ -186,7 +187,7 @@ def test_any_back_office_user_can_sign_an_upload_for_their_own_picture(monkeypat
         monkeypatch.setenv(name, value)
     client = TestClient(app)
     assert client.post("/v1/admin/me/picture-upload", json={"content_type": "image/png"}).status_code in (401, 503)  # no sign-in, no upload
-    app.dependency_overrides[require_back_office] = lambda: BackOfficeUser("u9", "staff", NONE)
+    app.dependency_overrides[require_booking_user] = lambda: BackOfficeUser("u9", "staff", NONE)
     try:
         with patch.object(settings, "assets_bucket", "travelian-assets-test"), patch.object(settings, "assets_region", "ap-southeast-1"), \
              patch.object(settings, "assets_public_base_url", "https://assets.example"):
@@ -200,3 +201,70 @@ def test_any_back_office_user_can_sign_an_upload_for_their_own_picture(monkeypat
             assert client.post("/v1/admin/me/picture-upload", json={"content_type": "image/png"}).status_code == 503
     finally:
         app.dependency_overrides.clear()
+
+
+def test_an_agency_user_can_sign_an_upload_for_their_own_picture(monkeypatch):
+    from app.core.agency_user import AgencyViewer, require_booking_user
+    from app.core.field_visibility import NONE
+
+    for name, value in {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLEEXAMPLE", "AWS_SECRET_ACCESS_KEY": "dummy", "AWS_CONFIG_FILE": "/dev/null",
+                        "AWS_SHARED_CREDENTIALS_FILE": "/dev/null"}.items():
+        monkeypatch.setenv(name, value)
+    for role in ("agency_owner", "agency_staff"):
+        app.dependency_overrides[require_booking_user] = lambda role=role: AgencyViewer(user_id="u1", role=role, visibility=NONE, agency_id="a1")
+        try:
+            with patch.object(settings, "assets_bucket", "travelian-assets-test"), patch.object(settings, "assets_region", "ap-southeast-1"), \
+                 patch.object(settings, "assets_public_base_url", "https://assets.example"):
+                answer = client.post("/v1/admin/me/picture-upload", json={"content_type": "image/png"})
+                assert answer.status_code == 200, role
+                assert answer.json()["asset_key"].startswith("site/profile/") and answer.json()["max_bytes"] == 2 * 1024 * 1024
+        finally:
+            app.dependency_overrides.clear()
+
+
+def test_a_customer_cannot_sign_a_picture_upload():
+    """The dependency itself: a customer role is refused (403), an agency role is let through with its agency."""
+    from types import SimpleNamespace
+    from contextlib import contextmanager
+
+    from fastapi import HTTPException
+
+    from app.core import agency_user
+
+    @contextmanager
+    def fake_transaction():
+        yield SimpleNamespace(execute=lambda *a, **k: SimpleNamespace(scalar_one_or_none=lambda: "a1"))
+
+    identity = SimpleNamespace(subject="s", issuer="i")
+    for role, ok in (("customer", False), ("agency_owner", True), ("agency_staff", True)):
+        profile = SimpleNamespace(id="u1", role=role, role_id=1)
+        with patch("app.db.agencies.transaction", fake_transaction), patch("app.db.users.ensure_user", return_value=profile), \
+             patch.object(agency_user, "_back_office_user", side_effect=HTTPException(403, "Back-office access denied.")):
+            if ok:
+                assert agency_user.resolve_agency_viewer(identity).agency_id == "a1"
+            else:
+                with pytest.raises(HTTPException) as refused:
+                    agency_user.resolve_agency_viewer(identity)
+                assert refused.value.status_code == 403
+
+
+def test_the_other_upload_purposes_stay_closed_to_agency_roles():
+    """/v1/admin/uploads (QR, logos, payment proof) uses the finance-accounts guard, which refuses agency roles."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.core import field_visibility
+
+    @contextmanager
+    def fake_transaction():
+        yield object()
+
+    for role in ("agency_owner", "agency_staff", "customer"):
+        profile = SimpleNamespace(id="u1", role=role, role_id=2)
+        with patch("app.db.agencies.transaction", fake_transaction), patch("app.db.users.ensure_user", return_value=profile):
+            with pytest.raises(HTTPException) as refused:
+                field_visibility._back_office_user(SimpleNamespace(subject="s", issuer="i"), field_visibility.FINANCE_ACCOUNT_ROLES, "Accounts & Ledgers access denied.")
+            assert refused.value.status_code == 403
+
