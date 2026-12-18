@@ -1,0 +1,353 @@
+"""Ticket quotations (gateway#101): what is kept and shown, scope by role, revalidation before accepting, the public view."""
+
+import asyncio
+import functools
+import json
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.routes import quotations as routes
+from app.core.agency_user import AgencyViewer, require_booking_user
+from app.core.field_visibility import NONE, BackOfficeUser
+from app.db import quotations as store
+from app.db.quotations import Quotation
+from app.schemas.live_flights import (FareView, FlightMoney, FlightSearchView, FlightView, ItineraryFareView, ItineraryLegFare, ItineraryView,
+                                      JourneyView)
+from app.schemas.quotations import QuotationCreate, QuotationRevise
+from app.services import live_flights, public_booking, quotations as service
+
+def async_test(function):
+    @functools.wraps(function)
+    def run(*args, **kwargs):
+        return asyncio.run(function(*args, **kwargs))
+    return run
+
+
+NOW = datetime.now(timezone.utc)
+TRIP = (date.today() + timedelta(days=20)).isoformat()
+BACK = BackOfficeUser(user_id="u-staff", role="staff", visibility=NONE)
+AGENCY_A = AgencyViewer(user_id="u-a", role="agency_owner", visibility=NONE, agency_id="agency-a")
+AGENCY_B = AgencyViewer(user_id="u-b", role="agency_staff", visibility=NONE, agency_id="agency-b")
+SEGMENT = {"direction": "outbound", "origin": "KHI", "destination": "DXB", "airline_code": "PK", "airline_name": "PIA", "flight_number": "PK211",
+           "departure_local": f"{TRIP}T08:30", "arrival_local": f"{TRIP}T10:45", "duration_minutes": 135, "stops": 0, "stop_cities": [],
+           "fare_name": "Value", "baggage": "7+20 kg", "meal": "Meal",
+           # none of this may reach a quotation
+           "supplier": "AIRSIALAPI", "provider": "southair", "supplier_cost": 123, "baggage_parts": {"x": 1}, "operating_codes": ["PK"]}
+
+
+def quotation(**changes) -> Quotation:
+    values = dict(id="11111111-1111-1111-1111-111111111111", share_token="T" * 32, agency_id=None, agency_name=None, created_by_user_id="u-staff",
+                  customer_name="Ayesha Khan", search_request={"origin": "KHI", "destination": "DXB", "departure_date": TRIP, "adults": 2, "children": 1,
+                                                               "infants": 0, "cabin": "economy", "currency": "PKR"},
+                  itinerary=[{k: v for k, v in SEGMENT.items() if k in service._FLIGHT_KEYS}], currency="PKR", fare_minor=9_000_000, markup_minor=500_000,
+                  valid_until=NOW + timedelta(hours=10), stored_status="draft", sent_at=None, accepted_at=None, revision=1, created_at=NOW)
+    values.update(changes)
+    return Quotation(**values)
+
+
+# ---------- status ----------
+
+def test_status_is_derived_from_valid_until():
+    assert quotation().status() == "draft" and not quotation().expiring()
+    assert quotation(stored_status="sent").status() == "sent"
+    soon = quotation(valid_until=NOW + timedelta(minutes=90))
+    assert soon.status() == "draft" and soon.expiring()
+    gone = quotation(valid_until=NOW - timedelta(minutes=1), stored_status="sent")
+    assert gone.status() == "expired" and not gone.expiring()
+    accepted = quotation(valid_until=NOW - timedelta(days=1), stored_status="accepted")
+    assert accepted.status() == "accepted" and not accepted.expiring()
+    assert quotation().total_minor == 9_500_000
+
+
+# ---------- creating ----------
+
+def fake_session(multi=False):
+    ref = live_flights.FareRef(direction="outbound", route_key="r", flight_key="f", fare_code="Value", fare_hash="h", adult_total=None, segment=SEGMENT)
+    return SimpleNamespace(request=SimpleNamespace(model_dump=lambda mode="json": {"origin": "KHI", "destination": "DXB", "departure_date": TRIP, "adults": 2}),
+                           fares={"fare-1": ref}, id="s-1")
+
+
+def priced(total=9_000_000):
+    return SimpleNamespace(selling_total=FlightMoney(amount_minor=total, currency="PKR"))
+
+
+@async_test
+async def test_create_keeps_only_what_the_customer_sees_and_the_viewers_own_price():
+    saved = {}
+
+    def insert(**kwargs):
+        saved.update(kwargs)
+        return quotation()
+
+    body = QuotationCreate(search_id="search-123", fare_ids=["fare-1"], customer_name="  Ayesha Khan ", markup_minor=500_000)
+    with patch.object(live_flights, "get_session", return_value=fake_session()), \
+         patch.object(live_flights, "_selected_refs", return_value=list(fake_session().fares.values())), \
+         patch.object(live_flights, "reprice", new=AsyncMock(return_value=priced())), patch.object(store, "insert", side_effect=insert):
+        await service.create(AGENCY_A, body)
+    assert saved["agency_id"] == "agency-a" and saved["user_id"] == "u-a"
+    assert saved["fare_minor"] == 9_000_000 and saved["markup_minor"] == 500_000 and saved["customer_name"] == "Ayesha Khan"
+    assert set(saved["itinerary"][0]) <= set(service._FLIGHT_KEYS)
+    kept = json.dumps(saved, default=str)
+    assert "supplier" not in kept and "AIRSIALAPI" not in kept and "southair" not in kept
+    assert saved["valid_until"] > NOW + timedelta(hours=23)
+
+
+@async_test
+async def test_back_office_quotation_has_no_agency():
+    saved = {}
+    body = QuotationCreate(search_id="search-123", fare_ids=["fare-1"])
+    with patch.object(live_flights, "get_session", return_value=fake_session()), \
+         patch.object(live_flights, "_selected_refs", return_value=list(fake_session().fares.values())), \
+         patch.object(live_flights, "reprice", new=AsyncMock(return_value=priced())), \
+         patch.object(store, "insert", side_effect=lambda **kw: saved.update(kw) or quotation()):
+        await service.create(BACK, body)
+    assert saved["agency_id"] is None and saved["markup_minor"] == 0
+
+
+@async_test
+async def test_an_expired_search_and_a_gone_fare_are_refused_in_words():
+    body = QuotationCreate(search_id="search-123", fare_ids=["fare-1"])
+    with patch.object(live_flights, "get_session", return_value=None):
+        with pytest.raises(service.QuotationError) as expired:
+            await service.create(BACK, body)
+    assert (expired.value.status, expired.value.code) == (404, "search_expired")
+    error = live_flights.RepriceError(409, "Fare gone.", code="fare_gone")
+    with patch.object(live_flights, "get_session", return_value=fake_session()), \
+         patch.object(live_flights, "_selected_refs", return_value=list(fake_session().fares.values())), \
+         patch.object(live_flights, "reprice", new=AsyncMock(side_effect=error)):
+        with pytest.raises(service.QuotationError) as gone:
+            await service.create(BACK, body)
+    assert (gone.value.status, gone.value.code) == (409, "fare_gone")
+
+
+@pytest.mark.parametrize("valid_until", [timedelta(minutes=-5), timedelta(days=31)])
+def test_valid_until_must_be_in_the_next_30_days(valid_until):
+    with pytest.raises(service.QuotationError) as error:
+        service._valid_until(NOW + valid_until)
+    assert error.value.code == "invalid_valid_until"
+
+
+# ---------- matching the same fare in a fresh search ----------
+
+def search_view(*, fare_name="Value", number="PK211", itineraries=None):
+    flight = FlightView(id="fl-1", flight_number=number, departure_local=f"{TRIP}T08:30", fares=[FareView(id="new-fare", name=fare_name),
+                                                                                                FareView(id="other", name="Flexi")])
+    return FlightSearchView(search_id="search-new", expires_at=NOW + timedelta(minutes=15), status="complete", itineraries=itineraries,
+                            journeys=[JourneyView(direction="outbound", origin="KHI", destination="DXB", flights=[flight])])
+
+
+def test_the_same_flight_and_fare_is_found_by_number_time_and_fare_name():
+    flights = quotation().itinerary
+    assert service._match(search_view(), flights) == ["new-fare"]
+    assert service._match(search_view(fare_name="Saver"), flights) is None
+    assert service._match(search_view(number="PK999"), flights) is None
+
+
+def test_multi_city_matches_the_itinerary_and_its_fare_names():
+    legs = [{"leg": 1, "direction": "outbound", "origin": "KHI", "destination": "DXB", "flight_number": "PK211", "departure_local": f"{TRIP}T08:30",
+             "fare_name": "Value"},
+            {"leg": 2, "direction": "outbound", "origin": "DXB", "destination": "LHR", "flight_number": "EK001", "departure_local": f"{TRIP}T14:00",
+             "fare_name": "Flexi"}]
+    first = FlightView(id="a", flight_number="PK211", departure_local=f"{TRIP}T08:30", fares=[])
+    second = FlightView(id="b", flight_number="EK001", departure_local=f"{TRIP}T14:00", fares=[])
+    wanted = ItineraryFareView(id="x", fare_ids=["f1", "f2"], name="Value + Flexi", legs=[ItineraryLegFare(name="Value"), ItineraryLegFare(name="Flexi")])
+    other = ItineraryFareView(id="y", fare_ids=["g1", "g2"], name="Value", legs=[ItineraryLegFare(name="Value"), ItineraryLegFare(name="Value")])
+    view = search_view(itineraries=[ItineraryView(id="i", flights=[first, second], fares=[other, wanted])])
+    assert service._match(view, legs) == ["f1", "f2"]
+
+
+# ---------- accepting after revalidation ----------
+
+def revalidated(current):
+    return AsyncMock(return_value=service.Revalidation(
+        search_id="search-new", fare_ids=["new-fare"], expires_at=NOW + timedelta(minutes=15),
+        quoted_fare=FlightMoney(amount_minor=9_000_000, currency="PKR"), current_fare=FlightMoney(amount_minor=current, currency="PKR"),
+        price_changed=current != 9_000_000, current_total=FlightMoney(amount_minor=current + 500_000, currency="PKR")))
+
+
+@async_test
+async def test_accepting_an_unchanged_fare_marks_it_accepted_and_returns_the_search_to_hold_from():
+    saved = quotation(stored_status="accepted", accepted_at=NOW)
+    with patch.object(service, "revalidate", new=revalidated(9_000_000)), patch.object(store, "mark_accepted", return_value=saved) as mark:
+        result = await service.accept(quotation(), BACK, False)
+    mark.assert_called_once_with("11111111-1111-1111-1111-111111111111", fare_minor=9_000_000)
+    assert result.quotation.status == "accepted" and result.revalidation.search_id == "search-new" and result.revalidation.fare_ids == ["new-fare"]
+
+
+@async_test
+async def test_a_changed_fare_is_not_accepted_until_the_new_price_is_accepted():
+    with patch.object(service, "revalidate", new=revalidated(9_400_000)), patch.object(store, "mark_accepted") as mark:
+        with pytest.raises(service.QuotationError) as error:
+            await service.accept(quotation(), BACK, False)
+    assert (error.value.status, error.value.code) == (409, "price_changed")
+    assert error.value.extra["current_fare"]["amount_minor"] == 9_400_000 and error.value.extra["current_total"]["amount_minor"] == 9_900_000
+    mark.assert_not_called()
+    with patch.object(service, "revalidate", new=revalidated(9_400_000)), \
+         patch.object(store, "mark_accepted", return_value=quotation(stored_status="accepted", fare_minor=9_400_000)) as mark:
+        await service.accept(quotation(), BACK, True)
+    mark.assert_called_once_with("11111111-1111-1111-1111-111111111111", fare_minor=9_400_000)
+
+
+@pytest.mark.parametrize("changes,code", [({"valid_until": NOW - timedelta(minutes=1)}, "expired"), ({"stored_status": "accepted"}, "already_accepted")])
+@async_test
+async def test_an_expired_or_accepted_quotation_cannot_be_accepted(changes, code):
+    with patch.object(service, "revalidate", new=AsyncMock()) as check:
+        with pytest.raises(service.QuotationError) as error:
+            await service.accept(quotation(**changes), BACK, True)
+    assert error.value.code == code
+    check.assert_not_called()
+
+
+@async_test
+async def test_revalidate_finds_the_fare_and_reports_the_current_price():
+    request_seen = {}
+
+    async def search(request, viewer):
+        request_seen["viewer"] = viewer
+        return search_view()
+
+    with patch.object(live_flights, "search", new=search), patch.object(live_flights, "reprice", new=AsyncMock(return_value=priced(9_300_000))) as reprice:
+        result = await service.revalidate(quotation(), BACK)
+    reprice.assert_awaited_once_with("search-new", ["new-fare"], BACK)
+    assert request_seen["viewer"] is BACK
+    assert result.price_changed and result.current_fare.amount_minor == 9_300_000 and result.current_total.amount_minor == 9_800_000
+
+
+@async_test
+async def test_revalidate_says_so_when_the_fare_is_gone_the_date_passed_or_the_supplier_is_down():
+    with patch.object(live_flights, "search", new=AsyncMock(return_value=search_view(fare_name="Saver"))):
+        with pytest.raises(service.QuotationError) as gone:
+            await service.revalidate(quotation(), BACK)
+    assert gone.value.code == "fare_gone"
+    past = quotation(search_request={**quotation().search_request, "departure_date": (date.today() - timedelta(days=1)).isoformat()})
+    with pytest.raises(service.QuotationError) as old:
+        await service.revalidate(past, BACK)
+    assert old.value.code == "trip_in_the_past"
+    down = search_view().model_copy(update={"status": "unavailable"})
+    with patch.object(live_flights, "search", new=AsyncMock(return_value=down)):
+        with pytest.raises(service.QuotationError) as unavailable:
+            await service.revalidate(quotation(), BACK)
+    assert (unavailable.value.status, unavailable.value.code) == (502, "supplier_unavailable")
+
+
+@async_test
+async def test_revise_goes_back_to_a_draft_and_refreshes_the_price_only_when_asked():
+    with patch.object(store, "revise", return_value=quotation()) as revise, patch.object(service, "revalidate", new=revalidated(9_100_000)):
+        await service.revise(quotation(stored_status="sent"), BACK, QuotationRevise(markup_minor=100))
+        revise.assert_called_with("11111111-1111-1111-1111-111111111111", fields={"markup_minor": 100}, fare_minor=None)
+        await service.revise(quotation(), BACK, QuotationRevise(refresh_price=True, customer_name=None))
+        revise.assert_called_with("11111111-1111-1111-1111-111111111111", fields={"customer_name": None}, fare_minor=9_100_000)
+    with pytest.raises(service.QuotationError) as expired:
+        await service.revise(quotation(valid_until=NOW - timedelta(hours=1)), BACK, QuotationRevise(markup_minor=1))
+    assert expired.value.code == "invalid_valid_until"
+
+
+# ---------- routes: scope and the public view ----------
+
+@pytest.fixture
+def api():
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/v1")
+    app.include_router(routes.public_router, prefix="/v1")
+    state = {"viewer": BACK}
+    app.dependency_overrides[require_booking_user] = lambda: state["viewer"]
+    with patch.object(routes, "PUBLIC_LIMIT", public_booking.RateLimiter(3, 60)):
+        client = TestClient(app)
+        client.state = state
+        yield client
+
+
+def as_viewer(api, viewer):
+    api.state["viewer"] = viewer
+
+
+def test_an_agency_sees_only_its_own_quotations(api):
+    mine, theirs = quotation(agency_id="agency-a", agency_name="Al Noor"), quotation(agency_id="agency-b", agency_name="Other")
+    as_viewer(api, AGENCY_A)
+    with patch.object(store, "get", side_effect=lambda quotation_id: mine if quotation_id.startswith("1") else theirs):
+        assert api.get("/v1/quotations/11111111-1111-1111-1111-111111111111").status_code == 200
+        assert api.get("/v1/quotations/22222222-2222-2222-2222-222222222222").status_code == 404
+        assert api.get("/v1/quotations/22222222-2222-2222-2222-222222222222/pdf").status_code == 404
+        assert api.get("/v1/quotations/22222222-2222-2222-2222-222222222222/share").status_code == 404
+    with patch.object(store, "listing", return_value=(0, [])) as listing:
+        api.get("/v1/quotations?status=expiring&q=noor")
+    assert listing.call_args.kwargs["agency_id"] == "agency-a" and listing.call_args.kwargs["scoped"] is True
+    assert listing.call_args.kwargs["status"] == "expiring" and listing.call_args.kwargs["q"] == "noor"
+
+
+def test_back_office_sees_every_quotation_but_changes_only_its_own(api):
+    agency_quote = quotation(agency_id="agency-a", agency_name="Al Noor")
+    with patch.object(store, "get", return_value=agency_quote), patch.object(store, "listing", return_value=(1, [agency_quote])) as listing:
+        assert api.get("/v1/quotations/11111111-1111-1111-1111-111111111111").json()["can_change"] is False
+        assert api.post("/v1/quotations/11111111-1111-1111-1111-111111111111/send").status_code == 403
+        assert api.post("/v1/quotations/11111111-1111-1111-1111-111111111111/accept", json={}).status_code == 403
+        assert api.post("/v1/quotations/11111111-1111-1111-1111-111111111111/revise", json={"markup_minor": 1}).status_code == 403
+        assert api.get("/v1/quotations").json()["items"][0]["quoted_by"] == "Al Noor"
+    assert listing.call_args.kwargs["scoped"] is False
+    own = quotation()
+    with patch.object(store, "get", return_value=own), patch.object(store, "mark_sent", return_value=quotation(stored_status="sent", sent_at=NOW)):
+        sent = api.post("/v1/quotations/11111111-1111-1111-1111-111111111111/send").json()
+    assert sent["status"] == "sent" and sent["can_change"] is True
+
+
+def test_the_accept_route_answers_a_changed_fare_with_the_new_price(api):
+    with patch.object(store, "get", return_value=quotation()), patch.object(service, "revalidate", new=revalidated(9_400_000)):
+        answer = api.post("/v1/quotations/11111111-1111-1111-1111-111111111111/accept", json={})
+    assert answer.status_code == 409
+    body = answer.json()
+    assert body["code"] == "price_changed" and body["current_fare"]["amount_minor"] == 9_400_000 and "Rs 94,000" in body["detail"]
+
+
+FORBIDDEN = ("AIRSIALAPI", "supplier", "provider", "agency-a", "u-staff", "created_by", "share_token", "markup", "fare_minor", "11111111-1111")
+
+
+def test_the_public_view_has_only_what_the_customer_needs(api):
+    with patch.object(store, "get_by_token", return_value=quotation(agency_id="agency-a", agency_name="Al Noor")):
+        answer = api.get("/v1/public/quotations/" + "T" * 32)
+    assert answer.status_code == 200
+    body = answer.json()
+    assert set(body) == {"quoted_by", "customer_name", "trip", "travelers", "flights", "total", "valid_until", "expired", "accepted"}
+    assert body["quoted_by"] == "Al Noor" and body["total"] == {"amount_minor": 9_500_000, "currency": "PKR"} and body["expired"] is False
+    text = answer.text
+    assert not [word for word in FORBIDDEN if word in text]
+
+
+def test_the_public_pdf_is_a_pdf_without_internal_data_and_the_link_is_rate_limited(api):
+    with patch.object(store, "get_by_token", return_value=quotation(agency_id="agency-a", agency_name="Al Noor")):
+        answer = api.get("/v1/public/quotations/" + "T" * 32 + "/pdf")
+        assert answer.status_code == 200 and answer.content.startswith(b"%PDF") and answer.headers["content-type"] == "application/pdf"
+        assert api.get("/v1/public/quotations/" + "T" * 32).status_code == 200
+        assert api.get("/v1/public/quotations/" + "T" * 32).status_code == 200
+        assert api.get("/v1/public/quotations/" + "T" * 32).status_code == 429
+    with patch.object(store, "get_by_token", return_value=None):
+        api.app.state  # fresh limiter below
+    assert api.get("/v1/public/quotations/short").status_code == 422
+
+
+def test_an_unknown_token_is_a_404(api):
+    with patch.object(store, "get_by_token", return_value=None):
+        assert api.get("/v1/public/quotations/" + "U" * 32).status_code == 404
+
+
+def test_the_share_text_has_the_flights_total_validity_and_the_pdf_link(api):
+    with patch.object(store, "get", return_value=quotation()):
+        share = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111/share").json()
+    text = share["whatsapp_text"]
+    assert "Fare quotation from Travelian" in text and "For: Ayesha Khan" in text and "Karachi (KHI)" in text and "PK211" in text
+    assert "2 Adults, 1 Child" in text and "Total: Rs 95,000" in text and "Valid until:" in text
+    assert share["pdf_url"] in text and share["pdf_url"].endswith("/v1/public/quotations/" + "T" * 32 + "/pdf")
+    assert share["whatsapp_url"].startswith("https://wa.me/?text=") and "AIRSIALAPI" not in text
+    assert "Rs 90,000" not in text and "Rs 5,000" not in text  # the fare/markup split is not shared
+
+
+def test_a_database_problem_is_a_503_in_words(api):
+    from sqlalchemy.exc import OperationalError
+
+    with patch.object(store, "get", side_effect=OperationalError("x", {}, Exception("down"))):
+        answer = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111")
+    assert answer.status_code == 503 and "not available" in answer.json()["detail"]

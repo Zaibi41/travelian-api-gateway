@@ -42,6 +42,7 @@ from app.api.routes.operations import router as operations_router
 from app.api.routes.payment_accounts import finance_router as finance_payment_accounts_router
 from app.api.routes.payment_accounts import router as payment_accounts_router
 from app.api.routes.public import router as public_router
+from app.api.routes.quotations import public_router as public_quotations_router, router as quotations_router
 from app.api.routes.public_payments import router as public_payments_router
 from app.api.routes.ses_webhook import router as ses_webhook_router
 from app.api.routes.site import public_router as public_site_router, router as site_router
@@ -102,6 +103,8 @@ router.include_router(public_payments_router)
 router.include_router(saved_people_booking_router)
 router.include_router(logos_router)
 router.include_router(public_router)
+router.include_router(quotations_router)
+router.include_router(public_quotations_router)
 router.include_router(admin_notifications_router)
 router.include_router(admin_uploads_router)
 router.include_router(admin_announcements_router)

@@ -1,0 +1,162 @@
+"""Ticket quotations (gateway#101): made from a flight search result, shared by WhatsApp text and PDF, revised, and accepted
+after the fare is revalidated. Back office sees every quotation; agency owner and staff only their own agency's.
+
+The public routes (no sign-in) serve one quotation by its unguessable share token: what the customer needs, never
+supplier names, cost, margin, ids, or who made it beyond the agency's name.
+"""
+
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi.responses import JSONResponse, Response
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+
+from app.api.routes.public import _ip
+from app.core.agency_user import BookingViewer
+from app.db import quotations as store
+from app.schemas.quotations import (PublicQuotationView, QuotationAccept, QuotationAccepted, QuotationCreate, QuotationList, QuotationRevise,
+                                    QuotationShare, QuotationView, StatusFilter)
+from app.services import public_booking, quotation_pdf, quotations as service
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/quotations", tags=["quotations"],
+                   responses={401: {"description": "Not signed in."}, 403: {"description": "Role may not use quotations."},
+                              503: {"description": "Quotations are not available right now."}})
+public_router = APIRouter(prefix="/public/quotations", tags=["public quotations"],
+                          responses={404: {"description": "No such quotation."}, 429: {"description": "Too many requests."}})
+QuotationId = Annotated[str, Path(pattern=r"^[0-9a-f-]{36}$")]
+Token = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{20,64}$")]
+#: Reads of a shared link per IP per minute.
+PUBLIC_LIMIT = public_booking.RateLimiter(60, 60)
+
+
+def _refused(error: service.QuotationError) -> JSONResponse:
+    return JSONResponse({"detail": error.message, "code": error.code, **error.extra}, status_code=error.status)
+
+
+async def _db(call, *args, **kwargs):
+    try:
+        return await run_in_threadpool(call, *args, **kwargs)
+    except SQLAlchemyError:
+        logger.error("Quotations unavailable")
+        raise HTTPException(503, "Quotations are not available right now.") from None
+
+
+async def _mine(quotation_id: str, viewer) -> store.Quotation:
+    quotation = await _db(store.get, quotation_id)
+    if quotation is None or not service.in_scope(quotation, viewer):  # another agency's: the same answer as none
+        raise HTTPException(404, "No such quotation.")
+    return quotation
+
+
+async def _changeable(quotation_id: str, viewer) -> store.Quotation:
+    quotation = await _mine(quotation_id, viewer)
+    if not service.can_change(quotation, viewer):
+        raise HTTPException(403, "Only the agency or team that made this quotation can change it.")
+    return quotation
+
+
+@router.post("", response_model=QuotationView, status_code=201,
+             responses={404: {"description": "Search expired."}, 409: {"description": "Fare gone or no selling price."},
+                        422: {"description": "Selection can't be priced, or a bad valid-until time."}, 502: {"description": "Supplier failed; nothing saved."}})
+async def create_quotation(body: QuotationCreate, viewer: BookingViewer):
+    """Quote the selected fares of a flight search: repriced now with the supplier, priced for the caller's own channel, plus the
+    caller's markup. Do it while the search is still valid (15 minutes)."""
+    try:
+        return service.view(await service.create(viewer, body), viewer)
+    except service.QuotationError as error:
+        return _refused(error)
+
+
+@router.get("", response_model=QuotationList, response_model_exclude_none=True)
+async def list_quotations(viewer: BookingViewer, status: StatusFilter | None = None,
+                          q: Annotated[str | None, Query(max_length=80, description="Customer or agency name.")] = None,
+                          limit: Annotated[int, Query(ge=1, le=100)] = 50, offset: Annotated[int, Query(ge=0)] = 0):
+    """Newest first."""
+    from app.core.agency_user import agency_id_of
+
+    agency = agency_id_of(viewer)
+    total, items = await _db(store.listing, agency_id=agency, scoped=agency is not None, status=status, q=(q or "").strip() or None,
+                             limit=limit, offset=offset)
+    return QuotationList(total=total, items=[service.view(item, viewer) for item in items])
+
+
+@router.get("/{quotation_id}", response_model=QuotationView, response_model_exclude_none=True)
+async def get_quotation(quotation_id: QuotationId, viewer: BookingViewer):
+    return service.view(await _mine(quotation_id, viewer), viewer)
+
+
+@router.post("/{quotation_id}/send", response_model=QuotationView, response_model_exclude_none=True,
+             responses={409: {"description": "Already accepted or expired."}})
+async def send_quotation(quotation_id: QuotationId, viewer: BookingViewer):
+    """Record that it was sent to the customer (the share link and text are served by /share)."""
+    quotation = await _changeable(quotation_id, viewer)
+    try:
+        return service.view(await service.send(quotation), viewer)
+    except service.QuotationError as error:
+        return _refused(error)
+
+
+@router.post("/{quotation_id}/revise", response_model=QuotationView, response_model_exclude_none=True,
+             responses={409: {"description": "Already accepted, or the fare is gone."}, 422: {"description": "Bad valid-until time."}})
+async def revise_quotation(quotation_id: QuotationId, body: QuotationRevise, viewer: BookingViewer):
+    """New markup, valid-until time or customer name, and optionally the fare's current price. It goes back to a draft."""
+    quotation = await _changeable(quotation_id, viewer)
+    try:
+        return service.view(await service.revise(quotation, viewer, body), viewer)
+    except service.QuotationError as error:
+        return _refused(error)
+
+
+@router.post("/{quotation_id}/accept", response_model=QuotationAccepted, response_model_exclude_none=True,
+             responses={409: {"description": "Expired, already accepted, fare gone, or the fare changed (code price_changed: send "
+                                             "accept_price_change to accept the new price)."}, 502: {"description": "Supplier failed."}})
+async def accept_quotation(quotation_id: QuotationId, body: QuotationAccept, viewer: BookingViewer):
+    """The customer said yes: the same flights and fare are searched and repriced now. If the fare changed, nothing is accepted
+    until `accept_price_change` is sent. The answer carries a fresh search_id and fare_ids: continue with the existing hold
+    (reprice, then booking) using them."""
+    quotation = await _changeable(quotation_id, viewer)
+    try:
+        return await service.accept(quotation, viewer, body.accept_price_change)
+    except service.QuotationError as error:
+        return _refused(error)
+
+
+@router.get("/{quotation_id}/share", response_model=QuotationShare)
+async def share_quotation(quotation_id: QuotationId, viewer: BookingViewer):
+    """The WhatsApp message text, the wa.me link for it, and the PDF link."""
+    return service.share(await _mine(quotation_id, viewer))
+
+
+def _pdf(quotation: store.Quotation) -> Response:
+    data = quotation_pdf.render(quotation, service.now())
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="travelian-quotation.pdf"',
+                                                                  "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"})
+
+
+@router.get("/{quotation_id}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+async def quotation_pdf_file(quotation_id: QuotationId, viewer: BookingViewer):
+    return await run_in_threadpool(_pdf, await _mine(quotation_id, viewer))
+
+
+async def _shared(token: str, request: Request) -> store.Quotation:
+    if not PUBLIC_LIMIT.allow(_ip(request)):
+        raise HTTPException(429, "Too many requests. Try again in a minute.")
+    quotation = await _db(store.get_by_token, token)
+    if quotation is None:
+        raise HTTPException(404, "No such quotation.")
+    return quotation
+
+
+@public_router.get("/{token}", response_model=PublicQuotationView, response_model_exclude_none=True)
+async def public_quotation(token: Token, request: Request):
+    """What the customer is shown. Nothing but the quotation itself: no supplier, cost, margin or internal ids."""
+    return service.public_view(await _shared(token, request))
+
+
+@public_router.get("/{token}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+async def public_quotation_pdf(token: Token, request: Request):
+    return await run_in_threadpool(_pdf, await _shared(token, request))

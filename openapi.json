@@ -16240,6 +16240,541 @@
         "title": "PublicPage",
         "type": "object"
       },
+      "PublicQuotationView": {
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "customer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/QuoteFlight"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "quoted_by": {
+            "title": "Quoted By",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "travelers": {
+            "$ref": "#/components/schemas/Travelers"
+          },
+          "trip": {
+            "$ref": "#/components/schemas/Trip"
+          },
+          "valid_until": {
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quoted_by",
+          "trip",
+          "travelers",
+          "flights",
+          "total",
+          "valid_until",
+          "expired",
+          "accepted"
+        ],
+        "title": "PublicQuotationView",
+        "type": "object"
+      },
+      "QuotationAccept": {
+        "properties": {
+          "accept_price_change": {
+            "default": false,
+            "description": "Needed when the fare costs something different now than in the quotation.",
+            "title": "Accept Price Change",
+            "type": "boolean"
+          }
+        },
+        "title": "QuotationAccept",
+        "type": "object"
+      },
+      "QuotationAccepted": {
+        "properties": {
+          "quotation": {
+            "$ref": "#/components/schemas/QuotationView"
+          },
+          "revalidation": {
+            "$ref": "#/components/schemas/Revalidation"
+          }
+        },
+        "required": [
+          "quotation",
+          "revalidation"
+        ],
+        "title": "QuotationAccepted",
+        "type": "object"
+      },
+      "QuotationCreate": {
+        "properties": {
+          "customer_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "fare_ids": {
+            "description": "Outbound fare, then the return fare for a round trip; one per flight for multi-city: the same ids reprice takes.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Fare Ids",
+            "type": "array"
+          },
+          "markup_minor": {
+            "default": 0,
+            "description": "The sender's own markup on the fare, for the whole quotation, in minor units.",
+            "maximum": 100000000.0,
+            "minimum": 0.0,
+            "title": "Markup Minor",
+            "type": "integer"
+          },
+          "search_id": {
+            "description": "The flight search the fares come from (admin Search > Flights).",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Search Id",
+            "type": "string"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: 24 hours from now. At most 30 days ahead.",
+            "title": "Valid Until"
+          }
+        },
+        "required": [
+          "search_id",
+          "fare_ids"
+        ],
+        "title": "QuotationCreate",
+        "type": "object"
+      },
+      "QuotationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuotationView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "QuotationList",
+        "type": "object"
+      },
+      "QuotationRevise": {
+        "properties": {
+          "customer_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send null to clear it.",
+            "title": "Customer Name"
+          },
+          "markup_minor": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markup Minor"
+          },
+          "refresh_price": {
+            "default": false,
+            "description": "Take the fare's current price (revalidated with the supplier) instead of the saved one.",
+            "title": "Refresh Price",
+            "type": "boolean"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "At most 30 days ahead.",
+            "title": "Valid Until"
+          }
+        },
+        "title": "QuotationRevise",
+        "type": "object"
+      },
+      "QuotationShare": {
+        "properties": {
+          "pdf_url": {
+            "description": "Public link to the quotation PDF (no sign-in).",
+            "title": "Pdf Url",
+            "type": "string"
+          },
+          "whatsapp_text": {
+            "description": "Plain text for a WhatsApp message, with the PDF link.",
+            "title": "Whatsapp Text",
+            "type": "string"
+          },
+          "whatsapp_url": {
+            "description": "https://wa.me/?text=... for the same text: opens WhatsApp to choose who gets it.",
+            "title": "Whatsapp Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "whatsapp_text",
+          "whatsapp_url",
+          "pdf_url"
+        ],
+        "title": "QuotationShare",
+        "type": "object"
+      },
+      "QuotationView": {
+        "properties": {
+          "accepted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          },
+          "can_change": {
+            "description": "The caller may send, revise and accept it: it was made in the caller's own scope (their agency, or Travelian's own for back office).",
+            "title": "Can Change",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "customer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "expiring": {
+            "description": "Not expired, and valid for less than 2 more hours.",
+            "title": "Expiring",
+            "type": "boolean"
+          },
+          "fare": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "The fare as the sender's role is priced for it, when it was quoted."
+          },
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/QuoteFlight"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "markup": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "quoted_by": {
+            "description": "The agency's name, or Travelian.",
+            "title": "Quoted By",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "share_token": {
+            "description": "The key of the public view and PDF; share only with the customer.",
+            "title": "Share Token",
+            "type": "string"
+          },
+          "status": {
+            "description": "expired: valid_until has passed and it was not accepted.",
+            "enum": [
+              "draft",
+              "sent",
+              "accepted",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "fare + markup: what the customer sees."
+          },
+          "travelers": {
+            "$ref": "#/components/schemas/Travelers"
+          },
+          "trip": {
+            "$ref": "#/components/schemas/Trip"
+          },
+          "valid_until": {
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "expiring",
+          "quoted_by",
+          "trip",
+          "travelers",
+          "flights",
+          "fare",
+          "markup",
+          "total",
+          "valid_until",
+          "revision",
+          "created_at",
+          "share_token",
+          "can_change"
+        ],
+        "title": "QuotationView",
+        "type": "object"
+      },
+      "QuoteFlight": {
+        "properties": {
+          "airline_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Code"
+          },
+          "airline_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Name"
+          },
+          "arrival_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrival Local"
+          },
+          "baggage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage"
+          },
+          "departure_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Local time at origin, YYYY-MM-DDTHH:MM.",
+            "title": "Departure Local"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "direction": {
+            "default": "outbound",
+            "enum": [
+              "outbound",
+              "return"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          },
+          "fare_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fare Name"
+          },
+          "flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flight Number"
+          },
+          "leg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Multi-city: which flight (1, 2, ...).",
+            "title": "Leg"
+          },
+          "meal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meal"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "stop_cities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Stop Cities",
+            "type": "array"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          }
+        },
+        "required": [
+          "origin",
+          "destination"
+        ],
+        "title": "QuoteFlight",
+        "type": "object"
+      },
       "QuoteRoom": {
         "properties": {
           "adults": {
@@ -17630,6 +18165,53 @@
           "result"
         ],
         "title": "ReturnResult",
+        "type": "object"
+      },
+      "Revalidation": {
+        "properties": {
+          "current_fare": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "current_total": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "current_fare + the quotation's markup."
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fare_ids": {
+            "description": "The same flights and fare, found in the fresh search, in the order reprice takes.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fare Ids",
+            "type": "array"
+          },
+          "price_changed": {
+            "title": "Price Changed",
+            "type": "boolean"
+          },
+          "quoted_fare": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "search_id": {
+            "description": "A fresh search for the same trip: continue with reprice and the hold using these.",
+            "title": "Search Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search_id",
+          "fare_ids",
+          "expires_at",
+          "quoted_fare",
+          "current_fare",
+          "price_changed",
+          "current_total"
+        ],
+        "title": "Revalidation",
         "type": "object"
       },
       "RoleAccess": {
@@ -23015,6 +23597,75 @@
           "reason"
         ],
         "title": "TravelerCorrection",
+        "type": "object"
+      },
+      "Travelers": {
+        "properties": {
+          "adults": {
+            "title": "Adults",
+            "type": "integer"
+          },
+          "children": {
+            "title": "Children",
+            "type": "integer"
+          },
+          "infants": {
+            "title": "Infants",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "adults",
+          "children",
+          "infants"
+        ],
+        "title": "Travelers",
+        "type": "object"
+      },
+      "Trip": {
+        "properties": {
+          "cabin": {
+            "title": "Cabin",
+            "type": "string"
+          },
+          "departure_date": {
+            "format": "date",
+            "title": "Departure Date",
+            "type": "string"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "multi_city": {
+            "default": false,
+            "title": "Multi City",
+            "type": "boolean"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "departure_date",
+          "cabin"
+        ],
+        "title": "Trip",
         "type": "object"
       },
       "UpdatePaymentSettings": {
@@ -46369,6 +47020,111 @@
         ]
       }
     },
+    "/v1/public/quotations/{token}": {
+      "get": {
+        "description": "What the customer is shown. Nothing but the quotation itself: no supplier, cost, margin or internal ids.",
+        "operationId": "public_quotation_v1_public_quotations__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{20,64}$",
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicQuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such quotation."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Quotation",
+        "tags": [
+          "public quotations"
+        ]
+      }
+    },
+    "/v1/public/quotations/{token}/pdf": {
+      "get": {
+        "operationId": "public_quotation_pdf_v1_public_quotations__token__pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{20,64}$",
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such quotation."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Quotation Pdf",
+        "tags": [
+          "public quotations"
+        ]
+      }
+    },
     "/v1/public/site-config": {
       "get": {
         "description": "Switches the website reads at load time, so they change with a server setting and no rebuild.",
@@ -46393,6 +47149,542 @@
         "summary": "Site Config",
         "tags": [
           "public website"
+        ]
+      }
+    },
+    "/v1/quotations": {
+      "get": {
+        "description": "Newest first.",
+        "operationId": "list_quotations_v1_quotations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "sent",
+                    "expiring",
+                    "expired",
+                    "accepted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Customer or agency name.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Customer or agency name.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Quotations",
+        "tags": [
+          "quotations"
+        ]
+      },
+      "post": {
+        "description": "Quote the selected fares of a flight search: repriced now with the supplier, priced for the caller's own channel, plus the\ncaller's markup. Do it while the search is still valid (15 minutes).",
+        "operationId": "create_quotation_v1_quotations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "404": {
+            "description": "Search expired."
+          },
+          "409": {
+            "description": "Fare gone or no selling price."
+          },
+          "422": {
+            "description": "Selection can't be priced, or a bad valid-until time."
+          },
+          "502": {
+            "description": "Supplier failed; nothing saved."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}": {
+      "get": {
+        "operationId": "get_quotation_v1_quotations__quotation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/accept": {
+      "post": {
+        "description": "The customer said yes: the same flights and fare are searched and repriced now. If the fare changed, nothing is accepted\nuntil `accept_price_change` is sent. The answer carries a fresh search_id and fare_ids: continue with the existing hold\n(reprice, then booking) using them.",
+        "operationId": "accept_quotation_v1_quotations__quotation_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotationAccept"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "409": {
+            "description": "Expired, already accepted, fare gone, or the fare changed (code price_changed: send accept_price_change to accept the new price)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "Supplier failed."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Accept Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/pdf": {
+      "get": {
+        "operationId": "quotation_pdf_file_v1_quotations__quotation_id__pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Quotation Pdf File",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/revise": {
+      "post": {
+        "description": "New markup, valid-until time or customer name, and optionally the fare's current price. It goes back to a draft.",
+        "operationId": "revise_quotation_v1_quotations__quotation_id__revise_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotationRevise"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "409": {
+            "description": "Already accepted, or the fare is gone."
+          },
+          "422": {
+            "description": "Bad valid-until time."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revise Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/send": {
+      "post": {
+        "description": "Record that it was sent to the customer (the share link and text are served by /share).",
+        "operationId": "send_quotation_v1_quotations__quotation_id__send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "409": {
+            "description": "Already accepted or expired."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/share": {
+      "get": {
+        "description": "The WhatsApp message text, the wa.me link for it, and the PDF link.",
+        "operationId": "share_quotation_v1_quotations__quotation_id__share_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationShare"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Share Quotation",
+        "tags": [
+          "quotations"
         ]
       }
     },
