@@ -16313,6 +16313,7 @@
         "type": "object"
       },
       "QuotationAccepted": {
+        "description": "The fare was revalidated; nothing is accepted yet. The quotation becomes Accepted when the booking made from it is recorded\n(POST /quotations/{id}/booking).",
         "properties": {
           "quotation": {
             "$ref": "#/components/schemas/QuotationView"
@@ -16326,6 +16327,22 @@
           "revalidation"
         ],
         "title": "QuotationAccepted",
+        "type": "object"
+      },
+      "QuotationBooking": {
+        "properties": {
+          "booking_id": {
+            "description": "The reference (TRV-...) of the booking made from this quotation.",
+            "maxLength": 64,
+            "minLength": 3,
+            "title": "Booking Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "booking_id"
+        ],
+        "title": "QuotationBooking",
         "type": "object"
       },
       "QuotationCreate": {
@@ -16462,13 +16479,18 @@
       },
       "QuotationShare": {
         "properties": {
+          "page_url": {
+            "description": "Public link to the quotation page on the website (PUBLIC_SITE_URL + /quotation/<token>; no sign-in).",
+            "title": "Page Url",
+            "type": "string"
+          },
           "pdf_url": {
             "description": "Public link to the quotation PDF (no sign-in).",
             "title": "Pdf Url",
             "type": "string"
           },
           "whatsapp_text": {
-            "description": "Plain text for a WhatsApp message, with the PDF link.",
+            "description": "Plain text for a WhatsApp message, with the page link and the PDF link.",
             "title": "Whatsapp Text",
             "type": "string"
           },
@@ -16481,9 +16503,25 @@
         "required": [
           "whatsapp_text",
           "whatsapp_url",
+          "page_url",
           "pdf_url"
         ],
         "title": "QuotationShare",
+        "type": "object"
+      },
+      "QuotationSummary": {
+        "properties": {
+          "pending": {
+            "description": "Quotes drafted but not sent or accepted, and still valid: for the caller's scope.",
+            "minimum": 0.0,
+            "title": "Pending",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "title": "QuotationSummary",
         "type": "object"
       },
       "QuotationView": {
@@ -16499,6 +16537,18 @@
               }
             ],
             "title": "Accepted At"
+          },
+          "booking_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The booking reference (TRV-...) this quotation became. Set only once a booking made from it is recorded; that is what makes it Accepted.",
+            "title": "Booking Id"
           },
           "can_change": {
             "description": "The caller may send, revise and accept it: it was made in the caller's own scope (their agency, or Travelian's own for back office).",
@@ -35416,7 +35466,7 @@
     },
     "/v1/admin/me/picture-upload": {
       "post": {
-        "description": "A one-time S3 upload for the signed-in user's own profile picture (PNG, JPEG or WebP, 2 MB at most). Any back-office\nuser. The picture is public (a random name under site/profile/); the browser then saves `public_url` on the user's own\nsign-in account, as it does for the name.",
+        "description": "A one-time S3 upload for the signed-in user's own profile picture (PNG, JPEG or WebP, 2 MB at most). Any back-office\nuser and any active agency owner or agency staff member (their own picture only; no other upload is opened to them). The picture is public (a random name under site/profile/); the browser then saves `public_url` on the user's own\nsign-in account, as it does for the name.",
         "operationId": "sign_profile_picture_v1_admin_me_picture_upload_post",
         "requestBody": {
           "content": {
@@ -47321,6 +47371,42 @@
         ]
       }
     },
+    "/v1/quotations/summary": {
+      "get": {
+        "description": "For the Search page's 'Quotes pending' card: quotes drafted but not sent or accepted (and still valid), in the caller's scope\n(an agency's own; back office: all). A real zero is `pending: 0`; when this answers an error, the card has no data.",
+        "operationId": "quotations_summary_v1_quotations_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Quotations Summary",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
     "/v1/quotations/{quotation_id}": {
       "get": {
         "operationId": "get_quotation_v1_quotations__quotation_id__get",
@@ -47380,7 +47466,7 @@
     },
     "/v1/quotations/{quotation_id}/accept": {
       "post": {
-        "description": "The customer said yes: the same flights and fare are searched and repriced now. If the fare changed, nothing is accepted\nuntil `accept_price_change` is sent. The answer carries a fresh search_id and fare_ids: continue with the existing hold\n(reprice, then booking) using them.",
+        "description": "The customer said yes: the same flights and fare are searched and repriced now. If the fare changed, it is refused\nuntil `accept_price_change` is sent. Nothing is saved: the answer carries a fresh search_id and fare_ids to continue with\nthe existing hold (reprice, then booking). When the booking exists, record it with POST /quotations/{id}/booking: only then\nis the quotation Accepted.",
         "operationId": "accept_quotation_v1_quotations__quotation_id__accept_post",
         "parameters": [
           {
@@ -47447,6 +47533,73 @@
           }
         ],
         "summary": "Accept Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/booking": {
+      "post": {
+        "description": "The booking made from this quotation (after accept and the hold): the quotation becomes Accepted and keeps the booking\nreference as `booking_id`. One booking per quotation, once.",
+        "operationId": "link_quotation_booking_v1_quotations__quotation_id__booking_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotationBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "404": {
+            "description": "No such quotation, or no such booking in the caller's scope (booking_not_found)."
+          },
+          "409": {
+            "description": "The quotation already became a booking (already_converted), or the booking already belongs to another quotation (booking_already_linked)."
+          },
+          "422": {
+            "description": "The booking is not a flight booking of these flights (booking_not_matching)."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Link Quotation Booking",
         "tags": [
           "quotations"
         ]

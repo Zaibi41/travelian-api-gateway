@@ -15,8 +15,9 @@ from app.db import agencies
 EXPIRING_WINDOW = timedelta(hours=2)
 
 _SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, q.created_by_user_id, q.customer_name, q.search_request,
-       q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at
-       FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id"""
+       q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at,
+       q.booking_id, bk.reference AS booking_reference
+       FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id LEFT JOIN bookings bk ON bk.id = q.booking_id"""
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,8 @@ class Quotation:
     accepted_at: datetime | None
     revision: int
     created_at: datetime
+    booking_id: str | None = None
+    booking_reference: str | None = None
 
     @property
     def total_minor(self) -> int:
@@ -57,7 +60,8 @@ class Quotation:
 def _quotation(row) -> Quotation:
     return Quotation(row["id"], row["share_token"], row["agency_id"], row["agency_name"], row["created_by_user_id"], row["customer_name"],
                      row["search_request"], row["itinerary"], row["currency"], int(row["fare_minor"]), int(row["markup_minor"]),
-                     row["valid_until"], row["status"], row["sent_at"], row["accepted_at"], int(row["revision"]), row["created_at"])
+                     row["valid_until"], row["status"], row["sent_at"], row["accepted_at"], int(row["revision"]), row["created_at"],
+                     row["booking_id"], row["booking_reference"])
 
 
 def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, search_request: dict, itinerary: list[dict], currency: str,
@@ -136,9 +140,29 @@ def revise(quotation_id: str, *, fields: dict, fare_minor: int | None = None) ->
     return get(quotation_id)
 
 
-def mark_accepted(quotation_id: str, *, fare_minor: int) -> Quotation | None:
-    """Accepted at the fare just revalidated (the same fare when it did not change)."""
+def find_booking(reference: str) -> dict | None:
+    """The booking a quotation is to be linked to, by the reference the site shows (TRV-...)."""
     with agencies.application_engine().begin() as connection:
-        connection.execute(text("UPDATE quotations SET status = 'accepted', accepted_at = now(), fare_minor = :fare, updated_at = now()"
-                                " WHERE id = :id AND status <> 'accepted'"), {"id": quotation_id, "fare": fare_minor})
+        row = connection.execute(
+            text("SELECT id, reference, product, agency_id, created_by_user_id, created_at, currency, itinerary FROM bookings WHERE reference = :ref"),
+            {"ref": reference}).mappings().one_or_none()
+    return dict(row) if row else None
+
+
+def link_booking(quotation_id: str, booking_id: str) -> Quotation | None:
+    """The quotation became this booking: it is Accepted from now on. Only a quotation with no booking yet is linked (the
+    database also refuses a booking that already belongs to another quotation)."""
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("UPDATE quotations SET status = 'accepted', accepted_at = now(), booking_id = :booking, updated_at = now()"
+                                " WHERE id = :id AND booking_id IS NULL"), {"id": quotation_id, "booking": booking_id})
     return get(quotation_id)
+
+
+def pending_count(*, agency_id: str | None, scoped: bool, now: datetime | None = None) -> int:
+    """Quotes drafted but not sent or accepted (and still valid). `scoped`: only this agency's (an agency user); otherwise all."""
+    where, params = ["q.status = 'draft'", "q.valid_until > :now"], {"now": now or datetime.now(timezone.utc)}
+    if scoped:
+        where.append("q.agency_id = :agency")
+        params["agency"] = agency_id
+    with agencies.application_engine().begin() as connection:
+        return int(connection.scalar(text("SELECT count(*) FROM quotations q WHERE " + " AND ".join(where)), params) or 0)

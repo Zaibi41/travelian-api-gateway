@@ -35,6 +35,14 @@ class QuotationAccept(BaseModel):
     accept_price_change: bool = Field(False, description="Needed when the fare costs something different now than in the quotation.")
 
 
+class QuotationBooking(BaseModel):
+    booking_id: str = Field(min_length=3, max_length=64, description="The reference (TRV-...) of the booking made from this quotation.")
+
+
+class QuotationSummary(BaseModel):
+    pending: int = Field(ge=0, description="Quotes drafted but not sent or accepted, and still valid: for the caller's scope.")
+
+
 class QuoteFlight(BaseModel):
     direction: Literal["outbound", "return"] = "outbound"
     leg: int | None = Field(None, description="Multi-city: which flight (1, 2, ...).")
@@ -88,6 +96,8 @@ class QuotationView(BaseModel):
     share_token: str = Field(description="The key of the public view and PDF; share only with the customer.")
     can_change: bool = Field(description="The caller may send, revise and accept it: it was made in the caller's own scope "
                                          "(their agency, or Travelian's own for back office).")
+    booking_id: str | None = Field(None, description="The booking reference (TRV-...) this quotation became. Set only once a booking made "
+                                                      "from it is recorded; that is what makes it Accepted.")
 
 
 class QuotationList(BaseModel):
@@ -108,8 +118,9 @@ class PublicQuotationView(BaseModel):
 
 
 class QuotationShare(BaseModel):
-    whatsapp_text: str = Field(description="Plain text for a WhatsApp message, with the PDF link.")
+    whatsapp_text: str = Field(description="Plain text for a WhatsApp message, with the page link and the PDF link.")
     whatsapp_url: str = Field(description="https://wa.me/?text=... for the same text: opens WhatsApp to choose who gets it.")
+    page_url: str = Field(description="Public link to the quotation page on the website (PUBLIC_SITE_URL + /quotation/<token>; no sign-in).")
     pdf_url: str = Field(description="Public link to the quotation PDF (no sign-in).")
 
 
@@ -124,5 +135,7 @@ class Revalidation(BaseModel):
 
 
 class QuotationAccepted(BaseModel):
+    """The fare was revalidated; nothing is accepted yet. The quotation becomes Accepted when the booking made from it is recorded
+    (POST /quotations/{id}/booking)."""
     quotation: QuotationView
     revalidation: Revalidation

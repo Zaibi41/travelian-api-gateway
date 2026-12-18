@@ -16,8 +16,8 @@ from starlette.concurrency import run_in_threadpool
 from app.api.routes.public import _ip
 from app.core.agency_user import BookingViewer
 from app.db import quotations as store
-from app.schemas.quotations import (PublicQuotationView, QuotationAccept, QuotationAccepted, QuotationCreate, QuotationList, QuotationRevise,
-                                    QuotationShare, QuotationView, StatusFilter)
+from app.schemas.quotations import (PublicQuotationView, QuotationAccept, QuotationAccepted, QuotationBooking, QuotationCreate, QuotationList,
+                                    QuotationRevise, QuotationShare, QuotationSummary, QuotationView, StatusFilter)
 from app.services import public_booking, quotation_pdf, quotations as service
 
 logger = logging.getLogger(__name__)
@@ -84,6 +84,16 @@ async def list_quotations(viewer: BookingViewer, status: StatusFilter | None = N
     return QuotationList(total=total, items=[service.view(item, viewer) for item in items])
 
 
+@router.get("/summary", response_model=QuotationSummary)
+async def quotations_summary(viewer: BookingViewer):
+    """For the Search page's 'Quotes pending' card: quotes drafted but not sent or accepted (and still valid), in the caller's scope
+    (an agency's own; back office: all). A real zero is `pending: 0`; when this answers an error, the card has no data."""
+    from app.core.agency_user import agency_id_of
+
+    agency = agency_id_of(viewer)
+    return QuotationSummary(pending=await _db(store.pending_count, agency_id=agency, scoped=agency is not None))
+
+
 @router.get("/{quotation_id}", response_model=QuotationView, response_model_exclude_none=True)
 async def get_quotation(quotation_id: QuotationId, viewer: BookingViewer):
     return service.view(await _mine(quotation_id, viewer), viewer)
@@ -115,12 +125,28 @@ async def revise_quotation(quotation_id: QuotationId, body: QuotationRevise, vie
              responses={409: {"description": "Expired, already accepted, fare gone, or the fare changed (code price_changed: send "
                                              "accept_price_change to accept the new price)."}, 502: {"description": "Supplier failed."}})
 async def accept_quotation(quotation_id: QuotationId, body: QuotationAccept, viewer: BookingViewer):
-    """The customer said yes: the same flights and fare are searched and repriced now. If the fare changed, nothing is accepted
-    until `accept_price_change` is sent. The answer carries a fresh search_id and fare_ids: continue with the existing hold
-    (reprice, then booking) using them."""
+    """The customer said yes: the same flights and fare are searched and repriced now. If the fare changed, it is refused
+    until `accept_price_change` is sent. Nothing is saved: the answer carries a fresh search_id and fare_ids to continue with
+    the existing hold (reprice, then booking). When the booking exists, record it with POST /quotations/{id}/booking: only then
+    is the quotation Accepted."""
     quotation = await _changeable(quotation_id, viewer)
     try:
         return await service.accept(quotation, viewer, body.accept_price_change)
+    except service.QuotationError as error:
+        return _refused(error)
+
+
+@router.post("/{quotation_id}/booking", response_model=QuotationView, response_model_exclude_none=True,
+             responses={404: {"description": "No such quotation, or no such booking in the caller's scope (booking_not_found)."},
+                        409: {"description": "The quotation already became a booking (already_converted), or the booking already "
+                                             "belongs to another quotation (booking_already_linked)."},
+                        422: {"description": "The booking is not a flight booking of these flights (booking_not_matching)."}})
+async def link_quotation_booking(quotation_id: QuotationId, body: QuotationBooking, viewer: BookingViewer):
+    """The booking made from this quotation (after accept and the hold): the quotation becomes Accepted and keeps the booking
+    reference as `booking_id`. One booking per quotation, once."""
+    quotation = await _changeable(quotation_id, viewer)
+    try:
+        return service.view(await service.link_booking(quotation, viewer, body.booking_id), viewer)
     except service.QuotationError as error:
         return _refused(error)
 
