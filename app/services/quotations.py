@@ -27,7 +27,8 @@ from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
 from app.schemas.quotations import (PublicQuotationView, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationRevise, QuotationShare,
                                     QuotationView, Revalidation, Travelers, Trip)
-from app.services import itinerary_pdf, live_flights
+from app.services import group_terms, itinerary_pdf, live_flights
+from app.services.group_ticketing_view import Party
 
 MAX_VALIDITY = timedelta(days=30)
 DEFAULT_VALIDITY = timedelta(hours=24)
@@ -83,7 +84,75 @@ def _flights(refs) -> list[dict]:
     return flights
 
 
+def is_group(quotation: Quotation) -> bool:
+    return quotation.search_request.get("product") == "group"
+
+
+async def _group_ticket(ticket_id: str, viewer: BackOfficeUser, party: Party):
+    """The group fare as this viewer is priced for it, now. Refused when it is gone, not for this viewer, or has too few seats."""
+    from app.core.field_visibility import BACK_OFFICE_ROLES
+    from app.services.flight_pricing_rules import channel_for
+    from app.services.group_ticketing import TicketNotFound, fetch_all_group_inventory, find_ticket, staff_only_vendors
+    from app.services.group_ticketing_view import ticket_view
+
+    gone = "This group fare isn't available any more. Search again."
+    try:
+        ticket = await find_ticket(ticket_id, fetch_all_group_inventory)
+    except TicketNotFound as error:
+        raise QuotationError(503 if error.status == 503 else 404, gone if error.status != 503 else error.message, "fare_gone") from None
+    if viewer.role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+        raise QuotationError(404, gone, "fare_gone")
+    if ticket.remaining is not None and ticket.remaining < party.adults + party.children + party.infants:
+        raise QuotationError(409, "There aren't enough seats left on this group fare.", "not_enough_seats")
+    view = ticket_view(ticket, viewer.visibility, channel_for(viewer.role), party)
+    if view.party_total is None:
+        raise QuotationError(422, "This group fare has no price for every traveler type quoted. Quote adults only, or choose another fare.",
+                             "not_quotable")
+    return view
+
+
+def _group_flights(view) -> list[dict]:
+    """What the customer is shown of a group fare: the flights, baggage and meal. Never the supplier, cost or ids."""
+    flights = []
+    legs = view.legs or []
+    codes = [part.strip().upper() for part in (view.sector or "").split("-") if part.strip()]
+    for leg in legs:
+        origin, destination = leg.origin, leg.destination
+        if not (origin and destination) and len(legs) == 1 and len(codes) >= 2:
+            origin, destination = origin or codes[0], destination or codes[-1]
+        if not (origin and destination):
+            continue
+        at = lambda day, clock: f"{day}T{clock}" if day and clock else day  # noqa: E731
+        flight = {"direction": leg.direction, "origin": origin, "destination": destination, "airline_name": view.airline,
+                  "flight_number": leg.flight_number, "departure_local": at(leg.departure_date or view.departure_date, leg.departure_time),
+                  "arrival_local": at(leg.arrival_date, leg.arrival_time), "baggage": leg.baggage_label, "meal": leg.meal}
+        flights.append({key: value for key, value in flight.items() if value is not None})
+    if not flights:
+        raise QuotationError(422, "This group fare can't be quoted: its flight details are missing.", "not_quotable")
+    return flights
+
+
+async def _create_group(viewer: BackOfficeUser, body: QuotationCreate) -> Quotation:
+    party = Party(adults=body.adults, children=body.children, infants=body.infants)
+    view = await _group_ticket(body.group_ticket_id, viewer, party)
+    flights = _group_flights(view)
+    outbound = next((flight for flight in flights if flight.get("direction") == "outbound"), flights[0])
+    back = next((flight for flight in flights if flight.get("direction") == "return"), None)
+    day = lambda flight: (flight.get("departure_local") or "")[:10] or None  # noqa: E731
+    request = {"product": "group", "origin": outbound["origin"], "destination": outbound["destination"], "departure_date": day(outbound),
+               "return_date": day(back) if back else None, "cabin": "economy", "adults": body.adults, "children": body.children,
+               "infants": body.infants, "group": {"ticket_id": body.group_ticket_id}}
+    if not request["departure_date"]:
+        raise QuotationError(422, "This group fare can't be quoted: its departure date is missing.", "not_quotable")
+    return await run_in_threadpool(
+        store.insert, agency_id=agency_id_of(viewer), user_id=viewer.user_id, customer_name=(body.customer_name or "").strip() or None,
+        search_request=request, itinerary=flights, currency=view.party_total.currency, fare_minor=view.party_total.amount_minor,
+        markup_minor=body.markup_minor, valid_until=_valid_until(body.valid_until))
+
+
 async def create(viewer: BackOfficeUser, body: QuotationCreate) -> Quotation:
+    if body.group_ticket_id:
+        return await _create_group(viewer, body)
     session = live_flights.get_session(body.search_id, viewer.user_id)
     if session is None:
         raise QuotationError(404, "This search has expired. Search again.", "search_expired")
@@ -126,6 +195,8 @@ def _match(view: FlightSearchView, flights: list[dict]) -> list[str] | None:
 
 async def revalidate(quotation: Quotation, viewer: BackOfficeUser) -> Revalidation:
     """Search the same trip again, find the same flights and fare, and reprice them for the caller. Nothing is changed."""
+    if is_group(quotation):
+        raise QuotationError(422, "A group quotation can't be turned into a booking here yet.", "group_quote_booking_not_supported")
     request = FlightSearchRequest.model_validate(quotation.search_request)
     if request.departure_date < now().date():
         raise QuotationError(409, "The departure date has passed. Make a new quotation.", "trip_in_the_past")
@@ -159,6 +230,9 @@ async def accept(quotation: Quotation, viewer: BackOfficeUser, accept_price_chan
     """The customer said yes: revalidate. Nothing is saved here: a failed hold must not leave an Accepted quotation. The caller
     holds with the returned search_id and fare_ids, then records the booking (link_booking)."""
     _need_open(quotation)
+    if is_group(quotation):
+        raise QuotationError(422, "A group quotation can't be turned into a booking here yet. Book the group fare from Group Ticketing.",
+                             "group_quote_booking_not_supported")
     result = await revalidate(quotation, viewer)
     if result.price_changed and not accept_price_change:
         raise QuotationError(409, f"The fare changed from {itinerary_pdf.money(result.quoted_fare.amount_minor, result.quoted_fare.currency)} to "
@@ -230,7 +304,11 @@ async def revise(quotation: Quotation, viewer: BackOfficeUser, body: QuotationRe
     elif quotation.status() == "expired":
         raise QuotationError(422, "This quotation has expired: choose a new valid-until time.", "invalid_valid_until")
     fare_minor = None
-    if body.refresh_price:
+    if body.refresh_price and is_group(quotation):
+        request = quotation.search_request
+        party = Party(adults=request["adults"], children=request["children"], infants=request["infants"])
+        fare_minor = (await _group_ticket(request["group"]["ticket_id"], viewer, party)).party_total.amount_minor
+    elif body.refresh_price:
         fare_minor = (await revalidate(quotation, viewer)).current_fare.amount_minor
     return await run_in_threadpool(store.revise, quotation.id, fields=fields, fare_minor=fare_minor)
 
@@ -258,7 +336,7 @@ def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
     money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
     at = now()
     return QuotationView(
-        id=quotation.id, status=quotation.status(at), expiring=quotation.expiring(at), customer_name=quotation.customer_name,
+        id=quotation.id, product="group" if is_group(quotation) else "flight", status=quotation.status(at), expiring=quotation.expiring(at), customer_name=quotation.customer_name,
         quoted_by=quoted_by(quotation), trip=trip, travelers=travelers, flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
         fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), total=money(quotation.total_minor),
         valid_until=quotation.valid_until, sent_at=quotation.sent_at, accepted_at=quotation.accepted_at, revision=quotation.revision,
@@ -270,6 +348,7 @@ def public_view(quotation: Quotation) -> PublicQuotationView:
     trip, travelers = _trip(quotation)
     at = now()
     return PublicQuotationView(
+        product="group" if is_group(quotation) else "flight", logo_url=logo_url(quotation) if quotation.has_logo else None,
         quoted_by=quoted_by(quotation), customer_name=quotation.customer_name, trip=trip, travelers=travelers,
         flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
         total=FlightMoney(amount_minor=quotation.total_minor, currency=quotation.currency), valid_until=quotation.valid_until,
@@ -281,6 +360,11 @@ def public_view(quotation: Quotation) -> PublicQuotationView:
 def page_url(quotation: Quotation) -> str:
     """The site's public page for this quotation (PUBLIC_SITE_URL, never hard-coded)."""
     return f"{settings.public_site_url.rstrip('/')}/quotation/{quotation.share_token}"
+
+
+def logo_url(quotation: Quotation) -> str:
+    """The sending agency's logo, served by the token of this quotation (never a value the client sends)."""
+    return f"{settings.public_api_url}/v1/public/quotations/{quotation.share_token}/logo"
 
 
 def pdf_url(quotation: Quotation) -> str:
@@ -309,6 +393,8 @@ def whatsapp_text(quotation: Quotation) -> str:
         extras = [value for value in (flight.get("fare_name"), f"Baggage {flight['baggage']}" if flight.get("baggage") else "") if value]
         if extras:
             lines.append("  " + " · ".join(extras))
+    if is_group(quotation):
+        lines += ["", group_terms.TERM]
     lines += ["", f"Travelers: {_travelers_text(travelers)} ({trip.cabin.replace('_', ' ')})",
               f"Total: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}",
               f"Valid until: {itinerary_pdf.pkt(quotation.valid_until)}", "", f"View your quotation: {page_url(quotation)}", f"PDF: {pdf_url(quotation)}"]

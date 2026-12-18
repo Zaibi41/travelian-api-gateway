@@ -12,6 +12,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.services import itinerary_pdf as base
 from app.services.quotations import _travelers_text, _trip, quoted_by
@@ -51,7 +52,11 @@ def render(quotation: Quotation, at: datetime) -> bytes:
         canvas.drawRightString(page_w - margin, 19.5 * mm, f"Page {document.page}")
         canvas.restoreState()
 
-    logo = base._image(base.ASSETS / "travelian-logo.png", 15 * mm)
+    own = None
+    if quotation.has_logo:  # the sending agency's own logo; a missing or unreadable one prints Travelian's
+        found = store.logo_of(quotation.id)
+        own = base._agency_logo(found[1], 15 * mm) if found else None
+    logo = own or base._image(base.ASSETS / "travelian-logo.png", 15 * mm)
     right = [base._p("FARE QUOTATION", size=13, bold=True, color=base.NAVY, align=TA_RIGHT), Spacer(1, 2),
              base._p(f"Valid until  {base.pkt(quotation.valid_until)}", size=9.5, bold=True, color=base.TEAL, align=TA_RIGHT)]
     header = Table([[logo, right]], colWidths=[width * 0.5, width * 0.5])

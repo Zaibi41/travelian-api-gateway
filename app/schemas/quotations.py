@@ -7,21 +7,38 @@ margin or internal ids; the public view carries even less (no agency or user ids
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.live_flights import FlightMoney
 
 Status = Literal["draft", "sent", "accepted", "expired"]
 StatusFilter = Literal["draft", "sent", "expiring", "expired", "accepted"]
+Product = Literal["flight", "group"]
 
 
 class QuotationCreate(BaseModel):
-    search_id: str = Field(min_length=8, max_length=64, description="The flight search the fares come from (admin Search > Flights).")
-    fare_ids: list[str] = Field(min_length=1, max_length=4, description="Outbound fare, then the return fare for a round trip; one per flight "
-                                "for multi-city: the same ids reprice takes.")
+    search_id: str | None = Field(None, min_length=8, max_length=64, description="The flight search the fares come from (admin Search > Flights).")
+    fare_ids: list[str] | None = Field(None, min_length=1, max_length=4, description="Outbound fare, then the return fare for a round trip; one per "
+                                       "flight for multi-city: the same ids reprice takes.")
+    group_ticket_id: str | None = Field(None, pattern=r"^[0-9a-f-]{36}$", description="A Group Ticketing fare (its id from the group search), "
+                                        "instead of search_id and fare_ids. Priced on the server for adults, children and infants.")
+    adults: int = Field(1, ge=1, le=9, description="Group fares only: the travelers quoted.")
+    children: int = Field(0, ge=0, le=8, description="Group fares only.")
+    infants: int = Field(0, ge=0, le=9, description="Group fares only; at most one per adult.")
     customer_name: str | None = Field(None, max_length=120)
     markup_minor: int = Field(0, ge=0, le=100_000_000, description="The sender's own markup on the fare, for the whole quotation, in minor units.")
     valid_until: datetime | None = Field(None, description="Default: 24 hours from now. At most 30 days ahead.")
+
+    @model_validator(mode="after")
+    def one_source(self):
+        flight = self.search_id is not None or self.fare_ids is not None
+        if self.group_ticket_id is not None and flight:
+            raise ValueError("send either search_id and fare_ids, or group_ticket_id")
+        if self.group_ticket_id is None and (self.search_id is None or not self.fare_ids):
+            raise ValueError("send search_id and fare_ids, or group_ticket_id")
+        if self.infants > self.adults:
+            raise ValueError("at most one infant per adult")
+        return self
 
 
 class QuotationRevise(BaseModel):
@@ -78,6 +95,7 @@ class Trip(BaseModel):
 
 class QuotationView(BaseModel):
     id: str
+    product: Product = Field("flight", description="group: made from a Group Ticketing fare.")
     status: Status = Field(description="expired: valid_until has passed and it was not accepted.")
     expiring: bool = Field(description="Not expired, and valid for less than 2 more hours.")
     customer_name: str | None = None
@@ -106,6 +124,9 @@ class QuotationList(BaseModel):
 
 
 class PublicQuotationView(BaseModel):
+    product: Product = "flight"
+    logo_url: str | None = Field(None, description="The sending agency's logo (public link), only when the agency has set one. "
+                                 "Quotes made by Travelian carry none: the page and PDF use the Travelian logo.")
     quoted_by: str
     customer_name: str | None = None
     trip: Trip

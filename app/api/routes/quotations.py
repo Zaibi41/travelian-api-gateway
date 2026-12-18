@@ -186,3 +186,15 @@ async def public_quotation(token: Token, request: Request):
 @public_router.get("/{token}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 async def public_quotation_pdf(token: Token, request: Request):
     return await run_in_threadpool(_pdf, await _shared(token, request))
+
+
+@public_router.get("/{token}/logo", response_class=Response, responses={200: {"content": {"image/png": {}, "image/jpeg": {}}},
+                                                                         404: {"description": "No such quotation, or its sender has no logo."}})
+async def public_quotation_logo(token: Token, request: Request):
+    """The logo of the agency that made this quotation. Quotes made by Travelian have none."""
+    quotation = await _shared(token, request)
+    found = await run_in_threadpool(store.logo_of, quotation.id) if quotation.has_logo else None
+    if found is None:
+        raise HTTPException(404, "No logo.")
+    media, content = found
+    return Response(content, media_type=media, headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})

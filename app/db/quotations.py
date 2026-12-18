@@ -16,7 +16,8 @@ EXPIRING_WINDOW = timedelta(hours=2)
 
 _SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, q.created_by_user_id, q.customer_name, q.search_request,
        q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at,
-       q.booking_id, bk.reference AS booking_reference
+       q.booking_id, bk.reference AS booking_reference,
+       EXISTS (SELECT 1 FROM agency_logos al WHERE al.agency_id = q.agency_id) AS has_logo
        FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id LEFT JOIN bookings bk ON bk.id = q.booking_id"""
 
 
@@ -41,6 +42,7 @@ class Quotation:
     created_at: datetime
     booking_id: str | None = None
     booking_reference: str | None = None
+    has_logo: bool = False
 
     @property
     def total_minor(self) -> int:
@@ -61,7 +63,7 @@ def _quotation(row) -> Quotation:
     return Quotation(row["id"], row["share_token"], row["agency_id"], row["agency_name"], row["created_by_user_id"], row["customer_name"],
                      row["search_request"], row["itinerary"], row["currency"], int(row["fare_minor"]), int(row["markup_minor"]),
                      row["valid_until"], row["status"], row["sent_at"], row["accepted_at"], int(row["revision"]), row["created_at"],
-                     row["booking_id"], row["booking_reference"])
+                     row["booking_id"], row["booking_reference"], bool(row["has_logo"]))
 
 
 def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, search_request: dict, itinerary: list[dict], currency: str,
@@ -166,3 +168,11 @@ def pending_count(*, agency_id: str | None, scoped: bool, now: datetime | None =
         params["agency"] = agency_id
     with agencies.application_engine().begin() as connection:
         return int(connection.scalar(text("SELECT count(*) FROM quotations q WHERE " + " AND ".join(where)), params) or 0)
+
+
+def logo_of(quotation_id: str):
+    """(media_type, bytes) of the logo of the agency that made this quotation, or None (Travelian's own, or no logo set)."""
+    from app.db import agency_logos
+
+    quotation = get(quotation_id)
+    return agency_logos.get(quotation.agency_id) if quotation and quotation.agency_id else None

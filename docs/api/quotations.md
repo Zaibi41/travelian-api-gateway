@@ -27,3 +27,21 @@ edit to change). The public share routes (`/v1/public/quotations/{token}`, `/pdf
 `GET /v1/quotations/{id}/share` -> `{ whatsapp_text, whatsapp_url, page_url, pdf_url }`. `page_url` is the website's public quotation
 page: `PUBLIC_SITE_URL` (an existing setting, default https://travelian.pk) + `/quotation/<share_token>`. The message text carries
 the page link and the PDF link; `whatsapp_url` is the wa.me link for the same text; `pdf_url` stays as its own field.
+
+## Group Ticketing fares
+
+`POST /v1/quotations` also takes `{ group_ticket_id, adults, children, infants, customer_name, markup_minor, valid_until }` instead of
+`search_id` and `fare_ids` (send one or the other). The server finds the fare in current group inventory and prices it for the caller's own
+channel: each traveler type at its own selling price (an agency's price for an agency, Travelian's for back office), never a price the client
+sends. 409 `not_enough_seats` when fewer seats are left; 422 `not_quotable` when a quoted type has no price; 404 `fare_gone`.
+What is kept: the flights (number, airports, local times), airline name, baggage and meal, and the traveler counts. Never the supplier, supplier
+PNR, cost, margin or any group/ticket id the customer could see. The view carries `product: "group"`; list, get, send, revise (also
+`refresh_price`), share (the WhatsApp text adds the non-refundable group terms), PDF and the public page work as for flights.
+`POST /quotations/{id}/accept` on a group quote answers 422 `group_quote_booking_not_supported`: the booking is made from Group Ticketing.
+
+## Agency logo
+
+When an agency made the quotation and has set a logo (Agency Profile), the public view carries `logo_url`
+(`/v1/public/quotations/{token}/logo`, PNG or JPEG, no sign-in) and the PDF header prints that logo. The logo is read from the agency recorded on
+the quotation, never from the request. Quotes made by Travelian, or by an agency with no (or an unreadable) logo, carry no `logo_url` and the PDF
+prints Travelian's logo.

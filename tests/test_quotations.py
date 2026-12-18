@@ -416,7 +416,7 @@ def test_the_public_view_has_only_what_the_customer_needs(api):
         answer = api.get("/v1/public/quotations/" + "T" * 32)
     assert answer.status_code == 200
     body = answer.json()
-    assert set(body) == {"quoted_by", "customer_name", "trip", "travelers", "flights", "total", "valid_until", "expired", "accepted"}
+    assert set(body) == {"product", "quoted_by", "customer_name", "trip", "travelers", "flights", "total", "valid_until", "expired", "accepted"}
     assert body["quoted_by"] == "Al Noor" and body["total"] == {"amount_minor": 9_500_000, "currency": "PKR"} and body["expired"] is False
     text = answer.text
     assert not [word for word in FORBIDDEN if word in text]
@@ -544,3 +544,122 @@ def test_the_public_share_link_works_without_sign_in_or_any_module_access(guarde
     with patch.object(store, "get_by_token", return_value=quotation()):
         assert guarded.get(f"/v1/public/quotations/{token}").status_code == 200
         assert guarded.get(f"/v1/public/quotations/{token}/pdf").status_code == 200
+
+
+# ---------- group fares and the agency logo ----------
+
+def _png() -> bytes:
+    import io
+    from PIL import Image
+    buffer = io.BytesIO()
+    Image.new("RGB", (120, 40), (200, 30, 30)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def group_ticket(**changes):
+    from app.schemas.group_ticketing import GroupLeg, GroupTicket
+    values = dict(vendor="skypass", pnr="SUPPLIERPNR", departure_date=TRIP, sector="KHI-DXB", airline="Serene Air", price="100,000", child_price="80,000",
+                  currency="PKR", remaining=20, baggage="20", hand_carry="7", meal="1", source_ticket_id="SRC-1",
+                  legs=[GroupLeg(direction="outbound", flight_number="ER501", origin="KHI", destination="DXB", departure_date=TRIP,
+                                 departure_time="08:30", arrival_date=TRIP, arrival_time="10:45", baggage="20", hand_carry="7", meal="1")])
+    values.update(changes)
+    return GroupTicket(**values)
+
+
+def group_create(viewer, ticket, **body):
+    from app.services import group_ticketing
+    saved = {}
+
+    def insert(**kwargs):
+        saved.update(kwargs)
+        return quotation()
+
+    async def run():
+        with patch.object(group_ticketing, "find_ticket", new=AsyncMock(return_value=ticket)), patch.object(store, "insert", side_effect=insert):
+            await service.create(viewer, QuotationCreate(group_ticket_id="3" * 8 + "-" + "3" * 4 + "-" + "3" * 4 + "-" + "3" * 4 + "-" + "3" * 12, **body))
+    return saved, run
+
+
+@async_test
+async def test_a_group_quote_is_priced_on_the_server_for_each_traveler_type_and_keeps_no_supplier_data():
+    saved, run = group_create(AGENCY_A, group_ticket(), adults=2, children=1, markup_minor=100)
+    await run()
+    assert saved["fare_minor"] == 2 * 10_000_000 + 8_000_000 and saved["markup_minor"] == 100
+    assert saved["search_request"]["product"] == "group" and saved["search_request"]["adults"] == 2 and saved["search_request"]["children"] == 1
+    flight = saved["itinerary"][0]
+    assert flight["flight_number"] == "ER501" and flight["departure_local"] == f"{TRIP}T08:30" and flight["baggage"]
+    kept = json.dumps(saved["itinerary"]) + json.dumps({k: v for k, v in saved.items() if k != "search_request"}, default=str)
+    assert "skypass" not in kept.lower() and "SUPPLIERPNR" not in kept and "SRC-1" not in kept
+
+
+@async_test
+async def test_a_group_quote_refuses_too_few_seats_and_a_type_with_no_price():
+    _, run = group_create(AGENCY_A, group_ticket(remaining=2), adults=2, children=1)
+    with pytest.raises(service.QuotationError) as few:
+        await run()
+    assert few.value.code == "not_enough_seats"
+    _, run = group_create(AGENCY_A, group_ticket(child_price=None), adults=2, children=1)
+    with pytest.raises(service.QuotationError) as none:
+        await run()
+    assert none.value.code == "not_quotable"
+
+
+@async_test
+async def test_a_group_quote_cannot_be_accepted_into_a_booking_yet_and_says_so():
+    group = quotation(search_request={"product": "group", "origin": "KHI", "destination": "DXB", "departure_date": TRIP, "adults": 1, "children": 0,
+                                      "infants": 0, "cabin": "economy", "group": {"ticket_id": "x"}})
+    assert service.view(group, BACK).product == "group" and service.public_view(group).product == "group"
+    with pytest.raises(service.QuotationError) as refused:
+        await service.accept(group, BACK, False)
+    assert refused.value.status == 422 and refused.value.code == "group_quote_booking_not_supported"
+    assert service.group_terms.TERM in service.whatsapp_text(group)
+
+
+def test_a_group_quote_pdf_and_page_have_the_flights(api):
+    group = quotation(search_request={"product": "group", "origin": "KHI", "destination": "DXB", "departure_date": TRIP, "adults": 1, "children": 0,
+                                      "infants": 0, "cabin": "economy", "group": {"ticket_id": "x"}})
+    with patch.object(store, "get_by_token", return_value=group):
+        assert api.get("/v1/public/quotations/" + "T" * 32).json()["product"] == "group"
+        assert api.get("/v1/public/quotations/" + "T" * 32 + "/pdf").content.startswith(b"%PDF")
+
+
+def test_an_agency_quote_with_a_logo_serves_that_agencys_logo_and_links_it(api):
+    mine = quotation(agency_id="agency-a", agency_name="Al Noor", has_logo=True)
+    with patch.object(store, "get_by_token", return_value=mine), patch.object(store, "logo_of", return_value=("image/png", _png())):
+        body = api.get("/v1/public/quotations/" + "T" * 32).json()
+        assert body["logo_url"].endswith("/v1/public/quotations/" + "T" * 32 + "/logo") and body["quoted_by"] == "Al Noor"
+        logo = api.get("/v1/public/quotations/" + "T" * 32 + "/logo")
+        assert logo.status_code == 200 and logo.headers["content-type"] == "image/png" and logo.content == _png()
+        assert api.get("/v1/public/quotations/" + "T" * 32 + "/pdf").content.startswith(b"%PDF")
+    with patch.object(store, "logo_of", return_value=("image/png", _png())) as lookup:
+        from app.services import quotation_pdf
+        assert quotation_pdf.render(mine, NOW).startswith(b"%PDF")
+        assert lookup.called   # the agency's logo is the one the PDF header reads
+
+
+def test_an_agency_quote_without_a_logo_has_no_logo_link_and_prints_travelians(api):
+    plain = quotation(agency_id="agency-a", agency_name="Al Noor", has_logo=False)
+    with patch.object(store, "get_by_token", return_value=plain), patch.object(store, "logo_of") as lookup:
+        assert "logo_url" not in api.get("/v1/public/quotations/" + "T" * 32).json()
+        assert api.get("/v1/public/quotations/" + "T" * 32 + "/logo").status_code == 404
+        from app.services import quotation_pdf
+        assert quotation_pdf.render(plain, NOW).startswith(b"%PDF")
+        lookup.assert_not_called()
+
+
+def test_a_back_office_quote_never_has_an_agency_logo(api):
+    own = quotation(agency_id=None, has_logo=False)
+    with patch.object(store, "get_by_token", return_value=own):
+        assert "logo_url" not in api.get("/v1/public/quotations/" + "T" * 32).json()
+        assert api.get("/v1/public/quotations/" + "T" * 32 + "/logo").status_code == 404
+
+
+def test_an_unreadable_agency_logo_falls_back_to_travelians_in_the_pdf():
+    from app.services import quotation_pdf
+    with patch.object(store, "logo_of", return_value=("image/png", b"not an image")):
+        assert quotation_pdf.render(quotation(agency_id="agency-a", agency_name="Al Noor", has_logo=True), NOW).startswith(b"%PDF")
+
+
+def test_the_logo_route_is_public_like_the_rest_of_the_share_link(guarded):
+    with patch.object(store, "get_by_token", return_value=quotation(agency_id="agency-a", has_logo=False)):
+        assert guarded.get("/v1/public/quotations/" + "T" * 32 + "/logo").status_code == 404
