@@ -987,6 +987,22 @@
         "title": "AdminOverview",
         "type": "object"
       },
+      "AgencyAccess": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/AgencyProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "title": "AgencyAccess",
+        "type": "object"
+      },
       "AgencyAction": {
         "additionalProperties": false,
         "properties": {
@@ -1933,6 +1949,64 @@
           "expected_revision"
         ],
         "title": "AgencyProfileChange",
+        "type": "object"
+      },
+      "AgencyProvider": {
+        "properties": {
+          "allowed": {
+            "description": "On for this agency: it may search and book this provider.",
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "status": {
+            "description": "Only a live provider can be turned on.",
+            "enum": [
+              "testing",
+              "live"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "product",
+          "status",
+          "allowed"
+        ],
+        "title": "AgencyProvider",
+        "type": "object"
+      },
+      "AgencyProviderChange": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "AgencyProviderChange",
         "type": "object"
       },
       "AgencyUpdate": {
@@ -26098,6 +26172,123 @@
           }
         ],
         "summary": "Update Agency",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/access": {
+      "get": {
+        "description": "Which providers this agency (or sub-agency: its own list) may search and book, per product.",
+        "operationId": "agency_provider_access_v1_admin_agencies__agency_id__access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Provider Access",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/access/{code}": {
+      "put": {
+        "description": "Turn one provider on or off for this agency. It applies to the agency's next request, and is audited.",
+        "operationId": "change_agency_provider_access_v1_admin_agencies__agency_id__access__code__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyProviderChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyAccess"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "The agency isn't approved."
+          },
+          "422": {
+            "description": "A Testing provider."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Agency Provider Access",
         "tags": [
           "agencies"
         ]

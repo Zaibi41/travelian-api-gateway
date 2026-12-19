@@ -14,7 +14,7 @@ Use `require_back_office` on admin endpoints: it admits super_admin, admin and s
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
@@ -98,6 +98,8 @@ class BackOfficeUser:
     role: str
     visibility: FieldVisibility
     actions: frozenset[str] = frozenset()
+    #: Agency roles only (issue 378): the providers the agency may search and book. Empty = none.
+    providers: frozenset[str] = field(default=frozenset(), kw_only=True)
 
     def can(self, action: str) -> bool:
         return action in self.actions
@@ -112,8 +114,13 @@ def _back_office_user(identity, allowed: set[str] = BACK_OFFICE_ROLES, denied: s
         if profile.role not in allowed:
             raise HTTPException(403, denied)
         granted = granted_permissions(connection, profile.id, profile.role_id)
+        providers: frozenset[str] = frozenset()
+        if profile.role in SEARCH_ROLES - BACK_OFFICE_ROLES:  # agency roles: read on every request, so a change applies at once
+            from app.db import agency_access
+
+            providers = agency_access.allowed_for_user(connection, profile.id)
     return BackOfficeUser(user_id=profile.id, role=profile.role, visibility=resolve_visibility(profile.role, granted),
-                          actions=resolve_actions(profile.role, granted))
+                          actions=resolve_actions(profile.role, granted), providers=providers)
 
 
 async def require_back_office(

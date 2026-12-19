@@ -118,3 +118,23 @@ def contact_details_not_cached_between_tests():
     site_contact.forget()
     yield
     site_contact.forget()
+
+
+@pytest.fixture(autouse=True)
+def agency_has_every_provider_by_default(request, monkeypatch):
+    """Tests of other rules use agencies with every provider turned on (issue 378), unless a test is marked `agency_access`,
+    which runs the real check (tests/test_agency_provider_access.py and tests/database/test_agency_access_db.py)."""
+    if request.node.get_closest_marker("agency_access"):
+        return
+    from app.db import agency_access
+    from app.services import suppliers
+
+    monkeypatch.setattr(suppliers, "agency_may_use", lambda code, viewer: True)
+    # Tests that stub the database don't also stub the access lookup at sign-in.
+    monkeypatch.setattr(agency_access, "allowed", lambda connection, agency_id: frozenset())
+    monkeypatch.setattr(agency_access, "allowed_for_user", lambda connection, user_id: frozenset())
+    monkeypatch.setattr(agency_access, "allowed_for_agency", lambda agency_id: frozenset())
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "agency_access: run the real per-agency provider check (issue 378)")

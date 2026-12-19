@@ -3,9 +3,12 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from starlette.concurrency import run_in_threadpool
 
 from app.api.routes.group_ticketing import GroupSearchRequest, inventory_for, search_for
+from app.core.agency_user import AgencyViewer
 from app.core.field_visibility import NONE
+from app.db import agency_access
 from app.services.group_ticketing_view import GroupInventoryView
 from app.core.authentication import AuthenticatedMachine
 from app.core.config import settings
@@ -15,22 +18,27 @@ from app.core.integration_security import authorize_machine, require_machine
 async def require_search(
     machine: Annotated[AuthenticatedMachine, Depends(require_machine)],
 ):
-    return await authorize_machine(machine, settings.integration_search_scope)
+    """The integration's agency, as a viewer: its own providers only (issue 378)."""
+    agency_id = str(await authorize_machine(machine, settings.integration_search_scope))
+    providers = await run_in_threadpool(agency_access.allowed_for_agency, agency_id)
+    return AgencyViewer(user_id=machine.client_id, role="agency_owner", visibility=NONE, agency_id=agency_id, providers=providers)
+
+
+Agency = Annotated[AgencyViewer, Depends(require_search)]
 
 
 router = APIRouter(
     prefix="/integrations/group-ticketing",
     tags=["agency integrations"],
-    dependencies=[Depends(require_search)],
 )
 
 
 # Agency machines: the agency view (no supplier, cost or raw supplier fields; D23).
 @router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True)
-async def inventory():
-    return await inventory_for(NONE, "b2b")
+async def inventory(agency: Agency):
+    return await inventory_for(NONE, "b2b", agency)
 
 
 @router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True)
-async def search(body: GroupSearchRequest):
-    return await search_for(body, NONE, "b2b")
+async def search(body: GroupSearchRequest, agency: Agency):
+    return await search_for(body, NONE, "b2b", agency)

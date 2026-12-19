@@ -40,10 +40,16 @@ def resolve_agency_viewer(identity: AuthenticatedUser, actions: frozenset[str] =
                 text("SELECT a.id FROM agency_cognito_assignments x JOIN agencies a ON a.id = x.agency_id "
                      "WHERE x.user_id = :user_id AND a.status = 'active'"), {"user_id": profile.id},
             ).scalar_one_or_none()
+        providers: frozenset[str] = frozenset()
+        if agency_id is not None:
+            from app.db import agency_access
+
+            providers = agency_access.allowed(connection, str(agency_id))
     if profile.role in AGENCY_ROLES:
         if agency_id is None:
             raise HTTPException(403, "Your agency isn't active.")
-        return AgencyViewer(user_id=profile.id, role=profile.role, visibility=NONE, actions=actions, agency_id=str(agency_id))
+        return AgencyViewer(user_id=profile.id, role=profile.role, visibility=NONE, actions=actions, agency_id=str(agency_id),
+                            providers=providers)
     return _back_office_user(identity)
 
 
