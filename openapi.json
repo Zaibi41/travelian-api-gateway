@@ -892,6 +892,17 @@
             "format": "date-time",
             "title": "Submitted At",
             "type": "string"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
           }
         },
         "required": [
@@ -1422,6 +1433,10 @@
                 "type": "string"
               },
               {
+                "const": "",
+                "type": "string"
+              },
+              {
                 "type": "null"
               }
             ],
@@ -1448,6 +1463,10 @@
                 "type": "string"
               },
               {
+                "const": "",
+                "type": "string"
+              },
+              {
                 "type": "null"
               }
             ],
@@ -1457,6 +1476,18 @@
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
           }
         },
         "required": [

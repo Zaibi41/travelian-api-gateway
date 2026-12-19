@@ -42,10 +42,16 @@ Both own/admin profile PATCH endpoints now accept any nonempty subset of agency 
 }
 ```
 
-Omitted fields retain their values. Explicit nulls and empty patches are rejected; no contact deletion operation is introduced. Updates preserve revision checks, transactions and audit events. Audit events record the action, not a copy of the contact values. Profile changes do not alter assignment, application status, agency status or Cognito state.
+Omitted fields retain their values. Explicit nulls and empty patches are rejected. Issue 373: `contact_email`, `contact_phone` and the new `website` can be cleared by sending an empty string (`""`, stored as nothing); `contact_name` and `agency_name` cannot be cleared. Updates preserve revision checks, transactions and audit events. Audit events record the action, not a copy of the contact values. Profile changes do not alter assignment, application status, agency status or Cognito state.
 
-Applicants can update profiles only while pending review or information requested. Approved/rejected profiles remain administrator-editable under the existing policy; use the admin PATCH endpoint to populate an already approved test agency. After a successful update use the returned revision for future actions.
+Applicants can update profiles while pending review or information requested. Once approved, only the agency owner (role `agency_owner`; agency staff get 403 and read only) can change `contact_email`, `contact_phone` and `website` on `PATCH /v1/agencies/me`; the agency name still cannot be changed there (409). Approved/rejected profiles remain administrator-editable under the existing policy; use the admin PATCH endpoint to populate an already approved test agency. After a successful update use the returned revision for future actions.
 
 ## Tests
 
 Tests use synthetic contacts and disposable PostgreSQL. Coverage includes required and invalid fields, Unicode names, email normalization, phone formatting, nullable legacy-record migration, partial updates preserving omitted values and status, approved-profile restrictions, cross-account access, revision/audit behavior and transactional rollback. No real email/SMS delivery, account changes or supplier calls occur.
+
+## Website and the agency's printed documents (issue 373)
+
+`agencies.website` (migration 0062) is nullable, at most 200 characters and must start with `http://` or `https://` (no spaces); it is kept as given and returned as `website` on the agency read endpoints and accepted on both PATCH endpoints. Registration does not take it.
+
+The agency's own quotation PDF, itinerary / e-ticket PDF and sale invoice PDF print, in the footer bar, only the agency's filled-in phone, email and website (in that order, separated by a dot). An agency with none prints no contact line, and never Travelian's; the contact card of the agency itinerary shows the same details and the invoice drops Travelian's email and website. Documents made by Travelian or staff (including staff printing an agency's booking) keep Travelian's footer unchanged.

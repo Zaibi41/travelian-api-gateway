@@ -14,7 +14,7 @@ from app.db import agencies
 
 EXPIRING_WINDOW = timedelta(hours=2)
 
-_SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, q.created_by_user_id, q.customer_name, q.search_request,
+_SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, a.contact_phone, a.contact_email, a.website, q.created_by_user_id, q.customer_name, q.search_request,
        q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at,
        q.booking_id, bk.reference AS booking_reference,
        EXISTS (SELECT 1 FROM agency_logos al WHERE al.agency_id = q.agency_id) AS has_logo
@@ -43,6 +43,9 @@ class Quotation:
     booking_id: str | None = None
     booking_reference: str | None = None
     has_logo: bool = False
+    contact_phone: str | None = None  # the agency's own details for its documents' footer (issue 373)
+    contact_email: str | None = None
+    website: str | None = None
 
     @property
     def total_minor(self) -> int:
@@ -63,7 +66,8 @@ def _quotation(row) -> Quotation:
     return Quotation(row["id"], row["share_token"], row["agency_id"], row["agency_name"], row["created_by_user_id"], row["customer_name"],
                      row["search_request"], row["itinerary"], row["currency"], int(row["fare_minor"]), int(row["markup_minor"]),
                      row["valid_until"], row["status"], row["sent_at"], row["accepted_at"], int(row["revision"]), row["created_at"],
-                     row["booking_id"], row["booking_reference"], bool(row["has_logo"]))
+                     row["booking_id"], row["booking_reference"], bool(row["has_logo"]),
+                     row["contact_phone"], row["contact_email"], row["website"])
 
 
 def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, search_request: dict, itinerary: list[dict], currency: str,

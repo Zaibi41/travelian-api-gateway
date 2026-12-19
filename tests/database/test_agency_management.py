@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 
+from alembic import command
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -315,10 +316,77 @@ def test_contact_update_obeys_approved_profile_restriction(management):
         == 200
     )
     login("applicant")
+    # Issue 373: the owner of an approved agency may change the contact details, but never the agency name.
     assert (
         client.patch(
             "/v1/agencies/me",
-            json={"expected_revision": 2, "contact_phone": "+442079460123"},
+            json={"expected_revision": 2, "agency_name": "Renamed"},
         ).status_code
         == 409
     )
+    changed = client.patch(
+        "/v1/agencies/me",
+        json={"expected_revision": 2, "contact_phone": "+442079460123"},
+    )
+    assert changed.status_code == 200 and changed.json()["contact_phone"] == "+442079460123"
+
+
+def test_website_is_owner_only_clearable_and_staff_read_only(management):
+    from sqlalchemy import text
+
+    from app.db import agencies
+    from app.db.users import ensure_user
+    from app.core.authentication import AuthenticatedUser
+
+    client, login, record = management
+    login("reviewer", ("test-review",))
+    client.post(
+        f"/v1/admin/agencies/{record['agency_id']}/approve",
+        json={"expected_revision": 1, "reason": "Reviewed"},
+    )
+    # an agency staff member of the same agency
+    with agencies.application_engine().begin() as connection:
+        staff = ensure_user(
+            connection,
+            AuthenticatedUser(issuer="https://test.invalid", subject="agency-staff", client_id="test-client"),
+        )
+        connection.execute(text("UPDATE users SET role_id=6 WHERE id=:id"), {"id": staff.id})
+        connection.execute(
+            text("INSERT INTO agency_cognito_assignments (agency_id, issuer, subject, user_id) VALUES (:a, 'https://test.invalid', 'agency-staff', :u)"),
+            {"a": record["agency_id"], "u": staff.id},
+        )
+    login("applicant")
+    first = client.patch("/v1/agencies/me", json={"expected_revision": 2, "website": "https://sky.example.pk"})
+    assert first.status_code == 200 and first.json()["website"] == "https://sky.example.pk"
+    assert agencies.footer_contact(record["agency_id"]) == ["+923001234567", "contact@example.com", "https://sky.example.pk"]
+    # staff of the agency read, never write
+    login("agency-staff")
+    assert client.get("/v1/agencies/me").json()["website"] == "https://sky.example.pk"
+    denied = client.patch("/v1/agencies/me", json={"expected_revision": 3, "website": "https://other.example"})
+    assert denied.status_code == 403
+    # clearing: an empty value sets the field to nothing; null stays refused
+    login("applicant")
+    assert client.patch("/v1/agencies/me", json={"expected_revision": 3, "website": None}).status_code == 422
+    cleared = client.patch("/v1/agencies/me", json={"expected_revision": 3, "website": "", "contact_email": "", "contact_phone": ""})
+    assert cleared.status_code == 200
+    body = cleared.json()
+    assert body["website"] is None and body["contact_email"] is None and body["contact_phone"] is None
+    assert body["contact_name"] == "Synthetic Contact"
+    assert agencies.footer_contact(record["agency_id"]) == []
+    assert client.patch("/v1/agencies/me", json={"expected_revision": 4, "contact_name": ""}).status_code == 422
+
+
+def test_website_migration_adds_a_nullable_checked_column(database):
+    from sqlalchemy import text
+    from sqlalchemy.exc import DataError, IntegrityError
+
+    connection, _, config = database
+    command.downgrade(config, "0061_quotation_booking")
+    connection.execute(text("INSERT INTO agencies (id,name) VALUES ('agency-old','Old')"))
+    command.upgrade(config, "head")
+    assert connection.scalar(text("SELECT website FROM agencies WHERE id='agency-old'")) is None
+    connection.execute(text("UPDATE agencies SET website='https://ok.example' WHERE id='agency-old'"))
+    for bad in ("www.example.com", "ftp://x.example", "https://a b", "https://" + "a" * 200):
+        with pytest.raises((IntegrityError, DataError)):
+            with connection.begin_nested():
+                connection.execute(text("UPDATE agencies SET website=:w WHERE id='agency-old'"), {"w": bad})
