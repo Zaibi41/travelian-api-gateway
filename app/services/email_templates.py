@@ -35,7 +35,7 @@ FONT = "'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 DISPLAY = "'Plus Jakarta Sans', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 MONO = "'SFMono-Regular', Menlo, Consolas, 'Courier New', monospace"
 
-ADDRESS = "589-J2, Johar Town, Lahore"
+ADDRESS = "904-J2, Johar Town, Lahore"
 SOCIAL = (("Facebook", "https://www.facebook.com/Travelian.pk/"), ("Instagram", "https://www.instagram.com/travelian.pk/"),
           ("YouTube", "https://www.youtube.com/@Travelianpk"), ("TikTok", "https://www.tiktok.com/@travelian.pk"))
 PKT = timezone(timedelta(hours=5))
