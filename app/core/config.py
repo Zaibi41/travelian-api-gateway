@@ -221,6 +221,9 @@ class Settings(BaseSettings):
     umrah_enabled: bool = False
     # Where PayFast sends the customer back (the public website) and its server notification (this gateway).
     public_site_url: str = Field("https://travelian.pk", pattern=r"^https?://[^/]+$")
+    # ADMIN_SITE_URL: the Travelian team's own address (https://admin.travelian.pk), where staff pages have no "/admin".
+    # Empty: staff links point at PUBLIC_SITE_URL/admin/...
+    admin_site_url: str = Field("", pattern=r"^(https?://[^/]+)?$")
     public_api_url: str = Field("https://api.travelian.pk", pattern=r"^https?://[^/]+$")
     # gateway#62: the site whose /airline-logos/index.json (the website's one logo manifest) the PDF reads. Empty: public_site_url.
     airline_logos_site_url: str | None = Field(None, pattern=r"^https?://[^/]+$")

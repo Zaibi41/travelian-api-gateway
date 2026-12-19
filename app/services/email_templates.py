@@ -781,7 +781,8 @@ def test_email() -> Email:
 
 
 def _admin_link(reference: str) -> str:
-    return f"{_site()}/admin/bookings/{reference}/payments"
+    admin = settings.admin_site_url.rstrip("/")
+    return f"{admin}/bookings/{reference}/payments" if admin else f"{_site()}/admin/bookings/{reference}/payments"
 
 
 def _staff_rows(alert: StaffAlert) -> list[tuple[str, str]]:
