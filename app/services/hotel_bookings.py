@@ -162,6 +162,9 @@ async def price_check(request: HotelPriceCheckRequest, viewer: BackOfficeUser, c
     ref = session.rates.get(request.rate_id)
     if ref is None or ref.rate is None or ref.hotel is None:
         raise HotelBookingError(404, "This room is no longer in the results. Search again.", "rate_not_found")
+    await suppliers.current()
+    if not suppliers.visible_to(ref.supplier, viewer):  # issue 377: the supplier is Testing for this viewer (an old rate id)
+        raise HotelBookingError(404, "This room is no longer in the results. Search again.", "rate_not_found")
     if ref.supplier == "hotelbeds":
         return await _hotelbeds_price_check(session, ref, viewer, client_factory)
     if not await suppliers.enabled("ratehawk"):
@@ -305,9 +308,17 @@ class HotelBookingView(BaseModel):
     message: str
 
 
+async def _checked_now(request: HotelBookRequest, viewer: BackOfficeUser) -> Quote:
+    """_checked, after re-reading the supplier settings: a quote whose supplier is Testing for this viewer is refused (issue 377)."""
+    await suppliers.current()
+    return _checked(request, viewer)
+
+
 def _checked(request: HotelBookRequest, viewer: BackOfficeUser) -> Quote:
     quote = get_quote(request.quote_id, viewer.user_id)
     if quote is None:
+        raise HotelBookingError(404, "The price check has expired. Check the price again.", "quote_expired")
+    if not suppliers.visible_to(quote.supplier, viewer):
         raise HotelBookingError(404, "The price check has expired. Check the price again.", "quote_expired")
     if request.confirmed_total.amount_minor != quote.price.selling_minor or request.confirmed_total.currency != "PKR":
         raise HotelBookingError(409, "The price has changed. Check the price again.", "price_changed")
@@ -346,7 +357,7 @@ def _sandbox(supplier: str = "ratehawk") -> bool:
 
 async def staff_book(request: HotelBookRequest, viewer: BackOfficeUser, client_factory=None) -> HotelBookingView:
     """Search > Hotels > Book: booked at RateHawk now, on Travelian's balance."""
-    quote = _checked(request, viewer)
+    quote = await _checked_now(request, viewer)
     if not writes_enabled(quote.supplier):
         raise HotelBookingError(409, "Hotel booking is switched off on this server.", "booking_off")
     client = (client_factory or (hotelbeds_client if quote.supplier == "hotelbeds" else configured_client))()
@@ -367,7 +378,7 @@ async def agency_book(request: HotelBookRequest, viewer, client_factory=None) ->
     from app.db import bookings as booking_store
 
     agency_id = agency_id_of(viewer)
-    quote = _checked(request, viewer)
+    quote = await _checked_now(request, viewer)
     if not writes_enabled(quote.supplier):
         raise HotelBookingError(409, "Hotel booking is switched off on this server.", "booking_off")
     balance, _ = await run_in_threadpool(agency_wallets.agency_statement, agency_id)
@@ -621,7 +632,7 @@ def public_card_on(quote_id: str | None = None) -> bool:
 
 async def website_book(request: HotelBookRequest, viewer: BackOfficeUser, card_allowed: bool) -> tuple[str, str]:
     """A website booking: card on -> pending payment (booked after the verified payment); otherwise a request. (reference, status)."""
-    quote = _checked(request, viewer)
+    quote = await _checked_now(request, viewer)
     pay = public_card_on(quote.id) and card_allowed
     status = "pending_payment" if pay else "requested"
     reference = await run_in_threadpool(lambda: store.create(

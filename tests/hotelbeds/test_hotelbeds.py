@@ -371,3 +371,34 @@ def test_a_paid_website_booking_hotelbeds_confirms_emails_the_customer(setup, re
     outcome = asyncio.run(hotel_bookings.book_at_supplier(reference, None, hotel_bookings.PAID_STATUSES, client=fake.client(), paid=True))
     assert outcome == "confirmed"
     assert request.node.customer_emails == [(reference, "hotel_confirmed", "card")]
+
+
+# ---------- issue 377: Testing / Live ----------
+
+def test_a_testing_hotelbeds_is_asked_for_super_admin_only():
+    from app.services import suppliers
+
+    suppliers._settings = {"hotelbeds": {"status": "testing"}}
+    suppliers.forget()
+    try:
+        with patch.object(suppliers, "_load", lambda: dict(suppliers._settings)):
+            fake = FakeHotelbeds()
+            assert run_search(fake, ADMIN).hotels and fake.calls
+            for viewer in (STAFF, BackOfficeUser("website", "website", NONE)):
+                fake = FakeHotelbeds()
+                assert run_search(fake, viewer).hotels == [] and not fake.calls
+            view = run_search(FakeHotelbeds(), ADMIN)
+            rate_id = view.hotels[0].rates[0].id
+            suppliers._settings = {"hotelbeds": {"status": "live"}}
+            suppliers.forget()
+            view = run_search(FakeHotelbeds(), STAFF)
+            assert view.hotels
+            suppliers._settings = {"hotelbeds": {"status": "testing"}}
+            suppliers.forget()
+            request = hotel_bookings.HotelPriceCheckRequest(search_id=view.search_id, rate_id=view.hotels[0].rates[0].id)
+            with pytest.raises(hotel_bookings.HotelBookingError) as error:
+                asyncio.run(hotel_bookings.price_check(request, STAFF, client_factory=FakeHotelbeds().client))
+            assert error.value.code == "rate_not_found" and rate_id
+    finally:
+        suppliers._settings = {}
+        suppliers.forget()
