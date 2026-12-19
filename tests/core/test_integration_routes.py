@@ -45,4 +45,6 @@ def test_machine_search_is_scoped_before_supplier_transport(monkeypatch, permiss
     authorization.assert_called_with(machine, "test-api/search")
     if permission:  # agency machines get the agency view (D23)
         from app.core.field_visibility import NONE
-        assert inventory.call_args.args == (NONE, "b2b") and search.call_args.args[1:] == (NONE, "b2b")
+        assert inventory.call_args.args[:2] == (NONE, "b2b") and search.call_args.args[1:3] == (NONE, "b2b")
+        # Issue 378: limited to the integration's own agency.
+        assert inventory.call_args.args[2].agency_id == search.call_args.args[3].agency_id == "test-agency"

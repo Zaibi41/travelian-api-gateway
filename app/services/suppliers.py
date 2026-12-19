@@ -20,7 +20,7 @@ from typing import Callable
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
-from app.core.field_visibility import BACK_OFFICE_ROLES, FULL_VISIBILITY_ROLES
+from app.core.field_visibility import BACK_OFFICE_ROLES, FULL_VISIBILITY_ROLES, SEARCH_ROLES
 from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
@@ -160,10 +160,27 @@ def _role_of(viewer) -> str | None:
     return viewer if isinstance(viewer, str) or viewer is None else getattr(viewer, "role", None)
 
 
+#: Agency roles: limited to their agency's providers (issue 378).
+AGENCY_ROLES = SEARCH_ROLES - BACK_OFFICE_ROLES
+#: Travelian's own group stock is not a provider, so there is no switch for it.
+OWNED_STOCK = "travelian"
+
+
+def is_agency(viewer) -> bool:
+    return _role_of(viewer) in AGENCY_ROLES
+
+
+def agency_may_use(code: str | None, viewer) -> bool:
+    """Issue 378: an agency searches and books only the providers turned on for it (viewer.providers, read at sign-in
+    check). A bare role name carries none. Everyone else is not limited here."""
+    return not is_agency(viewer) or code == OWNED_STOCK or code in getattr(viewer, "providers", ())
+
+
 def visible_to(code: str | None, viewer) -> bool:
-    """The one place the Testing rule lives: a Testing provider is for Super Admin and Admin only. `viewer` is a user (or a
-    role name). Uses the settings as last read: await current() first on a search path."""
-    return not is_testing(code) or _role_of(viewer) in TESTING_ROLES
+    """The one place both provider rules live: a Testing provider is for Super Admin and Admin only, and an agency gets only
+    the providers turned on for it. `viewer` is a user (or a role name). Uses the settings as last read: await current()
+    first on a search path."""
+    return (not is_testing(code) or _role_of(viewer) in TESTING_ROLES) and agency_may_use(code, viewer)
 
 
 def marked_testing(code: str | None, viewer) -> bool:

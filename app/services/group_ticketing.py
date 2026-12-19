@@ -75,11 +75,16 @@ def get_group_inventory_vendors() -> list[tuple[str, Callable[[], Awaitable[list
     return vendors
 
 
-async def fetch_all_group_inventory() -> list[GroupInventory]:
+async def fetch_all_group_inventory(viewer=None) -> list[GroupInventory]:
+    """viewer: an agency's search, which calls only the agency's providers (issue 378)."""
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
     vendors = [(name, call) for name, call in get_group_inventory_vendors() if stored.get(name, {}).get("enabled", True)]
     if not vendors:
         raise GroupInventoryUnavailable("Group inventory is not configured")
+    if suppliers.is_agency(viewer):
+        vendors = [(name, call) for name, call in vendors if suppliers.visible_to(name, viewer)]
+        if not vendors:
+            return []
 
     results, issues, outcomes = await gather_vendor_calls(vendors, allow_empty_result=True)
     for outcome in outcomes:
@@ -114,14 +119,14 @@ def ticket_currency(ticket) -> str:
 
 def ticket_hidden_for(ticket, viewer) -> bool:
     """Whether this viewer may not be served this group fare: a supplier only staff may see for now, a Testing supplier
-    (Super Admin and Admin only) or, for agencies and the website, a fare priced in a currency other than PKR (issue 377).
+    (Super Admin and Admin only), a supplier the agency doesn't have or, for agencies and the website, a fare priced in a currency other than PKR (issue 377).
     `viewer` is a user or a role name; None is the strictest (agency machine integrations)."""
     from app.core.field_visibility import BACK_OFFICE_ROLES
 
     role = viewer if isinstance(viewer, str) or viewer is None else getattr(viewer, "role", None)
     if role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
         return True
-    return not suppliers.visible_to(ticket.vendor, role) or not suppliers.currency_allowed(ticket_currency(ticket), role)
+    return not suppliers.visible_to(ticket.vendor, viewer) or not suppliers.currency_allowed(ticket_currency(ticket), role)
 
 
 def for_viewer(groups: list[GroupInventory], viewer=None) -> list[GroupInventory]:

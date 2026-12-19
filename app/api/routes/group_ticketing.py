@@ -269,25 +269,30 @@ async def request_group_quote(request: GroupQuoteRequest) -> GroupQuoteAcknowled
     )
 
 
-async def inventory_for(visibility: FieldVisibility, channel: str = "b2c", role: str | None = None) -> GroupInventoryView:
+def _searching(viewer) -> dict:
+    """An agency's search calls only the agency's providers (issue 378)."""
+    return {"viewer": viewer} if suppliers.is_agency(viewer) else {}
+
+
+async def inventory_for(visibility: FieldVisibility, channel: str = "b2c", viewer=None) -> GroupInventoryView:
     """All group inventory from configured suppliers, as `visibility` may see it."""
     try:
-        groups = await fetch_all_group_inventory()
+        groups = await fetch_all_group_inventory(**_searching(viewer))
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
     await suppliers.current()
-    return inventory_view(for_viewer(groups, role), visibility, channel)
+    return inventory_view(for_viewer(groups, viewer), visibility, channel)
 
 
-async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility, channel: str = "b2c", role: str | None = None) -> GroupInventoryView:
+async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility, channel: str = "b2c", viewer=None) -> GroupInventoryView:
     """Combined one-way inventory matching the search, as `visibility` may see it."""
     try:
-        groups = await fetch_all_group_inventory()
+        groups = await fetch_all_group_inventory(**_searching(viewer))
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
     await suppliers.current()
     matches = filter_group_inventory(
-        for_viewer(groups, role), origin=request.origin, destination=request.destination, departure_date=request.departure_date,
+        for_viewer(groups, viewer), origin=request.origin, destination=request.destination, departure_date=request.departure_date,
         adults=request.adults, children=request.children, infants=request.infants,
     )
     return inventory_view(matches, visibility, channel, Party(adults=request.adults, children=request.children, infants=request.infants))
@@ -296,13 +301,13 @@ async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility,
 @router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def fetch_group_inventory(viewer: Viewer) -> GroupInventoryView:
     """Fetch and combine all group inventory from configured suppliers."""
-    return await inventory_for(viewer.visibility, channel_for(viewer.role), viewer.role)
+    return await inventory_for(viewer.visibility, channel_for(viewer.role), viewer)
 
 
 @router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True)
 async def search_group_inventory(request: GroupSearchRequest, viewer: Viewer) -> GroupInventoryView:
     """Search combined one-way inventory; adult count defaults to one."""
-    return await search_for(request, viewer.visibility, channel_for(viewer.role), viewer.role)
+    return await search_for(request, viewer.visibility, channel_for(viewer.role), viewer)
 
 
 @router.get("/tickets/{ticket_id}", response_model=GroupTicketView, response_model_exclude_none=True)
@@ -474,9 +479,9 @@ async def group_fare_calendar(viewer: Viewer, origin: str, destination: str, adu
     if len(origin) != 3 or len(destination) != 3 or not 1 <= adults <= 9:
         raise HTTPException(status_code=422, detail="Choose a sector (3-letter From and To) and 1 to 9 adults.")
     try:
-        groups = await fetch_all_group_inventory()
+        groups = await fetch_all_group_inventory(**_searching(viewer))
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
     await suppliers.current()
-    groups = for_viewer(groups, viewer.role)
+    groups = for_viewer(groups, viewer)
     return group_calendar.build(groups, origin, destination, adults, date.today(), channel=channel_for(viewer.role)).model_dump(mode="json", exclude_none=True)

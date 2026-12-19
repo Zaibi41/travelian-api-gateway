@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.agency_security import require_agency_read, require_agency_write
 from app.core.authentication import AuthenticatedUser
+from app.db import agency_access
 from app.db import agency_admin as store
 from app.schemas.agency_applications import AgencyApplicationRequest, ContactEmail, ContactName, ContactPhone
 
@@ -113,6 +114,23 @@ class AgencyUserAdd(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
+class AgencyProvider(BaseModel):
+    code: str
+    name: str
+    product: Literal["flights", "groups", "hotels"]
+    status: Literal["testing", "live"] = Field(description="Only a live provider can be turned on.")
+    allowed: bool = Field(description="On for this agency: it may search and book this provider.")
+
+
+class AgencyAccess(BaseModel):
+    providers: list[AgencyProvider]
+
+
+class AgencyProviderChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allowed: bool
+
+
 @router.get("/list", response_model=list[AgencyView])
 async def list_agencies(viewer: Reader, view: Literal["agencies", "requests"] = "agencies",
                         q: Annotated[str | None, Query(max_length=100)] = None,
@@ -154,3 +172,17 @@ async def agency_users(agency_id: AgencyId, viewer: Reader):
 async def add_agency_user(agency_id: AgencyId, body: AgencyUserAdd, viewer: Writer):
     """Give an existing Travelian account (signed in once) an agency role in this agency."""
     return await run_in_threadpool(store.add_user, viewer, agency_id, str(body.email), body.role, body.reason.strip())
+
+
+@router.get("/{agency_id}/access", response_model=AgencyAccess)
+async def agency_provider_access(agency_id: AgencyId, viewer: Reader):
+    """Which providers this agency (or sub-agency: its own list) may search and book, per product."""
+    return await run_in_threadpool(agency_access.get, agency_id)
+
+
+@router.put("/{agency_id}/access/{code}", response_model=AgencyAccess,
+            responses={404: {}, 409: {"description": "The agency isn't approved."}, 422: {"description": "A Testing provider."}})
+async def change_agency_provider_access(agency_id: AgencyId, code: Annotated[str, Path(max_length=40)], body: AgencyProviderChange,
+                                        viewer: Writer):
+    """Turn one provider on or off for this agency. It applies to the agency's next request, and is audited."""
+    return await run_in_threadpool(agency_access.change, viewer, agency_id, code, body.allowed)

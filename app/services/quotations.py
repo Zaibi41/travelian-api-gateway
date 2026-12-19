@@ -201,6 +201,10 @@ async def revalidate(quotation: Quotation, viewer: BackOfficeUser) -> Revalidati
     request = FlightSearchRequest.model_validate(quotation.search_request)
     if request.departure_date < now().date():
         raise QuotationError(409, "The departure date has passed. Make a new quotation.", "trip_in_the_past")
+    from app.services import suppliers
+
+    if suppliers.is_agency(viewer) and not any(suppliers.visible_to(s.code, viewer) for s in suppliers.SUPPLIERS if s.product == "flights"):
+        raise QuotationError(409, "These flights or this fare aren't offered any more. Make a new quotation.", "fare_gone")  # issue 378
     view = await live_flights.search(request, viewer)
     if view.status != "complete":
         raise QuotationError(502, "The flight supplier couldn't be reached. Try again in a moment.", "supplier_unavailable")

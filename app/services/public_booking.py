@@ -278,7 +278,10 @@ def _remember_lowest(request, view) -> None:
 def calendar_scope(viewer, provider: str | None = None) -> tuple:
     """Admin calendar prices are kept apart from the website's: the viewer's pricing channel (its rules) and, for staff
     who may see supplier names, the provider chosen. Others get the all-providers prices whatever they send."""
-    return (pricing_rules.channel_for(viewer.role), provider if viewer.visibility.supplier_names and provider else None)
+    scope = (pricing_rules.channel_for(viewer.role), provider if viewer.visibility.supplier_names and provider else None)
+    # Issue 378: agencies with different providers never share remembered fares, and a change applies at once.
+    mine = tuple(sorted(getattr(viewer, "providers", ()))) if suppliers.is_agency(viewer) else ()
+    return (*scope, mine) if mine else scope
 
 
 def remember_admin_search(request, view, viewer) -> None:
@@ -288,8 +291,9 @@ def remember_admin_search(request, view, viewer) -> None:
             or getattr(view, "status", None) != "complete"):
         return
     base = (request.origin, request.destination, request.cabin, request.adults)
-    channel = calendar_scope(viewer)[0]
-    _remember((*base, channel, None, request.departure_date), view)
+    scope = calendar_scope(viewer)
+    channel = scope[0]
+    _remember((*base, *scope, request.departure_date), view)
     if viewer.visibility.supplier_names:
         providers = {fare.supplier for journey in view.journeys if journey.direction == "outbound"
                      for flight in journey.flights for fare in flight.fares if getattr(fare, "supplier", None)}
@@ -355,6 +359,9 @@ async def flight_calendar(origin: str, destination: str, adults: int, cabin: str
                                       checked_at=datetime.fromtimestamp(known[0], timezone.utc) if fresh else None))
     job = _refresh_jobs.get(route)
     running = job is not None and not job.done()
+    if viewer is not None and suppliers.is_agency(viewer) and not any(
+            suppliers.visible_to(s.code, viewer) for s in suppliers.SUPPLIERS if s.product == "flights"):
+        missing = []  # nothing to search for this agency
     if missing and not running:
         _refresh_jobs[route] = asyncio.create_task(_check_dates(route, missing, viewer))
         running = True
