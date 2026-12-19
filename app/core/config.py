@@ -96,6 +96,12 @@ class Settings(BaseSettings):
     integration_search_scope: str | None = None
     integration_booking_create_scope: str | None = None
     integration_booking_details_scope: str | None = None
+    # Partner (machine client) search, one opt-in scope per product; empty = off (docs/api/partner-api.md).
+    integration_flight_search_scope: str | None = None
+    integration_hotel_search_scope: str | None = None
+    # Requests per minute for each partner client, all products together. Counted in this process: the server runs
+    # one Uvicorn worker (deploy/PRODUCTION_AUDIT.md); with N workers a client would get up to N times this.
+    integration_rate_limit_per_minute: int = Field(20, ge=1, le=600)
     # Admin Dashboard (data: gateway `bookings` table).
     dashboard_expiring_hold_hours: int = 2
     dashboard_timezone: str = "Asia/Karachi"

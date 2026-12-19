@@ -7,6 +7,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.db.agency_applications import application_engine
+from app.db.finance import Actor, audit
+from app.db.users import ensure_user
 
 
 @contextmanager
@@ -43,7 +45,12 @@ def lookup(issuer, client_id):
         return dict(row)
 
 
-def register(issuer, client_id, agency_id, scopes):
+def _audit(connection, identity, action, agency_id, details):
+    local = ensure_user(connection, identity)
+    audit(connection, Actor(local.id, local.role), action, "agency", agency_id, after=details)
+
+
+def register(issuer, client_id, agency_id, scopes, identity=None):
     with transaction() as connection:
         if (
             connection.scalar(
@@ -66,6 +73,8 @@ def register(issuer, client_id, agency_id, scopes):
                 "scopes": scopes,
             },
         )
+        if identity is not None:
+            _audit(connection, identity, "partner_client_registered", agency_id, {"client_id": client_id, "scopes": scopes})
         return {
             "client_id": client_id,
             "agency_id": agency_id,
@@ -93,13 +102,23 @@ def list_integrations(issuer, agency_id, limit, offset):
         )
 
 
-def revoke(issuer, client_id):
+def revoke(issuer, client_id, identity=None):
     with transaction() as connection:
-        result = connection.execute(
+        row = connection.execute(
             text(
-                "UPDATE agency_integrations SET enabled=false WHERE issuer=:issuer AND client_id=:client RETURNING client_id"
+                "SELECT agency_id, enabled FROM agency_integrations WHERE issuer=:issuer AND client_id=:client FOR UPDATE"
             ),
             {"issuer": issuer, "client": client_id},
-        ).scalar_one_or_none()
-        if result is None:
+        ).one_or_none()
+        if row is None:
             raise HTTPException(404, "Integration not found.")
+        if not row.enabled:
+            return
+        connection.execute(
+            text(
+                "UPDATE agency_integrations SET enabled=false WHERE issuer=:issuer AND client_id=:client"
+            ),
+            {"issuer": issuer, "client": client_id},
+        )
+        if identity is not None:
+            _audit(connection, identity, "partner_client_revoked", row.agency_id, {"client_id": client_id})

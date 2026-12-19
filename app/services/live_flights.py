@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
+from app.core.agency_user import PartnerViewer
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
 from app.schemas.flights import FlightSearchRequest
@@ -1081,7 +1082,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
             continue
         flights = [view for _, view in sorted(flights_by_direction[direction], key=lambda item: (item[0], ranks.get(id(item[1]), 0)))]
         journeys.append(JourneyView(direction=direction, origin=origin, destination=destination, flights=flights))
-    _store(session)
+    if not isinstance(viewer, PartnerViewer):  # partners can't reprice: nothing to keep, and staff searches stay
+        _store(session)
     partial = any(p.status == "failed" for p in providers) and any(p.status == "responded" for p in providers)
     view = FlightSearchView(search_id=session.id, expires_at=expires_at, status="complete", journeys=journeys,
                             itineraries=itineraries if multi_city or request.return_date else None,

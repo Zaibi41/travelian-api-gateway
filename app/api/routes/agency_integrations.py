@@ -51,6 +51,8 @@ async def register(
             settings.integration_search_scope,
             settings.integration_booking_create_scope,
             settings.integration_booking_details_scope,
+            settings.integration_flight_search_scope,
+            settings.integration_hotel_search_scope,
         ]
         if scope
     }
@@ -66,6 +68,7 @@ async def register(
         body.client_id,
         body.agency_id,
         sorted(set(body.scopes)),
+        user,
     )
 
 
@@ -85,7 +88,7 @@ async def listing(
 async def revoke(
     client_id: str, user: Annotated[AuthenticatedUser, Depends(require_agency_write)]
 ):
-    await run_in_threadpool(store.revoke, issuer(), client_id)
+    await run_in_threadpool(store.revoke, issuer(), client_id, user)
     return Response(status_code=204)
 
 

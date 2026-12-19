@@ -13,6 +13,7 @@ from app.services.group_ticketing_view import GroupInventoryView
 from app.core.authentication import AuthenticatedMachine
 from app.core.config import settings
 from app.core.integration_security import authorize_machine, require_machine
+from app.core.partner_limit import check_partner_limit
 
 
 async def require_search(
@@ -20,6 +21,7 @@ async def require_search(
 ):
     """The integration's agency, as a viewer: its own providers only (issue 378)."""
     agency_id = str(await authorize_machine(machine, settings.integration_search_scope))
+    check_partner_limit(machine)
     providers = await run_in_threadpool(agency_access.allowed_for_agency, agency_id)
     return AgencyViewer(user_id=machine.client_id, role="agency_owner", visibility=NONE, agency_id=agency_id, providers=providers)
 

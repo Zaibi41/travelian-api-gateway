@@ -1,0 +1,321 @@
+{
+  "info": {
+    "name": "Travelian Partner API (search)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Fill the collection variables, then Authorization > Get New Access Token > Use Token. See docs/api/partner-api.md. Keep client_secret in Postman's current value only; never export or share it."
+  },
+  "auth": {
+    "type": "oauth2",
+    "oauth2": [
+      {
+        "key": "grant_type",
+        "value": "client_credentials",
+        "type": "string"
+      },
+      {
+        "key": "accessTokenUrl",
+        "value": "{{token_url}}",
+        "type": "string"
+      },
+      {
+        "key": "clientId",
+        "value": "{{client_id}}",
+        "type": "string"
+      },
+      {
+        "key": "clientSecret",
+        "value": "{{client_secret}}",
+        "type": "string"
+      },
+      {
+        "key": "scope",
+        "value": "{{scope}}",
+        "type": "string"
+      },
+      {
+        "key": "client_authentication",
+        "value": "header",
+        "type": "string"
+      },
+      {
+        "key": "addTokenTo",
+        "value": "header",
+        "type": "string"
+      },
+      {
+        "key": "tokenName",
+        "value": "Travelian partner token",
+        "type": "string"
+      },
+      {
+        "key": "headerPrefix",
+        "value": "Bearer",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://api.travelian.pk/v1"
+    },
+    {
+      "key": "token_url",
+      "value": "https://<auth-domain>/oauth2/token"
+    },
+    {
+      "key": "client_id",
+      "value": ""
+    },
+    {
+      "key": "client_secret",
+      "value": ""
+    },
+    {
+      "key": "scope",
+      "value": ""
+    },
+    {
+      "key": "search_id",
+      "value": ""
+    },
+    {
+      "key": "hotel_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Check client (group scope)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/auth/integration",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "auth",
+            "integration"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Flights",
+      "item": [
+        {
+          "name": "Search flights",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/integrations/flights/search",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "integrations",
+                "flights",
+                "search"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"KHI\",\n  \"destination\": \"LHE\",\n  \"departure_date\": \"2030-01-10\",\n  \"adults\": 1,\n  \"cabin\": \"economy\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Hotels",
+      "item": [
+        {
+          "name": "Find destination",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/integrations/hotels/destinations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "integrations",
+                "hotels",
+                "destinations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"Dubai\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Search hotels",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/integrations/hotels/search",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "integrations",
+                "hotels",
+                "search"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"destination\": \"Dubai\",\n  \"check_in\": \"2030-01-10\",\n  \"check_out\": \"2030-01-12\",\n  \"rooms\": [\n    {\n      \"adults\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.search_id && body.hotels && body.hotels.length) {",
+                  "  pm.collectionVariables.set('search_id', body.search_id);",
+                  "  pm.collectionVariables.set('hotel_id', body.hotels[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hotel rates",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/integrations/hotels/rates",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "integrations",
+                "hotels",
+                "rates"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"search_id\": \"{{search_id}}\",\n  \"hotel_id\": \"{{hotel_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Group ticketing",
+      "item": [
+        {
+          "name": "All group fares",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/integrations/group-ticketing/inventory",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "integrations",
+                "group-ticketing",
+                "inventory"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Search group fares",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/integrations/group-ticketing/search",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "integrations",
+                "group-ticketing",
+                "search"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"LHE\",\n  \"destination\": \"RUH\",\n  \"adults\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

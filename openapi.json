@@ -15362,6 +15362,1055 @@
         "title": "OverviewView",
         "type": "object"
       },
+      "PartnerDestination": {
+        "properties": {
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "enum": [
+              "region",
+              "hotel"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "region_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Type"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "PartnerDestination",
+        "type": "object"
+      },
+      "PartnerDestinationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "examples": [
+              "Dubai"
+            ],
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "PartnerDestinationRequest",
+        "type": "object"
+      },
+      "PartnerDestinationView": {
+        "properties": {
+          "destinations": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerDestination"
+            },
+            "title": "Destinations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "destinations"
+        ],
+        "title": "PartnerDestinationView",
+        "type": "object"
+      },
+      "PartnerFare": {
+        "properties": {
+          "baggage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage"
+          },
+          "baggage_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage Detail"
+          },
+          "base_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meal"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only on a discounted fare: the total before the discount."
+          },
+          "passenger_prices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PassengerPrice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passenger Prices"
+          },
+          "refund": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund"
+          },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refundable"
+          },
+          "saving": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selling_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per adult."
+          },
+          "taxes_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every traveler searched."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PartnerFare",
+        "type": "object"
+      },
+      "PartnerFlight": {
+        "properties": {
+          "airline_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Code"
+          },
+          "airline_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Name"
+          },
+          "arrival_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrival Local"
+          },
+          "departure_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure Local"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          },
+          "fares": {
+            "description": "Empty inside an itinerary: its prices are the itinerary's fares.",
+            "items": {
+              "$ref": "#/components/schemas/PartnerFare"
+            },
+            "title": "Fares",
+            "type": "array"
+          },
+          "flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flight Number"
+          },
+          "segments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SegmentView"
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "stop_cities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Stop Cities",
+            "type": "array"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          }
+        },
+        "required": [
+          "fares"
+        ],
+        "title": "PartnerFlight",
+        "type": "object"
+      },
+      "PartnerFlightSearchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "adults": {
+            "default": 1,
+            "maximum": 9.0,
+            "minimum": 1.0,
+            "title": "Adults",
+            "type": "integer"
+          },
+          "cabin": {
+            "default": "economy",
+            "enum": [
+              "economy",
+              "premium_economy",
+              "business",
+              "first"
+            ],
+            "title": "Cabin",
+            "type": "string"
+          },
+          "children": {
+            "default": 0,
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Children",
+            "type": "integer"
+          },
+          "currency": {
+            "const": "PKR",
+            "default": "PKR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "departure_date": {
+            "format": "date",
+            "title": "Departure Date",
+            "type": "string"
+          },
+          "destination": {
+            "examples": [
+              "DXB"
+            ],
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Destination",
+            "type": "string"
+          },
+          "infants": {
+            "default": 0,
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Infants",
+            "type": "integer"
+          },
+          "legs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SearchLeg"
+                },
+                "maxItems": 4,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Multi-city: every flight in order (2 to 4), each on or after the one before. origin, destination and departure_date may then be left out (they are the first flight's); return_date must be left out.",
+            "title": "Legs"
+          },
+          "origin": {
+            "examples": [
+              "KHI"
+            ],
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Origin",
+            "type": "string"
+          },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "departure_date"
+        ],
+        "title": "PartnerFlightSearchRequest",
+        "type": "object"
+      },
+      "PartnerFlightSearchView": {
+        "properties": {
+          "expires_at": {
+            "description": "Prices are good until then at the latest; they are not held.",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "itineraries": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PartnerItinerary"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flights priced together (multi-city, and some returns).",
+            "title": "Itineraries"
+          },
+          "journeys": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerJourney"
+            },
+            "title": "Journeys",
+            "type": "array"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expires_at",
+          "status",
+          "journeys"
+        ],
+        "title": "PartnerFlightSearchView",
+        "type": "object"
+      },
+      "PartnerHotel": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerRate"
+            },
+            "title": "Rates",
+            "type": "array"
+          },
+          "star_rating": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Star Rating"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "rates"
+        ],
+        "title": "PartnerHotel",
+        "type": "object"
+      },
+      "PartnerHotelRatesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "hotel_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Hotel Id",
+            "type": "string"
+          },
+          "search_id": {
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Search Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search_id",
+          "hotel_id"
+        ],
+        "title": "PartnerHotelRatesRequest",
+        "type": "object"
+      },
+      "PartnerHotelRatesView": {
+        "properties": {
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "hotel": {
+            "$ref": "#/components/schemas/PartnerHotel"
+          }
+        },
+        "required": [
+          "expires_at",
+          "check_in",
+          "check_out",
+          "hotel"
+        ],
+        "title": "PartnerHotelRatesView",
+        "type": "object"
+      },
+      "PartnerHotelSearchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "destination": {
+            "description": "Destination text. Without destination_id the gateway takes its first matching city.",
+            "examples": [
+              "Dubai"
+            ],
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Destination",
+            "type": "string"
+          },
+          "destination_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Id"
+          },
+          "destination_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "region",
+                  "hotel"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Kind"
+          },
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/RoomRequest"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Rooms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "destination",
+          "check_in",
+          "check_out",
+          "rooms"
+        ],
+        "title": "PartnerHotelSearchRequest",
+        "type": "object"
+      },
+      "PartnerHotelSearchView": {
+        "properties": {
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "hotels": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerHotel"
+            },
+            "title": "Hotels",
+            "type": "array"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "search_id": {
+            "title": "Search Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search_id",
+          "expires_at",
+          "status",
+          "destination",
+          "hotels"
+        ],
+        "title": "PartnerHotelSearchView",
+        "type": "object"
+      },
+      "PartnerItinerary": {
+        "properties": {
+          "fares": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerItineraryFare"
+            },
+            "title": "Fares",
+            "type": "array"
+          },
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerFlight"
+            },
+            "title": "Flights",
+            "type": "array"
+          }
+        },
+        "required": [
+          "flights",
+          "fares"
+        ],
+        "title": "PartnerItinerary",
+        "type": "object"
+      },
+      "PartnerItineraryFare": {
+        "properties": {
+          "base_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerLegFare"
+            },
+            "title": "Legs",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "original_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passenger_prices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PassengerPrice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passenger Prices"
+          },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refundable"
+          },
+          "saving": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selling_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taxes_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "legs"
+        ],
+        "title": "PartnerItineraryFare",
+        "type": "object"
+      },
+      "PartnerJourney": {
+        "properties": {
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "outbound",
+              "return"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerFlight"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "direction",
+          "origin",
+          "destination",
+          "flights"
+        ],
+        "title": "PartnerJourney",
+        "type": "object"
+      },
+      "PartnerLegFare": {
+        "properties": {
+          "baggage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage"
+          },
+          "baggage_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage Detail"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "refund": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund"
+          },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refundable"
+          },
+          "selling_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PartnerLegFare",
+        "type": "object"
+      },
+      "PartnerRate": {
+        "properties": {
+          "board": {
+            "title": "Board",
+            "type": "string"
+          },
+          "cancellation": {
+            "enum": [
+              "free_until",
+              "non_refundable",
+              "charges_apply"
+            ],
+            "title": "Cancellation",
+            "type": "string"
+          },
+          "free_cancellation_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Cancellation Until"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          },
+          "per_night": {
+            "$ref": "#/components/schemas/HotelMoney"
+          },
+          "room_type": {
+            "title": "Room Type",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/HotelMoney"
+          }
+        },
+        "required": [
+          "id",
+          "room_type",
+          "board",
+          "nights",
+          "total",
+          "per_night",
+          "cancellation"
+        ],
+        "title": "PartnerRate",
+        "type": "object"
+      },
       "PassengerPrice": {
         "properties": {
           "count": {
@@ -46797,6 +47846,64 @@
         ]
       }
     },
+    "/v1/integrations/flights/search": {
+      "post": {
+        "operationId": "search_flights_v1_integrations_flights_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerFlightSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerFlightSearchView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired token."
+          },
+          "403": {
+            "description": "Integration access denied."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          },
+          "503": {
+            "description": "Not configured."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Search Flights",
+        "tags": [
+          "agency integrations"
+        ]
+      }
+    },
     "/v1/integrations/group-ticketing/inventory": {
       "get": {
         "operationId": "inventory_v1_integrations_group_ticketing_inventory_get",
@@ -46864,6 +47971,184 @@
           }
         ],
         "summary": "Search",
+        "tags": [
+          "agency integrations"
+        ]
+      }
+    },
+    "/v1/integrations/hotels/destinations": {
+      "post": {
+        "operationId": "hotel_destinations_v1_integrations_hotels_destinations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerDestinationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerDestinationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired token."
+          },
+          "403": {
+            "description": "Integration access denied."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          },
+          "503": {
+            "description": "Not configured."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Destinations",
+        "tags": [
+          "agency integrations"
+        ]
+      }
+    },
+    "/v1/integrations/hotels/rates": {
+      "post": {
+        "description": "One hotel's rates from this client's own search; no supplier call and no new price.",
+        "operationId": "hotel_rates_v1_integrations_hotels_rates_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerHotelRatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerHotelRatesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired token."
+          },
+          "403": {
+            "description": "Integration access denied."
+          },
+          "404": {
+            "description": "Search expired or hotel not in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          },
+          "503": {
+            "description": "Not configured."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotel Rates",
+        "tags": [
+          "agency integrations"
+        ]
+      }
+    },
+    "/v1/integrations/hotels/search": {
+      "post": {
+        "operationId": "search_hotels_v1_integrations_hotels_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerHotelSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerHotelSearchView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired token."
+          },
+          "403": {
+            "description": "Integration access denied."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          },
+          "503": {
+            "description": "Not configured."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Search Hotels",
         "tags": [
           "agency integrations"
         ]

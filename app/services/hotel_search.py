@@ -28,6 +28,7 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException
 
+from app.core.agency_user import PartnerViewer
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
 from app.schemas.hotels import (
@@ -45,6 +46,8 @@ logger = logging.getLogger(__name__)
 
 SEARCH_TTL_SECONDS = 15 * 60
 MAX_SESSIONS = 500
+#: Searches kept per partner client (for its rate listing), so partners can't push out other people's searches.
+PARTNER_SESSIONS = 20
 #: Hotels kept per search (cheapest first). Each 100 needs one Content API call (limit 30 a minute).
 MAX_HOTELS = 300
 CONTENT_BATCH = 100
@@ -88,10 +91,14 @@ def _now() -> float:
     return time.time()
 
 
-def _store(session: HotelSearchSession) -> None:
+def _store(session: HotelSearchSession, keep_own: int | None = None) -> None:
     now = _now()
     for key in [key for key, value in _sessions.items() if value.expires_at <= now]:
         del _sessions[key]
+    if keep_own:  # this user's oldest searches beyond keep_own go first
+        own = [key for key, value in _sessions.items() if value.user_id == session.user_id]
+        for key in own[: max(0, len(own) - keep_own + 1)]:
+            del _sessions[key]
     _sessions[session.id] = session
     while len(_sessions) > MAX_SESSIONS:
         _sessions.popitem(last=False)
@@ -153,23 +160,29 @@ async def exchange_rate() -> Decimal | None:
 
 # ---------- suggestions ----------
 
-async def suggest(query: str, client_factory=None, hotelbeds_factory=None) -> DestinationSuggestView:
-    """RateHawk's cities, regions and hotels. When RateHawk is off or not connected, Hotelbeds' destinations (by name)."""
+async def suggest(query: str, client_factory=None, hotelbeds_factory=None, viewer: PartnerViewer | None = None) -> DestinationSuggestView:
+    """RateHawk's cities, regions and hotels. When RateHawk is off or not connected, Hotelbeds' destinations (by name).
+    With `viewer` (partner clients) only providers it may search are asked."""
     try:
-        if not await suppliers.enabled("ratehawk"):
+        ratehawk_on = await suppliers.enabled("ratehawk")
+        if viewer is not None:
+            if not any(suppliers.visible_to(code, viewer) for code in LABELS):
+                return DestinationSuggestView(destinations=[])
+            ratehawk_on = ratehawk_on and suppliers.visible_to("ratehawk", viewer)
+        if not ratehawk_on:
             raise RateHawkNotConfigured()
         client = (client_factory or configured_client)()
         data = await client.suggest(query, settings.ratehawk_language)
     except RateHawkNotConfigured:
-        return await _hotelbeds_suggest(query, hotelbeds_factory)
+        return await _hotelbeds_suggest(query, hotelbeds_factory, viewer)
     except RateHawkError as error:
         logger.warning("Hotel destination suggest failed", extra={"error_code": error.error_code})
         raise HTTPException(502, "Destinations can't be loaded right now.") from None
     return DestinationSuggestView(destinations=[DestinationView(**item) for item in normalize.destinations(data)[:20]])
 
 
-async def _hotelbeds_suggest(query: str, hotelbeds_factory=None) -> DestinationSuggestView:
-    if not await suppliers.enabled("hotelbeds"):
+async def _hotelbeds_suggest(query: str, hotelbeds_factory=None, viewer: PartnerViewer | None = None) -> DestinationSuggestView:
+    if not await suppliers.enabled("hotelbeds") or (viewer is not None and not suppliers.visible_to("hotelbeds", viewer)):
         raise HTTPException(503, "Hotel search isn't connected.")
     try:
         items = await hotelbeds_hotels.destination_list((hotelbeds_factory or hotelbeds_client)())
@@ -371,7 +384,7 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
             session.views[hotel_id] = hotel_view
             entries.append(hotel_view)
     entries.sort(key=lambda hotel: min(rate.total.amount_minor for rate in hotel.rates) if hotel.rates else 0)
-    _store(session)
+    _store(session, PARTNER_SESSIONS if isinstance(viewer, PartnerViewer) else None)
     configured = [part for part in parts if part.status != "not_configured"]
     status = "complete" if responded else "unavailable"
     view = HotelSearchView(search_id=session.id, expires_at=expires_at, status=status, destination=destination,
