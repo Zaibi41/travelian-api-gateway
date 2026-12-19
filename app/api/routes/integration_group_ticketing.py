@@ -35,12 +35,18 @@ router = APIRouter(
 )
 
 
+# The owner does not share these with partners: seat counts, owned or supplier stock, and a field only one supplier sends.
+NOT_FOR_PARTNERS = {"data": {"__all__": {"tickets": {"__all__": {"stock", "sold", "remaining", "needs_passport_issue_date"}}}}}
+
+
 # Agency machines: the agency view (no supplier, cost or raw supplier fields; D23).
-@router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True)
+@router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True,
+            response_model_exclude=NOT_FOR_PARTNERS)
 async def inventory(agency: Agency):
     return await inventory_for(NONE, "b2b", agency)
 
 
-@router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True)
+@router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True,
+            response_model_exclude=NOT_FOR_PARTNERS)
 async def search(body: GroupSearchRequest, agency: Agency):
     return await search_for(body, NONE, "b2b", agency)
