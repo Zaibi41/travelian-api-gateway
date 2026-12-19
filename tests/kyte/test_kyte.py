@@ -3,6 +3,7 @@ flights and fares, search alongside the other suppliers, and the price check bef
 Answers are built to Kyte's documented schemas (ShopFlightResponse, OfferDetailsResponse); fake transport only."""
 
 import asyncio
+from datetime import datetime, timezone
 import json
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -190,6 +191,36 @@ def test_kyte_fares_appear_in_search_as_requests_with_selling_prices():
         staff_view = asyncio.run(live_flights.search(ONE_WAY, STAFF, client_factory=southair_off, kyte_factory=lambda: fake_kyte()))
     staff_fare = staff_view.journeys[0].flights[0].fares[0]
     assert staff_fare.supplier is None and staff_fare.supplier_cost is None and staff_fare.testing is None
+
+
+def test_search_expiry_counts_from_the_results_and_follows_a_shorter_offer_expiration():
+    clock = [1_000_000.0]
+
+    def shop(valid_seconds):
+        answer = shop_one_way()
+        for item in answer["offers"].values():
+            item["expiration"] = datetime.fromtimestamp(clock[0] + 20 + valid_seconds, timezone.utc).isoformat()
+        return fake_kyte(shop=answer)
+
+    async def slow_southair_off(*_):  # the results are ready 20 seconds after the search started
+        clock[0] += 20
+        return []
+
+    for valid_seconds, expected in ((3600, 600), (240, 240)):
+        clock[0] = 1_000_000.0
+        fake = shop(valid_seconds)
+        with patch.object(live_flights, "_now", lambda: clock[0]), patch.object(settings, "flight_search_valid_minutes", 10), \
+             patch.object(live_flights, "kyte_results", _after(slow_southair_off, live_flights.kyte_results)):
+            view = asyncio.run(live_flights.search(ONE_WAY, ADMIN, client_factory=southair_off, kyte_factory=lambda: fake))
+        assert view.expires_at.timestamp() == 1_000_020 + expected
+
+
+def _after(first, then):
+    async def run(*args):
+        await first()
+        return await then(*args)
+
+    return run
 
 
 def test_price_check_confirms_the_offer_and_keeps_it_a_request():

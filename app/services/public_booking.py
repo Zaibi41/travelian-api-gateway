@@ -214,7 +214,8 @@ async def search_flights(request) -> object:
             return cached[1]
         view = await live_flights.search(request, WEBSITE_SEARCH_VIEWER)
         _remember_lowest(request, view)
-        ttl = min(settings.public_search_cache_seconds, live_flights.SEARCH_TTL_SECONDS - 60)
+        # Never past the search's own expiry: the cached answer keeps its expires_at (issue #395).
+        ttl = min(settings.public_search_cache_seconds, (view.expires_at - datetime.now(timezone.utc)).total_seconds() - 60)
         if view.status == "complete" and ttl > 0:
             _flight_cache[key] = (time.monotonic() + ttl, view)
         for stale in [k for k, (expires, _) in _flight_cache.items() if expires <= time.monotonic()]:

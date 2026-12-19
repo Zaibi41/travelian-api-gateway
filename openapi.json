@@ -46892,7 +46892,7 @@
     },
     "/v1/live-ticketing/flights/search": {
       "post": {
-        "description": "Search the flight provider. Fare IDs stay valid for 15 minutes, for the user who searched.",
+        "description": "Search the flight provider. Fare IDs stay valid until expires_at (FLIGHT_SEARCH_VALID_MINUTES, 10 by\ndefault), for the user who searched.",
         "operationId": "search_flights_v1_live_ticketing_flights_search_post",
         "requestBody": {
           "content": {
@@ -49042,7 +49042,7 @@
         ]
       },
       "post": {
-        "description": "Quote the selected fares of a flight search: repriced now with the supplier, priced for the caller's own channel, plus the\ncaller's markup. Do it while the search is still valid (15 minutes).",
+        "description": "Quote the selected fares of a flight search: repriced now with the supplier, priced for the caller's own channel, plus the\ncaller's markup. Do it while the search is still valid (its expires_at).",
         "operationId": "create_quotation_v1_quotations_post",
         "requestBody": {
           "content": {

@@ -227,6 +227,9 @@ class Settings(BaseSettings):
     public_api_url: str = Field("https://api.travelian.pk", pattern=r"^https?://[^/]+$")
     # gateway#62: the site whose /airline-logos/index.json (the website's one logo manifest) the PDF reads. Empty: public_site_url.
     airline_logos_site_url: str | None = Field(None, pattern=r"^https?://[^/]+$")
+    # How long a flight search result stays valid (minutes), counted from when the results are ready (issue #395).
+    # Admin, agency and website searches. A supplier's shorter fare validity wins. Hotels have their own time.
+    flight_search_valid_minutes: int = Field(10, ge=2, le=60)
     # Public search answers are cached this long (seconds), so visitors don't each call the suppliers.
     public_search_cache_seconds: int = Field(120, ge=0, le=3600)
     # PayFast (Pakistan) hosted checkout. Sandbox host: https://ipguat.apps.net.pk.
