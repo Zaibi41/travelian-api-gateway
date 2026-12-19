@@ -1,6 +1,9 @@
+import re
+import unicodedata
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.agency_applications import (
     AgencyApplicationRequest,
@@ -10,6 +13,23 @@ from app.schemas.agency_applications import (
 )
 
 
+def clean_website(value: str) -> str:
+    """http:// or https:// then a host, no spaces or control characters; kept exactly as given (only outer spaces trimmed).
+    An empty value is how the owner clears the field (see AgencyUpdate)."""
+    value = value.strip()
+    if value and (
+        not re.fullmatch(r"https?://[^\s<>]+", value, re.IGNORECASE)
+        or any(unicodedata.category(c).startswith("C") for c in value)
+    ):
+        raise ValueError("Website must start with http:// or https:// and contain no spaces.")
+    return value
+
+
+AgencyWebsite = Annotated[str, Field(strict=True, max_length=200), AfterValidator(clean_website)]
+#: Phone, email and website may be cleared by sending "" (explicit null stays refused).
+CLEARABLE_FIELDS = ("contact_email", "contact_phone", "website")
+
+
 class AgencyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
@@ -17,8 +37,9 @@ class AgencyUpdate(BaseModel):
         default=None, strict=True, min_length=1, max_length=200
     )
     contact_name: ContactName | None = None
-    contact_email: ContactEmail | None = None
-    contact_phone: ContactPhone | None = None
+    contact_email: ContactEmail | Literal[""] | None = None
+    contact_phone: ContactPhone | Literal[""] | None = None
+    website: AgencyWebsite | None = None
 
     @field_validator("agency_name")
     @classmethod

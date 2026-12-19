@@ -12,7 +12,7 @@ All endpoints require an existing verified Cognito user access token. Signup/log
 |---|---|---|
 | POST | `/v1/agencies` | Register own agency; generates ID; starts suspended/pending review |
 | GET | `/v1/agencies/me` | Read own application and agency |
-| PATCH | `/v1/agencies/me` | Update agency name while pending or information requested |
+| PATCH | `/v1/agencies/me` | Update agency name while pending or information requested; contact email, phone and website (empty string clears) while pending, or by the agency owner once approved |
 | POST | `/v1/agencies/me/resubmit` | Return information-requested application to pending review |
 | GET | `/v1/agencies/me/history` | Read own paginated review history |
 
