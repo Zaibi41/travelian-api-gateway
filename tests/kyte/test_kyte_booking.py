@@ -9,7 +9,7 @@ import pytest
 from app.core.config import settings
 from app.core.field_visibility import NONE, BackOfficeUser
 from app.schemas.live_flights import HoldRequest
-from app.services import flight_holds, kyte_holds, live_flights
+from app.services import flight_holds, kyte_holds, live_flights, suppliers
 from app.vendors.flights.kyte import client as kyte
 from tests.kyte.test_kyte import ADMIN, EUR, ONE_WAY, STAFF, fake_kyte, setup, southair_off  # noqa: F401 - setup is a fixture
 
@@ -97,13 +97,15 @@ def test_off_by_default_and_never_for_agencies_or_the_website():
     assert settings.kyte_booking_enabled is False and fare.booking_mode == "request" and priced.booking_enabled is False
     with switched_on():
         for role in ("agency_owner", "website"):
-            with patch.object(settings, "kyte_public_enabled", True):
-                fare, priced = quote(client, BackOfficeUser("a1", role, NONE))
-            assert fare.booking_mode == "request" and priced.booking_enabled is False
+            with patch.object(settings, "kyte_public_enabled", True), patch.dict(suppliers._settings, {"kyte": {"status": "live"}}):
+                view = asyncio.run(live_flights.search(ONE_WAY, BackOfficeUser("a1", role, NONE), client_factory=southair_off,
+                                                       kyte_factory=lambda: client))
+            assert not any(j.flights for j in view.journeys)  # issue 377: Kyte's fares are in EUR, agencies and the website see Rs only
             with pytest.raises(flight_holds.HoldError):
                 hold(client, priced, BackOfficeUser("a1", role, NONE))
         assert client.book.await_count == 0
-        assert quote(client, STAFF)[0].booking_mode == "hold"
+        with patch.dict(suppliers._settings, {"kyte": {"status": "live"}}):
+            assert quote(client, STAFF)[0].booking_mode == "hold"
 
 
 @pytest.mark.parametrize("book, code", [

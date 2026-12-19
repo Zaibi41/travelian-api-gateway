@@ -26,7 +26,7 @@ from app.db import saved_people, supplier_bookings
 from app.schemas.customer_card import ContactError
 from app.schemas.live_flights import IDENTITY_FIELDS, FlightMoney, HoldContact, HoldPassenger, HoldRequest, HoldView
 from app.schemas.saved_people import SaveOutcomeView
-from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds, ticket_names
+from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds, suppliers, ticket_names
 from app.services.live_flights import RepriceError, get_quote, price_selection, sell
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairError, configured_client
@@ -379,6 +379,9 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
     quote = get_quote(request.quote_id, viewer.user_id)
     if quote is None:
         raise HoldError(404, "The revalidated fare has expired. Revalidate again.", code="quote_expired")
+    await suppliers.current()
+    if not live_flights._sellable_to(viewer, quote.provider, quote.currency):
+        raise HoldError(409, live_flights.FARE_GONE + " Nothing was booked.", code="fare_gone")
     if any(restricted_airlines.segment_restricted(ref.segment) for ref in quote.refs):
         # D32: never an automated supplier hold for a restricted airline, however it is asked for.
         raise HoldError(409, "This airline is booked by Travelian's team only. Nothing was held: send a request to book, and our team "

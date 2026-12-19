@@ -20,6 +20,7 @@ from typing import Callable
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.field_visibility import BACK_OFFICE_ROLES, FULL_VISIBILITY_ROLES
 from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
@@ -130,6 +131,55 @@ def group_labels(code: str | None) -> dict[str, str | None]:
     """The public label and category of a group supplier, as last read."""
     mine = _settings.get(code or "", {})
     return {"public_label": mine.get("public_label"), "category": mine.get("category")}
+
+
+# ---------- Testing / Live (issue 377) ----------
+
+#: Providers that start as Testing until a Super Admin switches them to Live (supplier_settings.status; no row = this list).
+DEFAULT_TESTING = frozenset({"kyte", "hitit", "al_ayyan"})
+#: Who may be served a Testing provider (searched, shown, priced, held): Super Admin and Admin only. Plain staff never.
+TESTING_ROLES = FULL_VISIBILITY_ROLES
+#: Agencies and the public site see PKR fares only.
+FARE_CURRENCY = "PKR"
+
+
+def default_status(code: str) -> str:
+    return "testing" if code in DEFAULT_TESTING else "live"
+
+
+def status_of(code: str) -> str:
+    """'testing' or 'live' as last read (the built-in default when the supplier has no stored row)."""
+    return _settings.get(code, {}).get("status") or default_status(code)
+
+
+def is_testing(code: str | None) -> bool:
+    return bool(code) and status_of(code) == "testing"  # type: ignore[arg-type]
+
+
+def _role_of(viewer) -> str | None:
+    return viewer if isinstance(viewer, str) or viewer is None else getattr(viewer, "role", None)
+
+
+def visible_to(code: str | None, viewer) -> bool:
+    """The one place the Testing rule lives: a Testing provider is for Super Admin and Admin only. `viewer` is a user (or a
+    role name). Uses the settings as last read: await current() first on a search path."""
+    return not is_testing(code) or _role_of(viewer) in TESTING_ROLES
+
+
+def marked_testing(code: str | None, viewer) -> bool:
+    """Whether to label this provider's results 'Testing' for this viewer: only for who may see supplier names."""
+    visibility = getattr(viewer, "visibility", None)
+    return bool(visibility and visibility.supplier_names) and is_testing(code) and visible_to(code, viewer)
+
+
+def pkr_only(viewer) -> bool:
+    """Agencies, customers and the website see PKR fares only; the back office sees every currency."""
+    return _role_of(viewer) not in BACK_OFFICE_ROLES
+
+
+def currency_allowed(currency: str | None, viewer) -> bool:
+    """False for a known non-PKR currency shown to a PKR-only viewer. An unknown currency is not judged here."""
+    return not pkr_only(viewer) or not currency or currency.strip().upper() == FARE_CURRENCY
 
 
 def rank(code: str, stored: dict[str, dict]) -> int:

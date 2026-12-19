@@ -176,3 +176,60 @@ def test_the_emails_name_the_supplier_and_go_through_the_staff_email(monkeypatch
     name = service.BY_CODE["kyte"].name
     assert sent[0][0] == f"API failing: {name}" and "failed every call for 7 minutes" in sent[0][1] and "Last error: http_503" in sent[0][1]
     assert sent[1][0] == f"API working again: {name}" and "PKT" in sent[1][1]
+
+
+# ---------- Testing / Live status (issue 377, migration 0063) ----------
+
+def test_status_starts_by_the_built_in_list_and_is_changed_audited_and_used_at_once(admin):
+    http, connection = admin
+    rows = by_code(http.get(URL))
+    assert {code: rows[code]["status"] for code in ("kyte", "hitit", "al_ayyan", "southair", "dhillu_sahi", "ratehawk")} == {
+        "kyte": "testing", "hitit": "testing", "al_ayyan": "testing", "southair": "live", "dhillu_sahi": "live", "ratehawk": "live"}
+    assert rows["kyte"]["environment"] in ("live", "test")  # the supplier's own system, separate from the status
+    asyncio.run(service.current())
+    assert service.is_testing("kyte") and not service.visible_to("kyte", "agency_owner") and service.visible_to("kyte", "admin")
+    assert by_code(http.patch(f"{URL}/kyte", json={"status": "live"}))["kyte"]["status"] == "live"
+    asyncio.run(service.current())  # the next search reads it at once (the cache was dropped)
+    assert not service.is_testing("kyte") and service.visible_to("kyte", "agency_owner")
+    http.patch(f"{URL}/kyte", json={"status": "live"})  # no change: nothing more is logged
+    assert actions(connection) == [("supplier_changed", "kyte")]
+    before, after = connection.execute(text("SELECT before, after FROM finance_audit_log WHERE entity_type='supplier'")).one()
+    assert before == {"status": "testing"} and after == {"status": "live"}
+    assert by_code(http.patch(f"{URL}/kyte", json={"status": "testing"}))["kyte"]["status"] == "testing"
+    assert by_code(http.patch(f"{URL}/southair", json={"status": "testing"}))["southair"]["status"] == "testing"
+    assert http.patch(f"{URL}/kyte", json={"status": "beta"}).status_code == 422
+    assert http.patch(f"{URL}/payfast", json={"status": "testing"}).status_code == 422  # payment gateways have no status
+
+
+@pytest.mark.parametrize("role", [1, 2, 4, 5, 6])
+def test_only_super_admin_changes_the_status(admin, role):
+    http, connection = admin
+    sign_in(connection, role)
+    assert http.patch(f"{URL}/kyte", json={"status": "live"}).status_code == 403
+    assert connection.scalar(text("SELECT count(*) FROM supplier_settings")) == 0
+
+
+def test_reordering_keeps_the_status_of_a_supplier_without_a_row(admin):
+    http, _ = admin
+    old, new = ["southair", "sooperfare", "kyte", "hitit"], ["kyte", "southair", "sooperfare", "hitit"]
+    answer = http.put(f"{URL}/order", json={"product": "flights", "codes": new, "expected": old})
+    assert (by_code(answer)["kyte"]["status"], by_code(answer)["southair"]["status"]) == ("testing", "live")
+
+
+def test_migration_0063_adds_the_status_and_keeps_existing_rows_testing_where_needed(database):
+    import sqlalchemy as sa
+    from alembic import command
+
+    connection, _, config = database
+    command.downgrade(config, "0062_agency_website")
+    assert "status" not in {c["name"] for c in sa.inspect(connection).get_columns("supplier_settings")}
+    connection.execute(text("INSERT INTO supplier_settings (code, enabled) VALUES ('kyte', false), ('southair', false), ('al_ayyan', true)"))
+    command.upgrade(config, "head")
+    assert dict(connection.execute(text("SELECT code, status FROM supplier_settings")).all()) == {
+        "kyte": "testing", "southair": "live", "al_ayyan": "testing"}
+    assert connection.scalar(text("SELECT enabled FROM supplier_settings WHERE code='kyte'")) is False  # nothing else changed
+    with pytest.raises(sa.exc.IntegrityError), connection.begin_nested():
+        connection.execute(text("UPDATE supplier_settings SET status='beta'"))
+    command.downgrade(config, "0062_agency_website")
+    assert "status" not in {c["name"] for c in sa.inspect(connection).get_columns("supplier_settings")}
+    command.upgrade(config, "head")

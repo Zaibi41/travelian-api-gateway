@@ -30,6 +30,7 @@ def _rows() -> SupplierList:
             code=supplier.code, name=supplier.name, product=supplier.product,  # type: ignore[arg-type]
             configured=configured, enabled=mine.get("enabled", True), priority=service.rank(supplier.code, stored),
             environment=mine.get("environment") or service.default_environment(supplier),
+            status=mine.get("status") or service.default_status(supplier.code),
             health=service.health_state(configured, last),  # type: ignore[arg-type]
             checked_at=last["checked_at"] if last else None, last_ok_at=last["last_ok_at"] if last else None,
             failing_since=last["failing_since"] if last else None, error=last["error_code"] if last and not last["ok"] else None,
@@ -68,15 +69,17 @@ async def reorder_suppliers(body: SupplierOrder, viewer: SuperAdmin) -> Supplier
 
 @router.patch("/{code}", response_model=SupplierList, responses={404: {}, 422: {}})
 async def change_supplier(body: SupplierChange, viewer: SuperAdmin, code: Annotated[str, Path(max_length=40)]) -> SupplierList:
-    """On/off, environment, and a group supplier's public label and category. Off takes it out of new searches (a payment
+    """On/off, environment, Testing/Live status, and a group supplier's public label and category. Off takes it out of new searches (a payment
     gateway: out of checkout); existing bookings keep working."""
     supplier = service.BY_CODE.get(code)
     if supplier is None:
         raise HTTPException(404, "No such supplier.")
     values = body.model_dump(exclude_unset=True)
-    for field in ("enabled", "environment"):
+    for field in ("enabled", "environment", "status"):
         if field in values and values[field] is None:
             values.pop(field)
     if supplier.product != "groups" and (values.keys() & {"public_label", "category"}):
         raise HTTPException(422, "Only group ticketing suppliers have a public label and category.")
+    if supplier.product == "payments" and "status" in values:
+        raise HTTPException(422, "Only suppliers have a Testing or Live status, not payment gateways.")
     return await _answer(store.change, viewer, code, values)

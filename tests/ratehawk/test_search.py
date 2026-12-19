@@ -177,7 +177,10 @@ def app_for(monkeypatch, label):
 ])
 def test_search_route_by_role(monkeypatch, label, status, sees):
     client = fake_client()
-    with patch.object(hotel_search, "configured_client", lambda: client):
+
+    async def rate():
+        return Decimal("280")  # issue 377: agencies see Rs rates only, so the USD rate must convert for them to see any
+    with patch.object(hotel_search, "configured_client", lambda: client), patch.object(hotel_search, "exchange_rate", rate):
         response = app_for(monkeypatch, label).post("/v1/hotels/search", json=BODY)
     assert response.status_code == status
     if status == 200:
