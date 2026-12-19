@@ -20,9 +20,11 @@ from app.services.quotations import _travelers_text, _trip, quoted_by
 
 def _shell(quotation: Quotation) -> base.Itinerary:
     """The itinerary object the shared flight block reads; a quotation has no booking, status or travelers."""
+    # An agency's quotation prints that agency's own details in the footer (issue 373); a Travelian (staff) quotation prints Travelian's.
+    contact = [value for value in (quotation.contact_phone, quotation.contact_email, quotation.website) if value] if quotation.agency_id else None
     return base.Itinerary(reference="", product="flight", pnr=None, booking_status="quotation", issuance_status=None, payment_status=None,
                           created_at=quotation.created_at, hold_expires_at=None, currency=quotation.currency, total_minor=quotation.total_minor,
-                          paid_minor=None, segments=quotation.itinerary, kind="quotation")
+                          paid_minor=None, segments=quotation.itinerary, kind="quotation", agency_contact=contact)
 
 
 def render(quotation: Quotation, at: datetime) -> bytes:
@@ -43,9 +45,7 @@ def render(quotation: Quotation, at: datetime) -> bytes:
         canvas.setFillColor(base.NAVY)
         canvas.rect(6 * mm, 6 * mm, page_w - 12 * mm, 11 * mm, fill=1, stroke=0)
         canvas.setFillColor(colors.white)
-        canvas.setFont(regular, 8.5)
-        contact = base._travelian()
-        canvas.drawCentredString(page_w / 2, 10.5 * mm, f"{contact['phone']}   ·   {contact['email']}   ·   {base.TRAVELIAN['website']}")
+        base.draw_footer_line(canvas, regular, page_w, base.footer_parts(shell.agency_contact))
         canvas.setFillColor(base.MUTED)
         canvas.setFont(regular, 7)
         canvas.drawString(margin, 19.5 * mm, f"Generated {base.pkt(at)}. Flight times are local at each airport.")

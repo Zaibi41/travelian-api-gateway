@@ -45,3 +45,5 @@ When an agency made the quotation and has set a logo (Agency Profile), the publi
 (`/v1/public/quotations/{token}/logo`, PNG or JPEG, no sign-in) and the PDF header prints that logo. The logo is read from the agency recorded on
 the quotation, never from the request. Quotes made by Travelian, or by an agency with no (or an unreadable) logo, carry no `logo_url` and the PDF
 prints Travelian's logo.
+
+The PDF footer of an agency's quotation prints that agency's own phone, email and website (only those it has filled in; none at all prints no contact line). Quotations made by Travelian keep Travelian's footer. See agency-contacts.md.

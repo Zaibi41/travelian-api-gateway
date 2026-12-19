@@ -8,11 +8,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.agency_applications import application_engine
+from app.schemas.agencies import CLEARABLE_FIELDS
 from app.schemas.agency_applications import AgencyApplicationResponse
 
 _SELECT = """
 SELECT a.id AS agency_id, a.name AS agency_name, a.status AS agency_status,
-       p.status AS application_status, p.submitted_at, a.revision, a.contact_name, a.contact_email, a.contact_phone
+       p.status AS application_status, p.submitted_at, a.revision, a.contact_name, a.contact_email, a.contact_phone, a.website
 FROM agencies a JOIN agency_applications p ON p.agency_id = a.id
 """
 
@@ -90,7 +91,19 @@ def change(user, body, action, agency_id=None):
         )
         reason = getattr(body, "reason", None)
         if action == "profile_updated":
-            if agency_id is None and application not in (
+            if agency_id is None and application == "approved":
+                # An approved agency's owner (never its staff) keeps the contact details; the name stays with Travelian.
+                from app.db.users import ensure_user
+
+                if ensure_user(connection, user).role != "agency_owner":
+                    raise HTTPException(
+                        403, "Only the agency owner can change the agency's contact details."
+                    )
+                if body.agency_name is not None:
+                    raise HTTPException(
+                        409, "Agency profile cannot be edited in this state."
+                    )
+            elif agency_id is None and application not in (
                 "pending_review",
                 "more_information_required",
             ):
@@ -155,7 +168,7 @@ def change(user, body, action, agency_id=None):
         }
         contacts = {
             key: getattr(record, key)
-            for key in ("contact_name", "contact_email", "contact_phone")
+            for key in ("contact_name", "contact_email", "contact_phone", "website")
         }
         if action == "profile_updated":
             contacts.update(
@@ -163,10 +176,13 @@ def change(user, body, action, agency_id=None):
                     exclude_unset=True, exclude={"agency_name", "expected_revision"}
                 )
             )
+        for key in CLEARABLE_FIELDS:  # "" clears the field
+            if contacts[key] == "":
+                contacts[key] = None
         params.update(contacts)
         connection.execute(
             text(
-                "UPDATE agencies SET contact_name=:contact_name, contact_email=:contact_email, contact_phone=:contact_phone, name=:name, status=:status, revision=:revision, updated_at=now() WHERE id=:id"
+                "UPDATE agencies SET contact_name=:contact_name, contact_email=:contact_email, contact_phone=:contact_phone, website=:website, name=:name, status=:status, revision=:revision, updated_at=now() WHERE id=:id"
             ),
             params,
         )
@@ -205,3 +221,13 @@ def history(user, agency_id, limit, offset):
             .mappings()
             .all()
         )
+
+
+def footer_contact(agency_id: str | None) -> list[str]:
+    """The agency's own phone, email and website that it has filled in, in that order, for the footer of its documents.
+    Empty when it has none (or no agency): an agency's document never borrows Travelian's details."""
+    if not agency_id:
+        return []
+    with application_engine().begin() as connection:
+        row = connection.execute(text("SELECT contact_phone, contact_email, website FROM agencies WHERE id = :id"), {"id": agency_id}).one_or_none()
+    return [value for value in (row or ()) if value]
