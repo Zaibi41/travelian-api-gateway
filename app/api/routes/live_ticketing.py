@@ -42,7 +42,8 @@ async def flight_calendar(viewer: Viewer, body: AdminFlightCalendarQuery):
 
 @router.post("/flights/search", response_model=FlightSearchView, response_model_exclude_none=True)
 async def search_flights(request: FlightSearchRequest, viewer: Viewer) -> FlightSearchView:
-    """Search the flight provider. Fare IDs stay valid for 15 minutes, for the user who searched."""
+    """Search the flight provider. Fare IDs stay valid until expires_at (FLIGHT_SEARCH_VALID_MINUTES, 10 by
+    default), for the user who searched."""
     view = await live_flights.search(request, viewer)
     public_booking.remember_admin_search(request, view, viewer)
     return view

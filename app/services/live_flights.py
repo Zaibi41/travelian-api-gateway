@@ -1,6 +1,6 @@
 """Live flight search on Southair with server-side sessions (spec v3.0 D23, D24).
 
-A search keeps its NLD and fare hashes on the server for SEARCH_TTL; clients only get
+A search keeps its NLD and fare hashes on the server until the search expires; clients only get
 opaque IDs bound to the user who searched. Selling price = supplier fare + configured
 flight markup per passenger; without a markup no price is returned.
 """
@@ -36,7 +36,6 @@ from app.vendors.flights.hitit import normalize as ht_normalize
 
 logger = logging.getLogger(__name__)
 
-SEARCH_TTL_SECONDS = 15 * 60
 MAX_SESSIONS = 500
 #: D24, for partial results once a second provider is added; never sent with no results.
 MISSING_NOTICE = "Some results may be missing."
@@ -115,6 +114,22 @@ _account_currency: str | None = None
 
 def _now() -> float:
     return time.time()
+
+
+def search_expires_at(supplier_expiries: tuple[str | None, ...] = ()) -> float:
+    """When a search whose results are ready now expires (issue #395): FLIGHT_SEARCH_VALID_MINUTES from now, or
+    earlier when a supplier's own fare validity ends sooner. A time that is unreadable, has no time zone or has
+    already passed is ignored: it would expire the whole search the moment it is shown."""
+    now = _now()
+    expires_at = now + settings.flight_search_valid_minutes * 60
+    for value in supplier_expiries:
+        try:
+            given = datetime.fromisoformat(value or "")
+        except ValueError:
+            continue
+        if given.tzinfo and now < given.timestamp() < expires_at:
+            expires_at = given.timestamp()
+    return expires_at
 
 
 def _store(session: SearchSession) -> None:
@@ -938,9 +953,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
                  kyte_factory=None, hitit_factory=None) -> FlightSearchView:
     """Southair and SooperFare in parallel (D24): results merged by direction; a provider that fails doesn't hide the
     other's results ("Some results may be missing" then). SooperFare is searched only when configured."""
-    session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=_now() + SEARCH_TTL_SECONDS,
+    session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=0,
                             channel=pricing_rules.channel_for(viewer.role))
-    expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
     # Issue 377: a Testing provider (Kyte, Hitit by default) is searched for Super Admin and Admin only.
     on = {code: stored.get(code, {}).get("enabled", True) and suppliers.visible_to(code, viewer) for code in ("southair", "sooperfare", KYTE, HITIT)}
@@ -966,6 +980,12 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
         if not isinstance(outcome, SouthairNotConfigured):
             failed = isinstance(outcome, BaseException)
             suppliers.record(code, not failed, _error_code(outcome) if failed else None)
+
+    # The results are ready: the validity counts from here. Kyte is the one supplier whose search says how long a fare is good.
+    kyte_answer = outcomes.get(KYTE)
+    session.expires_at = search_expires_at(tuple(fare.expiration for flight in kyte_answer[0] for fare in flight.fares)
+                                           if isinstance(kyte_answer, tuple) else ())
+    expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
 
     providers: list[ProviderStatus] = []
     flights_by_direction: dict[str, list[tuple[str, FlightView]]] = {"outbound": [], "return": []}

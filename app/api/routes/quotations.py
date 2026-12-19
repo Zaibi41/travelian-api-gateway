@@ -64,7 +64,7 @@ async def _changeable(quotation_id: str, viewer) -> store.Quotation:
                         422: {"description": "Selection can't be priced, or a bad valid-until time."}, 502: {"description": "Supplier failed; nothing saved."}})
 async def create_quotation(body: QuotationCreate, viewer: BookingViewer):
     """Quote the selected fares of a flight search: repriced now with the supplier, priced for the caller's own channel, plus the
-    caller's markup. Do it while the search is still valid (15 minutes)."""
+    caller's markup. Do it while the search is still valid (its expires_at)."""
     try:
         return service.view(await service.create(viewer, body), viewer)
     except service.QuotationError as error:
