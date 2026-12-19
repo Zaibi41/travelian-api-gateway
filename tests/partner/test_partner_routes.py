@@ -225,3 +225,24 @@ def test_partner_searches_of_hotels_cannot_push_out_other_searches():
     assert users.count("staff") == 1 and users.count("partner:a") == hotel_search.PARTNER_SESSIONS
     assert "s50" in hotel_search._sessions
     hotel_search._sessions.clear()
+
+
+def test_partner_group_fares_leave_out_stock_counts_and_the_supplier_hint(client, monkeypatch):
+    from app.api.routes import integration_group_ticketing as route
+    from app.services.group_ticketing_view import GroupInventoryView
+
+    hidden = {"stock": "owned", "sold": 4, "remaining": 6, "needs_passport_issue_date": True}
+    view = GroupInventoryView(data=[{"id": "g", "sector": "LHE-RUH", "tickets": [{"id": "t", "flight_number": "X1", **hidden}]}])
+
+    async def found(*args):
+        return view
+
+    monkeypatch.setattr(route, "inventory_for", found)
+    monkeypatch.setattr(route, "search_for", found)
+    for response in (client.get("/v1/integrations/group-ticketing/inventory", headers=tokens.machine()),
+                     client.post("/v1/integrations/group-ticketing/search", headers=tokens.machine(),
+                                 json={"origin": "LHE", "departure_date": "2030-01-10"})):
+        assert response.status_code == 200, response.text
+        ticket = response.json()["data"][0]["tickets"][0]
+        assert ticket["flight_number"] == "X1"
+        assert not set(hidden) & set(ticket)

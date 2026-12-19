@@ -129,7 +129,7 @@ At least one of `origin`, `destination` or `departure_date`; at most 9 travelers
 
 ```json
 {"data": [{"id": "<group-id>", "sector": "LHE-RUH", "airline": "<airline>", "tickets": [{
-  "id": "<ticket-id>", "departure_date": "2030-01-10", "flight_number": "<number>", "remaining": 10, "baggage_label": "7+20 kg",
+  "id": "<ticket-id>", "departure_date": "2030-01-10", "flight_number": "<number>", "baggage_label": "7+20 kg",
   "selling_price": {"amount_minor": 9500000, "currency": "PKR"}, "party_total": {"amount_minor": 9500000, "currency": "PKR"},
   "fare_terms": {"refund": "Non-refundable", "notice": "<terms>"}
 }]}]}
