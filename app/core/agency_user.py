@@ -21,6 +21,12 @@ class AgencyViewer(BackOfficeUser):
     agency_id: str | None = None
 
 
+@dataclass(frozen=True)
+class PartnerViewer(AgencyViewer):
+    """A partner's machine client. It sees and pays what its agency's owner would (same role, providers and
+    visibility); it only differs in that it can't go on to price or book, so little or nothing is kept of its searches."""
+
+
 def agency_id_of(viewer: BackOfficeUser) -> str | None:
     """The agency a viewer works for; None for back office (Travelian's own scope)."""
     return getattr(viewer, "agency_id", None)
