@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 KINDS = {"hold_created", "booking_requested", "restricted_request", "bank_transfer_hold", "paid_issuance_pending", "auto_issued",
          "auto_issue_failed", "paid_not_ticketed", "book_only_hold", *("paid_not_issued", "paid_not_issued_30m", "paid_hold_lost"),
-         "contact_message", "ticket_deadline", "agency_application"}
+         "contact_message", "ticket_deadline", "agency_application", "agency_deposit"}
 
 #: Red alerts: a customer paid by card and has no ticket. Shown as urgent in the admin (Notifications > Booking alerts).
 URGENT_KINDS = frozenset({"paid_not_issued", "paid_not_issued_30m", "paid_hold_lost", "low_supplier_balance"})
@@ -237,3 +237,56 @@ async def agency_application(*, agency_id: str, agency_name: str, contact_name: 
     else:
         logger.warning(f"Agency application email not sent ({why}); it is in the admin under Notifications",
                        extra={"agency_id": agency_id})
+
+
+async def agency_deposit_submitted(*, deposit_id: str, agency_name: str, amount_minor: int, reference: str) -> None:
+    """An agency sent a deposit receipt (frontend issue 381): recorded in the admin (Notifications), then emailed to the team
+    (their list and switch apply). Never raises: the deposit is already saved. Only the agency, amount and reference are included."""
+    one_line = " ".join(agency_name.split())[:80]
+    title = f"Agency deposit to check: {one_line}, {_money(amount_minor, 'PKR')}"
+    details = {"deposit_id": deposit_id, "agency_name": one_line, "amount": _money(amount_minor, "PKR"), "reference": reference}
+    try:
+        notification_id = await run_in_threadpool(_record, "agency_deposit", None, title, details)
+    except Exception as error:  # noqa: BLE001
+        logger.error("Agency deposit notification not recorded", extra={"deposit_id": deposit_id, "error_type": type(error).__name__})
+        return
+    body = "\n".join([title, "", f"Agency: {one_line}", f"Amount: {details['amount']}", f"Reference: {reference}", "",
+                      "Check the receipt in Finance > Deposits, then approve or reject it."])
+    sent, why = await run_in_threadpool(_send_email_reporting, title, body, None)
+    if sent:
+        try:
+            await run_in_threadpool(_mark_emailed, notification_id)
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        logger.warning(f"Agency deposit email not sent ({why}); it is in the admin under Notifications", extra={"deposit_id": deposit_id})
+
+
+def _send_to_one(to: str, subject: str, body: str) -> bool:
+    """One plain-text email to one address through SES. Off unless NOTIFY_EMAIL_ENABLED is on; never raises."""
+    if not settings.notify_email_enabled or not to:
+        return False
+    try:
+        import boto3
+
+        boto3.client("ses", region_name=settings.ses_region).send_email(
+            Source=settings.notify_email_from, Destination={"ToAddresses": [to]}, Message=_message(subject, body, None))
+        return True
+    except Exception as error:  # noqa: BLE001 - email never changes a deposit
+        logger.warning("Agency deposit email not sent", extra={"error_type": type(error).__name__})
+        return False
+
+
+async def agency_deposit_reviewed(*, to: str | None, approved: bool, amount_minor: int, reference: str, reason: str | None) -> bool:
+    """Tell the person who submitted a deposit that Finance approved or rejected it. Never raises."""
+    if not to:
+        return False
+    amount = _money(amount_minor, "PKR")
+    if approved:
+        subject = f"Travelian: your deposit of {amount} was approved"
+        body = f"Your deposit of {amount} (reference {reference}) was approved and added to your agency wallet."
+    else:
+        subject = f"Travelian: your deposit of {amount} was not approved"
+        body = (f"Your deposit of {amount} (reference {reference}) was not approved.\n\nReason: {reason or '-'}\n\n"
+                "Nothing was added to your wallet. You can submit the deposit again with the right details.")
+    return await run_in_threadpool(_send_to_one, to, subject, body)

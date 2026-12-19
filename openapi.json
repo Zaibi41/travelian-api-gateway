@@ -634,6 +634,229 @@
         "title": "AddSupplierRequest",
         "type": "object"
       },
+      "AdminDeposit": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_label": {
+            "title": "Account Label",
+            "type": "string"
+          },
+          "account_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Title"
+          },
+          "agency_id": {
+            "title": "Agency Id",
+            "type": "string"
+          },
+          "agency_name": {
+            "title": "Agency Name",
+            "type": "string"
+          },
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "currency": {
+            "const": "PKR",
+            "default": "PKR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "paid_on": {
+            "format": "date",
+            "title": "Paid On",
+            "type": "string"
+          },
+          "receipt_size": {
+            "title": "Receipt Size",
+            "type": "integer"
+          },
+          "receipt_type": {
+            "title": "Receipt Type",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "reviewed_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By Name"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "title": "Submitted At",
+            "type": "string"
+          },
+          "submitted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted By Name"
+          },
+          "submitted_by_user_id": {
+            "title": "Submitted By User Id",
+            "type": "string"
+          },
+          "wallet_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Entry Id"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "agency_id",
+          "agency_name",
+          "amount_minor",
+          "paid_on",
+          "reference",
+          "account_id",
+          "account_label",
+          "submitted_by_user_id",
+          "submitted_at",
+          "receipt_type",
+          "receipt_size"
+        ],
+        "title": "AdminDeposit",
+        "type": "object"
+      },
+      "AdminDepositDetail": {
+        "properties": {
+          "deposit": {
+            "$ref": "#/components/schemas/AdminDeposit"
+          },
+          "possible_duplicates": {
+            "description": "Other deposits, from any agency, with the same reference, or the same amount, account and date.",
+            "items": {
+              "$ref": "#/components/schemas/AdminDeposit"
+            },
+            "title": "Possible Duplicates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deposit",
+          "possible_duplicates"
+        ],
+        "title": "AdminDepositDetail",
+        "type": "object"
+      },
+      "AdminDepositList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminDeposit"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pending_count": {
+            "description": "All pending deposits, whatever the filters.",
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "pending_count"
+        ],
+        "title": "AdminDepositList",
+        "type": "object"
+      },
       "AdminFlightCalendarQuery": {
         "properties": {
           "adults": {
@@ -1218,6 +1441,309 @@
           "contact_phone"
         ],
         "title": "AgencyCreate",
+        "type": "object"
+      },
+      "AgencyDepositAccount": {
+        "properties": {
+          "account_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Number"
+          },
+          "account_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Title"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "iban": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iban"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "method",
+          "label"
+        ],
+        "title": "AgencyDepositAccount",
+        "type": "object"
+      },
+      "AgencyDepositAccountList": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AgencyDepositAccount"
+            },
+            "title": "Accounts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "accounts"
+        ],
+        "title": "AgencyDepositAccountList",
+        "type": "object"
+      },
+      "AgencyDepositList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgencyDepositView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "AgencyDepositList",
+        "type": "object"
+      },
+      "AgencyDepositRequest": {
+        "properties": {
+          "account_id": {
+            "description": "One of the accounts from GET /agency/deposit-accounts.",
+            "maxLength": 36,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_minor": {
+            "description": "Integer paisa.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 100000000000.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "paid_on": {
+            "format": "date",
+            "title": "Paid On",
+            "type": "string"
+          },
+          "receipt_key": {
+            "description": "asset_key from the receipt upload.",
+            "maxLength": 300,
+            "title": "Receipt Key",
+            "type": "string"
+          },
+          "reference": {
+            "description": "Transaction ID or slip number.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "amount_minor",
+          "paid_on",
+          "reference",
+          "receipt_key"
+        ],
+        "title": "AgencyDepositRequest",
+        "type": "object"
+      },
+      "AgencyDepositSaved": {
+        "properties": {
+          "deposit": {
+            "$ref": "#/components/schemas/AgencyDepositView"
+          },
+          "possible_duplicates": {
+            "description": "This agency's earlier deposits with the same reference, or the same amount, account and date. A warning only: the deposit is saved either way.",
+            "items": {
+              "$ref": "#/components/schemas/AgencyDepositView"
+            },
+            "title": "Possible Duplicates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deposit",
+          "possible_duplicates"
+        ],
+        "title": "AgencyDepositSaved",
+        "type": "object"
+      },
+      "AgencyDepositView": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_label": {
+            "title": "Account Label",
+            "type": "string"
+          },
+          "account_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Title"
+          },
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "currency": {
+            "const": "PKR",
+            "default": "PKR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "has_receipt": {
+            "default": true,
+            "title": "Has Receipt",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "paid_on": {
+            "format": "date",
+            "title": "Paid On",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "title": "Submitted At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "amount_minor",
+          "paid_on",
+          "reference",
+          "account_id",
+          "account_label",
+          "submitted_at"
+        ],
+        "title": "AgencyDepositView",
         "type": "object"
       },
       "AgencyEvent": {
@@ -1872,6 +2398,18 @@
           "low_count": {
             "title": "Low Count",
             "type": "integer"
+          },
+          "pending_deposits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agency deposits waiting for Finance (the Wallets KPI). Left out when it can't be counted.",
+            "title": "Pending Deposits"
           },
           "total_balance": {
             "$ref": "#/components/schemas/BookingMoney",
@@ -6233,6 +6771,90 @@
           }
         },
         "title": "DeletedSupplier",
+        "type": "object"
+      },
+      "DepositReceiptLink": {
+        "properties": {
+          "expires_in_seconds": {
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_in_seconds"
+        ],
+        "title": "DepositReceiptLink",
+        "type": "object"
+      },
+      "DepositReceiptUpload": {
+        "properties": {
+          "asset_key": {
+            "title": "Asset Key",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "fields",
+          "asset_key",
+          "max_bytes"
+        ],
+        "title": "DepositReceiptUpload",
+        "type": "object"
+      },
+      "DepositReceiptUploadRequest": {
+        "properties": {
+          "content_type": {
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "application/pdf"
+            ],
+            "title": "Content Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_type"
+        ],
+        "title": "DepositReceiptUploadRequest",
+        "type": "object"
+      },
+      "DepositRejectRequest": {
+        "properties": {
+          "reason": {
+            "description": "Shown to the agency.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "DepositRejectRequest",
         "type": "object"
       },
       "DestinationSuggestRequest": {
@@ -15219,6 +15841,19 @@
           "recorded_at"
         ],
         "title": "PaymentShortfall",
+        "type": "object"
+      },
+      "PendingDepositCount": {
+        "properties": {
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "title": "PendingDepositCount",
         "type": "object"
       },
       "PictureUploadRequest": {
@@ -30742,6 +31377,454 @@
         ]
       }
     },
+    "/v1/admin/finance/deposits": {
+      "get": {
+        "description": "The queue: pending ones first (oldest waiting first), then the rest newest first. Dates filter the payment date.",
+        "operationId": "deposit_queue_v1_admin_finance_deposits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "rejected"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agency_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agency Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "description": "Search by reference.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search by reference.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDepositList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Needs the Finance permission, or the deposit was submitted by you."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deposit Queue",
+        "tags": [
+          "admin finance deposits"
+        ]
+      }
+    },
+    "/v1/admin/finance/deposits/pending-count": {
+      "get": {
+        "description": "How many deposits wait for a decision (a real zero is a real zero; an error means no data).",
+        "operationId": "pending_count_v1_admin_finance_deposits_pending_count_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingDepositCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Needs the Finance permission, or the deposit was submitted by you."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pending Count",
+        "tags": [
+          "admin finance deposits"
+        ]
+      }
+    },
+    "/v1/admin/finance/deposits/{deposit_id}": {
+      "get": {
+        "operationId": "deposit_detail_v1_admin_finance_deposits__deposit_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Deposit Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDepositDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Needs the Finance permission, or the deposit was submitted by you."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deposit Detail",
+        "tags": [
+          "admin finance deposits"
+        ]
+      }
+    },
+    "/v1/admin/finance/deposits/{deposit_id}/approve": {
+      "post": {
+        "description": "Credit exactly the submitted amount to the agency wallet (kind Deposit) and mark the deposit approved, in one transaction.\nFinal: there is no undo. Refused for the person who submitted it, and when it was already decided.",
+        "operationId": "approve_deposit_v1_admin_finance_deposits__deposit_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Deposit Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDeposit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Already approved or rejected."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve Deposit",
+        "tags": [
+          "admin finance deposits"
+        ]
+      }
+    },
+    "/v1/admin/finance/deposits/{deposit_id}/receipt-link": {
+      "get": {
+        "description": "A signed link to the receipt, valid for 5 minutes.",
+        "operationId": "receipt_link_v1_admin_finance_deposits__deposit_id__receipt_link_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Deposit Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepositReceiptLink"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Needs the Finance permission, or the deposit was submitted by you."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Receipt Link",
+        "tags": [
+          "admin finance deposits"
+        ]
+      }
+    },
+    "/v1/admin/finance/deposits/{deposit_id}/reject": {
+      "post": {
+        "operationId": "reject_deposit_v1_admin_finance_deposits__deposit_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Deposit Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepositRejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDeposit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Already approved or rejected."
+          },
+          "422": {
+            "description": "A reason is required."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reject Deposit",
+        "tags": [
+          "admin finance deposits"
+        ]
+      }
+    },
     "/v1/admin/finance/expenses": {
       "get": {
         "description": "Expenses, newest first. Voided ones are listed only with state=voided.",
@@ -43249,6 +44332,414 @@
         "summary": "Agency Dashboard Summary",
         "tags": [
           "agency dashboard"
+        ]
+      }
+    },
+    "/v1/agency/deposit-accounts": {
+      "get": {
+        "description": "Travelian's active receiving accounts, to say where to send the money and which one was paid.",
+        "operationId": "deposit_accounts_v1_agency_deposit_accounts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyDepositAccountList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deposit Accounts",
+        "tags": [
+          "agency deposits"
+        ]
+      }
+    },
+    "/v1/agency/deposits": {
+      "get": {
+        "description": "This agency's deposits, newest first.",
+        "operationId": "my_deposits_v1_agency_deposits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "rejected"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyDepositList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Deposits",
+        "tags": [
+          "agency deposits"
+        ]
+      },
+      "post": {
+        "description": "Send a manual-transfer deposit for approval. Saved as Pending; the wallet does not change until Finance approves.",
+        "operationId": "submit_deposit_v1_agency_deposits_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyDepositRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyDepositSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "409": {
+            "description": "That receipt file was already used."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Deposit",
+        "tags": [
+          "agency deposits"
+        ]
+      }
+    },
+    "/v1/agency/deposits/duplicate-check": {
+      "get": {
+        "description": "Before saving: this agency's deposits with the same reference, or the same amount, account and date (empty: none).",
+        "operationId": "duplicate_check_v1_agency_deposits_duplicate_check_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Reference",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount_minor",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Amount Minor",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "paid_on",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Paid On",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyDepositView"
+                  },
+                  "title": "Response Duplicate Check V1 Agency Deposits Duplicate Check Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Duplicate Check",
+        "tags": [
+          "agency deposits"
+        ]
+      }
+    },
+    "/v1/agency/deposits/receipt-upload": {
+      "post": {
+        "description": "A one-time signed upload (10 minutes) for the receipt: JPG, PNG, WebP or PDF, at most 5 MB, private.",
+        "operationId": "receipt_upload_v1_agency_deposits_receipt_upload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepositReceiptUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepositReceiptUpload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Receipt Upload",
+        "tags": [
+          "agency deposits"
+        ]
+      }
+    },
+    "/v1/agency/deposits/{deposit_id}": {
+      "get": {
+        "operationId": "my_deposit_v1_agency_deposits__deposit_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Deposit Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyDepositView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Deposit",
+        "tags": [
+          "agency deposits"
+        ]
+      }
+    },
+    "/v1/agency/deposits/{deposit_id}/receipt-link": {
+      "get": {
+        "description": "A signed link to the receipt, valid for 5 minutes. Only the agency's own deposit; another agency's is 404.",
+        "operationId": "my_receipt_link_v1_agency_deposits__deposit_id__receipt_link_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Deposit Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepositReceiptLink"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not an agency user with an active agency."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Receipt Link",
+        "tags": [
+          "agency deposits"
         ]
       }
     },
