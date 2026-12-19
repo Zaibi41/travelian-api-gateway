@@ -7,7 +7,7 @@ from PIL import Image
 
 from app.api.routes import agency_bookings, agency_logo
 from app.api.routes.agency_dashboard import AgencyViewer, require_agency_user
-from app.db import agency_logos, booking_people
+from app.db import agencies, agency_logos, booking_people
 from app.db import bookings as booking_store
 from tests.core.test_agency_bookings import row
 from tests.core.test_itinerary_pdf import people, traveler
@@ -23,6 +23,7 @@ def image(fmt="PNG", size=(120, 40), color=(200, 30, 30)):
 def store(monkeypatch):
     held = {}
     monkeypatch.setattr(agency_logos, "get", lambda agency_id: held.get(agency_id))
+    monkeypatch.setattr(agencies, "footer_contact", lambda agency_id: [])
     monkeypatch.setattr(agency_logos, "put", lambda agency_id, data, user_id: held.__setitem__(agency_id, (agency_logos.check(data), data)))
     monkeypatch.setattr(agency_logos, "delete", lambda agency_id: held.pop(agency_id, None))
     return held

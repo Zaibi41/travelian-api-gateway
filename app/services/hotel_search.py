@@ -315,22 +315,32 @@ async def _hotelbeds(request: HotelSearchRequest, destination: str, usd_to_pkr: 
     return out
 
 
+async def _none(value):
+    return value
+
+
 async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_factory=None, hotelbeds_factory=None) -> HotelSearchView:
     session = HotelSearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request,
                                  expires_at=_now() + SEARCH_TTL_SECONDS)
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     usd_to_pkr = await exchange_rate()
+    await suppliers.current()  # issue 377: a Testing supplier is searched for Super Admin and Admin only
+    skipped = lambda code: _Supplier(code, "not_configured")  # noqa: E731
+    ask_ratehawk = suppliers.visible_to("ratehawk", viewer)
+    ask_hotelbeds = suppliers.visible_to("hotelbeds", viewer)
     # Hotelbeds is matched by the destination's name: a chosen city's name (both suppliers are asked at once), else
     # RateHawk's resolved city when it found one, else the text typed. A single RateHawk hotel has no Hotelbeds counterpart.
     if request.destination_kind == "hotel":
-        ratehawk = await _ratehawk(request, usd_to_pkr, client_factory)
+        ratehawk = await _ratehawk(request, usd_to_pkr, client_factory) if ask_ratehawk else skipped("ratehawk")
         hotelbeds = _Supplier("hotelbeds", "responded")
     elif request.destination_kind == "region":
-        ratehawk, hotelbeds = await asyncio.gather(_ratehawk(request, usd_to_pkr, client_factory),
-                                                   _hotelbeds(request, request.destination, usd_to_pkr, hotelbeds_factory))
+        ratehawk, hotelbeds = await asyncio.gather(
+            _ratehawk(request, usd_to_pkr, client_factory) if ask_ratehawk else _none(skipped("ratehawk")),
+            _hotelbeds(request, request.destination, usd_to_pkr, hotelbeds_factory) if ask_hotelbeds else _none(skipped("hotelbeds")))
     else:
-        ratehawk = await _ratehawk(request, usd_to_pkr, client_factory)
-        hotelbeds = await _hotelbeds(request, ratehawk.destination or request.destination, usd_to_pkr, hotelbeds_factory)
+        ratehawk = await _ratehawk(request, usd_to_pkr, client_factory) if ask_ratehawk else skipped("ratehawk")
+        hotelbeds = (await _hotelbeds(request, ratehawk.destination or request.destination, usd_to_pkr, hotelbeds_factory)
+                     if ask_hotelbeds else skipped("hotelbeds"))
     parts = [ratehawk, hotelbeds]
     destination = ratehawk.destination or hotelbeds.destination or request.destination
     responded = [part for part in parts if part.status == "responded"]
@@ -345,8 +355,14 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
             rate_views = []
             for ref in refs:
                 rate_id = secrets.token_urlsafe(12)
+                rate_view = _rate_view(rate_id, ref, viewer)
+                if not suppliers.currency_allowed(rate_view.total.currency, viewer):
+                    continue  # issue 377: agencies and the website see Rs rates only (after the USD to Rs conversion)
                 session.rates[rate_id] = ref
-                rate_views.append(_rate_view(rate_id, ref, viewer))
+                rate_views.append(rate_view)
+            if not rate_views:
+                session.hotels.pop(hotel_id, None)
+                continue
             hotel_view = HotelView(
                 id=hotel_id, name=info.name, star_rating=info.star_rating, city=info.city,
                 country_code=info.country_code, address=info.address, images=list(info.images), rates=rate_views,

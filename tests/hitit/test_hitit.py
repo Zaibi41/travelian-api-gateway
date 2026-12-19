@@ -14,7 +14,7 @@ from pydantic import SecretStr
 from app.core.config import settings
 from app.core.field_visibility import ALL, NONE, BackOfficeUser
 from app.schemas.flights import FlightSearchRequest
-from app.services import live_flights
+from app.services import live_flights, suppliers
 from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.hitit import normalize
 from app.vendors.flights.southair.client import SouthairNotConfigured
@@ -211,9 +211,13 @@ def test_pia_fares_appear_in_staff_search_as_requests_with_selling_prices():
     assert fare.supplier_cost.amount_minor == 2451200 and fare.selling_price.amount_minor == 2696400  # +10%, whole rupees up
     assert {p.name: p.status for p in view.providers} == {"southair": "not_configured", "hitit": "responded"}
 
+    assert fare.testing is True  # issue 377: labelled Testing
     staff_view = asyncio.run(live_flights.search(ONE_WAY, STAFF, client_factory=southair_off, hitit_factory=lambda: fake_hitit()))
+    assert staff_view.status == "unavailable" and staff_view.journeys == []  # issue 377: plain staff never see a Testing provider
+    with patch.dict(suppliers._settings, {"hitit": {"status": "live"}}):
+        staff_view = asyncio.run(live_flights.search(ONE_WAY, STAFF, client_factory=southair_off, hitit_factory=lambda: fake_hitit()))
     staff_fare = staff_view.journeys[0].flights[0].fares[0]
-    assert staff_fare.supplier is None and staff_fare.supplier_cost is None
+    assert staff_fare.supplier is None and staff_fare.supplier_cost is None and staff_fare.testing is None
 
 
 def test_round_trips_and_other_cabins_are_not_sent_to_hitit_yet():
@@ -236,6 +240,9 @@ def test_website_searches_skip_hitit_unless_switched_on():
             assert fake.air_shopping.await_count == 1
         with patch.object(settings, "hitit_public_enabled", True):
             asyncio.run(live_flights.search(ONE_WAY, website, client_factory=southair_off))
+            assert fake.air_shopping.await_count == 1  # issue 377: Hitit is Testing, the website never gets it
+            with patch.dict(suppliers._settings, {"hitit": {"status": "live"}}):
+                asyncio.run(live_flights.search(ONE_WAY, website, client_factory=southair_off))
             assert fake.air_shopping.await_count == 2
 
 

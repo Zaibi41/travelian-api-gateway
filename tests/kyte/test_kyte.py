@@ -14,7 +14,7 @@ from pydantic import SecretStr
 from app.core.config import settings
 from app.core.field_visibility import ALL, NONE, BackOfficeUser
 from app.schemas.flights import FlightSearchRequest
-from app.services import live_flights
+from app.services import live_flights, suppliers
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.kyte import normalize
 from app.vendors.flights.southair.client import SouthairNotConfigured
@@ -183,9 +183,13 @@ def test_kyte_fares_appear_in_search_as_requests_with_selling_prices():
     assert fare.selling_price.amount_minor == 6800  # 61.23 + 10% = 67.36, rounded up to a whole unit
     assert {p.name: p.status for p in view.providers} == {"southair": "not_configured", "kyte": "responded"}
 
+    assert fare.testing is True and [p.testing for p in view.providers if p.name == "kyte"] == [True]  # issue 377: labelled Testing
     staff_view = asyncio.run(live_flights.search(ONE_WAY, STAFF, client_factory=southair_off, kyte_factory=lambda: fake_kyte()))
+    assert staff_view.status == "unavailable" and staff_view.journeys == []  # issue 377: plain staff never see a Testing provider
+    with patch.dict(suppliers._settings, {"kyte": {"status": "live"}}):  # once Live, staff see it without supplier names or costs
+        staff_view = asyncio.run(live_flights.search(ONE_WAY, STAFF, client_factory=southair_off, kyte_factory=lambda: fake_kyte()))
     staff_fare = staff_view.journeys[0].flights[0].fares[0]
-    assert staff_fare.supplier is None and staff_fare.supplier_cost is None  # no supplier names or costs for staff
+    assert staff_fare.supplier is None and staff_fare.supplier_cost is None and staff_fare.testing is None
 
 
 def test_price_check_confirms_the_offer_and_keeps_it_a_request():
@@ -242,6 +246,9 @@ def test_website_searches_skip_kyte_unless_switched_on():
     with patch.object(settings, "kyte_api_key", SecretStr("k")), patch.object(kyte, "configured_client", lambda: fake), \
          patch.object(settings, "kyte_public_enabled", True):
         asyncio.run(live_flights.search(ONE_WAY, website, client_factory=southair_off))
+        assert fake.shop.await_count == 1          # issue 377: Kyte is Testing, the website never gets it
+        with patch.dict(suppliers._settings, {"kyte": {"status": "live"}}):
+            asyncio.run(live_flights.search(ONE_WAY, website, client_factory=southair_off))
         assert fake.shop.await_count == 2
 
 

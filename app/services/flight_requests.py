@@ -16,7 +16,7 @@ from app.core.agency_user import AgencyViewer, agency_id_of
 from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser
 from app.db import supplier_bookings
 from app.schemas.live_flights import FlightMoney, HoldRequest
-from app.services import duplicate_bookings, flight_holds, live_flights, notifications, restricted_airlines
+from app.services import duplicate_bookings, flight_holds, live_flights, notifications, restricted_airlines, suppliers
 
 NOT_HELD = ("This booking is not held or confirmed. Travelian's team will contact you to confirm the fare and arrange "
             "payment; the seats are only booked after that.")
@@ -36,6 +36,9 @@ async def create(request: HoldRequest, viewer: BackOfficeUser, channel: str = "s
     quote = live_flights.get_quote(request.quote_id, viewer.user_id)
     if quote is None:
         raise HoldError(404, "The revalidated fare has expired. Revalidate again.", code="quote_expired")
+    await suppliers.current()
+    if not live_flights._sellable_to(viewer, quote.provider, quote.currency):
+        raise HoldError(409, live_flights.FARE_GONE + " Nothing was booked.", code="fare_gone")
     counts = {"ADT": quote.request.adults, "CHD": quote.request.children, "INF": quote.request.infants}
     if {kind: sum(p.type == kind for p in request.passengers) for kind in counts} != counts:
         raise HoldError(422, "The passengers must match the search (adults, children, infants).", code="passengers_mismatch")

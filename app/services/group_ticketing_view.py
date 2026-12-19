@@ -84,6 +84,8 @@ class GroupTicketView(BaseModel):
                                           "each at its own price. Omitted when a searched passenger type has no price.")
     only_adult_fares: bool | None = Field(None, description="True when children or infants were searched but the supplier "
                                           "prices this fare for adults only (no child or infant price).")
+    testing: bool | None = Field(None, description="True when this fare's supplier is still Testing. Only sent to Super Admin and Admin "
+                                 "(with supplier names); never to agencies or the website.")
     public_label: str | None = Field(None, description="The collection name set for this group supplier (Integrations). Never the supplier's name.")
     category: str | None = Field(None, description="The category set for this group supplier (Integrations), e.g. Umrah.")
     stock: Literal["supplier", "owned"] = Field("supplier", description="Supplier stock or Travelian-owned stock. Never names the supplier.")
@@ -249,6 +251,7 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str =
     view.needs_passport_issue_date = True if ticket.vendor in NEEDS_PASSPORT_ISSUE_DATE else None
     if visibility.supplier_names:
         view.supplier, view.pnr = ticket.vendor, ticket.pnr
+        view.testing = True if suppliers.is_testing(ticket.vendor) else None
         view.group_source = ticket_source(ticket)
     if visibility.supplier_names and visibility.cost_and_margin:
         view.subparts = ticket.subparts

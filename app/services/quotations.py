@@ -90,9 +90,9 @@ def is_group(quotation: Quotation) -> bool:
 
 async def _group_ticket(ticket_id: str, viewer: BackOfficeUser, party: Party):
     """The group fare as this viewer is priced for it, now. Refused when it is gone, not for this viewer, or has too few seats."""
-    from app.core.field_visibility import BACK_OFFICE_ROLES
+    from app.services import suppliers
     from app.services.flight_pricing_rules import channel_for
-    from app.services.group_ticketing import TicketNotFound, fetch_all_group_inventory, find_ticket, staff_only_vendors
+    from app.services.group_ticketing import TicketNotFound, fetch_all_group_inventory, find_ticket, ticket_hidden_for
     from app.services.group_ticketing_view import ticket_view
 
     gone = "This group fare isn't available any more. Search again."
@@ -100,7 +100,8 @@ async def _group_ticket(ticket_id: str, viewer: BackOfficeUser, party: Party):
         ticket = await find_ticket(ticket_id, fetch_all_group_inventory)
     except TicketNotFound as error:
         raise QuotationError(503 if error.status == 503 else 404, gone if error.status != 503 else error.message, "fare_gone") from None
-    if viewer.role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+    await suppliers.current()
+    if ticket_hidden_for(ticket, viewer):
         raise QuotationError(404, gone, "fare_gone")
     if ticket.remaining is not None and ticket.remaining < party.adults + party.children + party.infants:
         raise QuotationError(409, "There aren't enough seats left on this group fare.", "not_enough_seats")

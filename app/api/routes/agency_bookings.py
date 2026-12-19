@@ -19,7 +19,7 @@ from app.api.routes.admin_dashboard import _now
 from app.api.routes.agency_dashboard import Viewer, _read_bookings
 from app.core.config import settings
 from app.core.field_visibility import NONE
-from app.db import agency_logos, booking_people
+from app.db import agencies, agency_logos, booking_people
 from app.schemas.admin_bookings import BookingDetail, BookingList, BookingStatus, Card, DateType, IssuanceStatus, PaymentStatus, Product
 from app.schemas.admin_dashboard import Period
 from app.services import admin_bookings as service
@@ -116,6 +116,7 @@ async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_l
     logo = await run_in_threadpool(agency_logos.get, viewer.agency_id)
     if logo is not None:
         document.logo = logo[1]
+    document.agency_contact = await run_in_threadpool(agencies.footer_contact, viewer.agency_id)
     content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     media, filename = "application/pdf", f"{safe}{'' if fare else '-no-fare'}.pdf"
@@ -147,6 +148,7 @@ async def agency_invoice(viewer: Viewer, booking_id: Annotated[str, Path(max_len
     logo = await run_in_threadpool(agency_logos.get, viewer.agency_id)
     if logo is not None:
         document.logo = logo[1]
+    document.agency_contact = await run_in_threadpool(agencies.footer_contact, viewer.agency_id)
     content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{safe}-invoice.pdf"', "Cache-Control": "no-store"})

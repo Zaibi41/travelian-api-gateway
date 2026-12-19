@@ -64,6 +64,34 @@ def _travelian() -> dict[str, str]:
     return {**TRAVELIAN, "phone": value.phone, "email": value.email} if value else TRAVELIAN
 
 
+FOOTER_SEPARATOR = "   ·   "
+
+
+def footer_parts(agency_contact: list[str] | None) -> list[str]:
+    """What the footer bar prints: Travelian's phone, email and website; or, on an agency's own document, only the contact
+    details that agency has filled in (none at all: nothing, never Travelian's)."""
+    if agency_contact is not None:
+        return [part for part in agency_contact if part]
+    contact = _travelian()
+    return [contact["phone"], contact["email"], TRAVELIAN["website"]]
+
+
+def draw_footer_line(canvas, font: str, page_w: float, parts: list[str]) -> None:
+    """The footer bar's contact line, centred; the font shrinks (then the text is cut with an ellipsis) so a long website fits the bar."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    line = FOOTER_SEPARATOR.join(parts)
+    if not line:
+        return
+    room, size = page_w - 24 * mm, 8.5
+    while size > 6 and stringWidth(line, font, size) > room:
+        size -= 0.5
+    while len(line) > 1 and stringWidth(line, font, size) > room:
+        line = line[:-2].rstrip() + "…"
+    canvas.setFont(font, size)
+    canvas.drawCentredString(page_w / 2, 10.5 * mm, line)
+
+
 #: Airline code -> name, for flights whose data has only the code. Logos come from the website's shared manifest
 #: (app/services/airline_logos, gateway#62); the gateway keeps no logo copies.
 AIRLINES = {
@@ -253,6 +281,9 @@ class Itinerary:
     kind: str = "itinerary"  # "invoice": a sale invoice (no status banner; issued by `issuer`)
     issuer: str | None = None  # the agency that issues an invoice
     logo: bytes | None = None  # an agency's own logo (PNG or JPEG) printed in place of Travelian's; None: Travelian's
+    #: An agency's own document (issue 373): its filled-in [phone, email, website] (possibly none) replace Travelian's contact details
+    #: in the footer and the contact card. None: a Travelian document, printed with Travelian's details exactly as before.
+    agency_contact: list[str] | None = None
 
     @property
     def state(self) -> str:
@@ -317,7 +348,9 @@ def _issued_by(doc: Itinerary, width: float) -> Table:
     left = [_p(doc.issuer or TRAVELIAN["name"], size=10, bold=True, color=NAVY), _line("Invoice date", pkt(doc.created_at))]
     if doc.customer:
         left.append(_line("Customer", doc.customer))
-    right = [_p("Booked through Travelian", size=10, bold=True, color=NAVY), _p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9)]
+    right = [_p("Booked through Travelian", size=10, bold=True, color=NAVY)]
+    if doc.agency_contact is None:  # an agency's invoice never prints Travelian's contact details
+        right.append(_p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9))
     return _card([[left, right]], [width / 2, width / 2], [("LINEAFTER", (0, 0), (0, 0), 0.6, LINE)])
 
 
@@ -325,7 +358,12 @@ def _booked_by(doc: Itinerary, width: float) -> Table:
     left = [_p(TRAVELIAN["name"], size=10, bold=True, color=NAVY), _line("Booked on", pkt(doc.created_at))]
     if doc.customer:
         left.append(_line("Customer", doc.customer))
-    right = [_p(_travelian()["phone"], size=10, bold=True, color=NAVY), _p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9)]
+    if doc.agency_contact is None:
+        right = [_p(_travelian()["phone"], size=10, bold=True, color=NAVY), _p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9)]
+    else:  # the agency's own details, only those filled in
+        phone = doc.agency_contact[0] if doc.agency_contact and doc.agency_contact[0].startswith("+") else None
+        rest = [part for part in doc.agency_contact if part != phone]
+        right = ([_p(phone, size=10, bold=True, color=NAVY)] if phone else []) + ([_p("  ·  ".join(rest), size=9)] if rest else []) or [_p(" ", size=9)]
     return _card([[left, right]], [width / 2, width / 2], [("LINEAFTER", (0, 0), (0, 0), 0.6, LINE)])
 
 
@@ -414,8 +452,7 @@ def render(doc: Itinerary, now: datetime) -> bytes:
         canvas.setFillColor(NAVY)
         canvas.rect(6 * mm, 6 * mm, page_w - 12 * mm, 11 * mm, fill=1, stroke=0)
         canvas.setFillColor(colors.white)
-        canvas.setFont(regular, 8.5)
-        canvas.drawCentredString(page_w / 2, 10.5 * mm, f"{_travelian()['phone']}   ·   {_travelian()['email']}   ·   {TRAVELIAN['website']}")
+        draw_footer_line(canvas, regular, page_w, footer_parts(doc.agency_contact))
         canvas.setFillColor(MUTED)
         canvas.setFont(regular, 7)
         canvas.drawString(margin, 19.5 * mm, f"Generated {pkt(now)}. Flight times are local at each airport.")

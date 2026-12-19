@@ -66,3 +66,41 @@ def test_entries_count_in_the_dashboard_and_reports_once(database):
     assert report.totals.profit.amount_minor == 15_000 * RS
     owed = {r.booking_reference: r.due.amount_minor for r in report.receivables}
     assert owed[f"TSE-{part.number}"] == 30_000 * RS and f"TSE-{paid.number}" not in owed
+
+
+def test_bookings_list_holds_the_same_entries_as_the_dashboard_card(database):
+    """Frontend issue 368: the dashboard's Payment pending card, the Bookings chip and the Bookings list agree."""
+    import asyncio
+
+    from app.api.routes import admin_bookings
+    from app.api.routes.admin_dashboard import _read_bookings
+
+    ledger.set_opening(FIN, "airsial", 500_000 * RS, NOW - timedelta(days=2))
+    ledger.set_opening(FIN, "skypass", 500_000 * RS, NOW - timedelta(days=2))
+    account = payment_accounts.add("bank_transfer", "UBL").id
+    ops.create_sale(FIN, sale(received_minor=62_000 * RS, payment_account_id=account), finance_role=True)  # fully paid: not pending
+    flight = ops.create_sale(STAFF, sale(cost_minor=10_000 * RS, sale_minor=11_000 * RS), finance_role=False)  # owes money
+    grp = ops.create_sale(FIN, group(received_minor=100_000 * RS, payment_account_id=account), finance_role=True)  # Group, part paid
+
+    def listing(viewer, **given):
+        args = dict(product=None, period="all", date_type="created", q=None, booking_status=None, payment_status=None,
+                    issuance_status=None, provider=None, agency=None, card=None, limit=50, offset=0)
+        return asyncio.run(admin_bookings.list_bookings(viewer, **{**args, **given}))
+
+    dashboard = summary(_read_bookings(FINANCE_VIEWER)).needs_action.payment_pending
+    assert dashboard == 2  # the Flights entry and the Group entry
+    flights = listing(FINANCE_VIEWER, product="flight")
+    assert flights.cards.payment_pending == 1  # the chip is a Flights-tab card, as for bookings
+    pending = listing(FINANCE_VIEWER, product="flight", card="payment_pending")
+    assert [i.booking_id for i in pending.items] == [f"TSE-{flight.number}"] and pending.total == 1
+    assert {i.booking_id for i in flights.items} == {f"TSE-{flight.number}", f"TSE-{flight.number - 1}"}
+    # The Group tab lists its entry; it has no Payment pending chip (a Group tab shows none, as before).
+    group_tab = listing(FINANCE_VIEWER, product="group")
+    assert [i.booking_id for i in group_tab.items] == [f"TSE-{grp.number}"] and group_tab.cards.payment_pending is None
+    assert flights.items[0].amount is not None and not hasattr(flights.items[0], "supplier_cost")
+    # Staff without Finance: only their own entries, as on the dashboard.
+    own = listing(OTHER_STAFF, product="flight")
+    assert own.items == [] and own.cards.payment_pending == 0
+    # Other cards: an entry is counted as the dashboard counts it; the card filter lists exactly what a card counts.
+    assert flights.cards.all_bookings == 2 and flights.cards.unpaid == 1
+    assert listing(FINANCE_VIEWER, product="flight", card="unpaid").total == flights.cards.unpaid
