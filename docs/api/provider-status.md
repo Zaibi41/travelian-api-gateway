@@ -2,11 +2,11 @@
 
 ## Status
 
-`supplier_settings.status` is `testing` or `live` (migration `0062_supplier_status`). It is separate from `environment`, which
+`supplier_settings.status` is `testing` or `live` (migration `0063_supplier_status`). It is separate from `environment`, which
 says whether the supplier's own credentials are for its test or live system.
 
 - Kyte, Hitit and Al Ayyan start as Testing. Every other provider, and any supplier with no stored row, is live. The built-in list
-  is `DEFAULT_TESTING` in `app/services/suppliers.py`; migration 0062 also marks an existing row of those three as testing.
+  is `DEFAULT_TESTING` in `app/services/suppliers.py`; migration 0063 also marks an existing row of those three as testing.
 - Super Admin changes it with `PATCH /v1/admin/suppliers/{code}` `{"status": "testing" | "live"}` (not for payment gateways).
   `GET /v1/admin/suppliers` returns `status` on every row. The change is audited like any other supplier change
   (`supplier_changed`, before/after hold the status) and takes effect at once; the website's cached results are dropped.

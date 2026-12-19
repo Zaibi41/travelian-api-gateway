@@ -178,7 +178,7 @@ def test_the_emails_name_the_supplier_and_go_through_the_staff_email(monkeypatch
     assert sent[1][0] == f"API working again: {name}" and "PKT" in sent[1][1]
 
 
-# ---------- Testing / Live status (issue 377, migration 0062) ----------
+# ---------- Testing / Live status (issue 377, migration 0063) ----------
 
 def test_status_starts_by_the_built_in_list_and_is_changed_audited_and_used_at_once(admin):
     http, connection = admin
@@ -216,12 +216,12 @@ def test_reordering_keeps_the_status_of_a_supplier_without_a_row(admin):
     assert (by_code(answer)["kyte"]["status"], by_code(answer)["southair"]["status"]) == ("testing", "live")
 
 
-def test_migration_0062_adds_the_status_and_keeps_existing_rows_testing_where_needed(database):
+def test_migration_0063_adds_the_status_and_keeps_existing_rows_testing_where_needed(database):
     import sqlalchemy as sa
     from alembic import command
 
     connection, _, config = database
-    command.downgrade(config, "0061_quotation_booking")
+    command.downgrade(config, "0062_agency_website")
     assert "status" not in {c["name"] for c in sa.inspect(connection).get_columns("supplier_settings")}
     connection.execute(text("INSERT INTO supplier_settings (code, enabled) VALUES ('kyte', false), ('southair', false), ('al_ayyan', true)"))
     command.upgrade(config, "head")
@@ -230,6 +230,6 @@ def test_migration_0062_adds_the_status_and_keeps_existing_rows_testing_where_ne
     assert connection.scalar(text("SELECT enabled FROM supplier_settings WHERE code='kyte'")) is False  # nothing else changed
     with pytest.raises(sa.exc.IntegrityError), connection.begin_nested():
         connection.execute(text("UPDATE supplier_settings SET status='beta'"))
-    command.downgrade(config, "0061_quotation_booking")
+    command.downgrade(config, "0062_agency_website")
     assert "status" not in {c["name"] for c in sa.inspect(connection).get_columns("supplier_settings")}
     command.upgrade(config, "head")

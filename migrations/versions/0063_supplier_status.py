@@ -8,8 +8,8 @@ every other provider, and any supplier with no row, is live. No rows are added: 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0062_supplier_status"
-down_revision = "0061_quotation_booking"
+revision = "0063_supplier_status"
+down_revision = "0062_agency_website"
 branch_labels = None
 depends_on = None
 
