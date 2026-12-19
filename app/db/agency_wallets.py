@@ -107,6 +107,15 @@ def statement(agency_id: str) -> tuple[Wallet, list[Entry]]:
 
 def add_entry(actor: finance.Actor, agency_id: str, *, kind: str, amount_minor: int, reference: str | None, reason: str | None,
               occurred_at: datetime, account_id: str | None) -> Wallet:
+    with agencies.application_engine().begin() as connection:
+        return add_entry_in(connection, actor, agency_id, kind=kind, amount_minor=amount_minor, reference=reference, reason=reason,
+                            occurred_at=occurred_at, account_id=account_id)
+
+
+def add_entry_in(connection, actor: finance.Actor, agency_id: str, *, kind: str, amount_minor: int, reference: str | None,
+                 reason: str | None, occurred_at: datetime, account_id: str | None, entry_id: str | None = None) -> Wallet:
+    """add_entry inside the caller's transaction (an approved agency deposit credits the wallet in the same transaction that
+    marks the deposit approved, gateway#381). `entry_id` lets the caller link the entry it is creating."""
     reference, reason = (reference or "").strip() or None, (reason or "").strip() or None
     if kind not in KINDS:
         raise Refused(422, "Choose deposit or adjustment.", "invalid_kind")
@@ -118,24 +127,23 @@ def add_entry(actor: finance.Actor, agency_id: str, *, kind: str, amount_minor: 
         raise Refused(422, "Enter the correction (+ or -) and why.", "reason_required")
     if occurred_at.tzinfo is None or occurred_at > datetime.now(timezone.utc):
         raise Refused(422, "Enter when it happened (not in the future).", "invalid_time")
-    with agencies.application_engine().begin() as connection:
-        _require(connection)
-        connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
-        before = wallet(connection, agency_id)
-        if account_id and not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :id"), {"id": account_id}):
-            raise Refused(422, "Choose the account from the list.", "unknown_account")
-        if before.balance_minor + amount_minor < 0:
-            raise Refused(409, f"That would take {before.agency_name}'s wallet below zero. Nothing was saved.", "negative_balance")
-        entry_id = str(uuid.uuid4())
-        connection.execute(text(
-            "INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reference, reason, account_id, occurred_at, created_by_user_id)"
-            " VALUES (:id, :a, :k, :m, :ref, :why, :acc, :at, :u)"),
-            {"id": entry_id, "a": agency_id, "k": kind, "m": amount_minor, "ref": reference, "why": reason, "acc": account_id,
-             "at": occurred_at, "u": actor.user_id})
-        finance.audit(connection, actor, f"agency_wallet_{kind}", "agency_wallet", agency_id,
-                      before={"balance_minor": before.balance_minor}, after={"amount_minor": amount_minor, "reference": reference},
-                      reason=reason)
-        return wallet(connection, agency_id)
+    _require(connection)
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
+    before = wallet(connection, agency_id)
+    if account_id and not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :id"), {"id": account_id}):
+        raise Refused(422, "Choose the account from the list.", "unknown_account")
+    if before.balance_minor + amount_minor < 0:
+        raise Refused(409, f"That would take {before.agency_name}'s wallet below zero. Nothing was saved.", "negative_balance")
+    entry_id = entry_id or str(uuid.uuid4())
+    connection.execute(text(
+        "INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reference, reason, account_id, occurred_at, created_by_user_id)"
+        " VALUES (:id, :a, :k, :m, :ref, :why, :acc, :at, :u)"),
+        {"id": entry_id, "a": agency_id, "k": kind, "m": amount_minor, "ref": reference, "why": reason, "acc": account_id,
+         "at": occurred_at, "u": actor.user_id})
+    finance.audit(connection, actor, f"agency_wallet_{kind}", "agency_wallet", agency_id,
+                  before={"balance_minor": before.balance_minor}, after={"amount_minor": amount_minor, "reference": reference},
+                  reason=reason)
+    return wallet(connection, agency_id)
 
 
 def set_low(actor: finance.Actor, agency_id: str, low_minor: int | None) -> Wallet:

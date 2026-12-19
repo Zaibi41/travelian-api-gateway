@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.field_visibility import (FINANCE, FULL_ACCESS_ROLES, RECORD_PAYMENTS, BackOfficeUser, require_back_office, require_finance,
                                        require_finance_accounts, require_super_admin)
-from app.db import agency_wallets as wallets, expenses as expense_store, finance as store, finance_ops as ops, supplier_ledger as ledger
+from app.db import agency_deposits as deposit_store, agency_wallets as wallets, expenses as expense_store, finance as store, finance_ops as ops, supplier_ledger as ledger
 from app.schemas.booking_common import BookingMoney
 from app.services import expense_receipt, ticket_pdf
 from app.services.payment_proof import ProofError
@@ -1123,6 +1123,7 @@ class AgencyWalletList(BaseModel):
     wallets: list[AgencyWalletView]
     total_balance: BookingMoney = Field(description="Money Travelian holds for agencies (wallet liability).")
     low_count: int
+    pending_deposits: int | None = Field(None, description="Agency deposits waiting for Finance (the Wallets KPI). Left out when it can't be counted.")
 
 
 def _agency_wallet_view(w: wallets.Wallet) -> AgencyWalletView:
@@ -1135,8 +1136,12 @@ def _agency_wallet_view(w: wallets.Wallet) -> AgencyWalletView:
 async def agency_wallets(viewer: Annotated[BackOfficeUser, Depends(require_finance)]) -> AgencyWalletList:
     """Every B2B agency's prepaid wallet (D3: agencies only; B2C customers have none)."""
     items = await _call(wallets.wallets)
+    try:
+        pending = await _call(deposit_store.pending_count)
+    except HTTPException:
+        pending = None
     return AgencyWalletList(wallets=[_agency_wallet_view(w) for w in items], total_balance=money(sum(w.balance_minor for w in items)),  # type: ignore[arg-type]
-                            low_count=sum(1 for w in items if w.low))
+                            low_count=sum(1 for w in items if w.low), pending_deposits=pending)
 
 
 class AgencyWalletEntryView(BaseModel):

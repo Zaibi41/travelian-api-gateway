@@ -10,7 +10,9 @@ from app.api.routes.agency_bookings import router as agency_bookings_router
 from app.api.routes.agency_logo import router as agency_logo_router
 from app.api.routes.agency_reports import router as agency_reports_router
 from app.api.routes.agency_staff import router as agency_staff_router
+from app.api.routes.agency_deposits import router as agency_deposits_router
 from app.api.routes.agency_wallet import router as agency_wallet_router
+from app.api.routes.admin_deposits import router as admin_deposits_router
 from app.api.routes.admin_notifications import router as admin_notifications_router
 from app.api.routes.admin_uploads import router as admin_uploads_router
 from app.api.routes.admin_users import router as admin_users_router
@@ -82,6 +84,7 @@ router.include_router(agency_dashboard_router)
 router.include_router(agency_bookings_router)
 router.include_router(agency_logo_router)
 router.include_router(agency_wallet_router)
+router.include_router(agency_deposits_router)
 router.include_router(agency_staff_router)
 router.include_router(agency_reports_router)
 
@@ -98,6 +101,7 @@ router.include_router(payment_accounts_router)
 router.include_router(finance_payment_accounts_router)
 router.include_router(finance_router)
 router.include_router(finance_ops_router)
+router.include_router(admin_deposits_router)
 router.include_router(finance_ops_booking_router)
 router.include_router(public_payments_router)
 router.include_router(saved_people_booking_router)
