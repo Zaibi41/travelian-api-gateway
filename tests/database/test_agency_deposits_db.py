@@ -1,4 +1,4 @@
-"""Agency deposits against PostgreSQL (frontend issue 381, migration 0062): submit, queue, approve, reject, over HTTP."""
+"""Agency deposits against PostgreSQL (frontend issue 381, migration 0064): submit, queue, approve, reject, over HTTP."""
 
 from datetime import date, timedelta
 

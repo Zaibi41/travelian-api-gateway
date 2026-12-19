@@ -1,6 +1,6 @@
 # Agency deposits (frontend issue 381, phase 1: manual bank transfer)
 
-An agency sends a bank-transfer receipt; Finance approves it; approval credits the agency wallet. Migration `0062_agency_deposits`.
+An agency sends a bank-transfer receipt; Finance approves it; approval credits the agency wallet. Migration `0064_agency_deposits`.
 Money is integer paisa (Rs). Wallets exist for B2B agencies only: B2C customers get 403 on every route here.
 
 ## Agency routes (agency owner and agency staff, their own agency only; the agency comes from the token)

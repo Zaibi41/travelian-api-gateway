@@ -10,8 +10,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0062_agency_deposits"
-down_revision = "0061_quotation_booking"
+revision = "0064_agency_deposits"
+down_revision = "0063_supplier_status"
 branch_labels = None
 depends_on = None
 
