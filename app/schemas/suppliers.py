@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Product = Literal["flights", "groups", "hotels", "payments"]
 Environment = Literal["live", "test"]
+Status = Literal["testing", "live"]
 
 
 class SupplierRow(BaseModel):
@@ -16,7 +17,9 @@ class SupplierRow(BaseModel):
     configured: bool = Field(description="Its address and credentials are on the server.")
     enabled: bool
     priority: int = Field(description="Place among the suppliers of its product, from 1.")
-    environment: Environment
+    environment: Environment = Field(description="Which system its credentials are for (the supplier's own test or live system).")
+    status: Status = Field(description="Testing: searched and shown to Super Admin and Admin only (labelled Testing). Live: everyone. "
+                                       "Not the same as environment.")
     health: Literal["ok", "failing", "unknown", "not_set_up"] = Field(description="From its last answer in real use.")
     checked_at: datetime | None = None
     last_ok_at: datetime | None = None
@@ -36,6 +39,7 @@ class SupplierChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool | None = None
     environment: Environment | None = None
+    status: Status | None = Field(None, description="testing or live. Not for payment gateways.")
     public_label: str | None = Field(None, max_length=60)
     category: str | None = Field(None, max_length=60)
 

@@ -7121,6 +7121,18 @@
             ],
             "description": "Taxes and fees for every traveler searched: total_price less base_total. Sent with base_total."
           },
+          "testing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this fare comes from a provider that is still Testing. Only sent to Super Admin and Admin (who may see supplier names); never to agencies or the website.",
+            "title": "Testing"
+          },
           "time_limit": {
             "anyOf": [
               {
@@ -11027,6 +11039,18 @@
             ],
             "description": "Only with the cost and margin permission."
           },
+          "testing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this fare's supplier is still Testing. Only sent to Super Admin and Admin (with supplier names); never to agencies or the website.",
+            "title": "Testing"
+          },
           "ticket_type": {
             "anyOf": [
               {
@@ -13051,6 +13075,18 @@
               }
             ],
             "description": "total_price less base_total. Sent with base_total."
+          },
+          "testing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this fare comes from a provider that is still Testing. Only sent to Super Admin and Admin; never to agencies or the website.",
+            "title": "Testing"
           },
           "total_price": {
             "anyOf": [
@@ -15387,6 +15423,18 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "testing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this provider is still Testing (only Super Admin and Admin get it).",
+            "title": "Testing"
           }
         },
         "required": [
@@ -22372,6 +22420,22 @@
               }
             ],
             "title": "Public Label"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "testing",
+                  "live"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "testing or live. Not for payment gateways.",
+            "title": "Status"
           }
         },
         "title": "SupplierChange",
@@ -22854,6 +22918,7 @@
             "type": "boolean"
           },
           "environment": {
+            "description": "Which system its credentials are for (the supplier's own test or live system).",
             "enum": [
               "live",
               "test"
@@ -22941,6 +23006,15 @@
             "description": "Where the credentials are kept. A name only, never a value.",
             "title": "Secret",
             "type": "string"
+          },
+          "status": {
+            "description": "Testing: searched and shown to Super Admin and Admin only (labelled Testing). Live: everyone. Not the same as environment.",
+            "enum": [
+              "testing",
+              "live"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
@@ -22951,6 +23025,7 @@
           "enabled",
           "priority",
           "environment",
+          "status",
           "health",
           "secret"
         ],
@@ -41015,7 +41090,7 @@
     },
     "/v1/admin/suppliers/{code}": {
       "patch": {
-        "description": "On/off, environment, and a group supplier's public label and category. Off takes it out of new searches (a payment\ngateway: out of checkout); existing bookings keep working.",
+        "description": "On/off, environment, Testing/Live status, and a group supplier's public label and category. Off takes it out of new searches (a payment\ngateway: out of checkout); existing bookings keep working.",
         "operationId": "change_supplier_v1_admin_suppliers__code__patch",
         "parameters": [
           {

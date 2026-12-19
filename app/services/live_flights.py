@@ -942,7 +942,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
                             channel=pricing_rules.channel_for(viewer.role))
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
-    on = {code: stored.get(code, {}).get("enabled", True) for code in ("southair", "sooperfare", KYTE, HITIT)}
+    # Issue 377: a Testing provider (Kyte, Hitit by default) is searched for Super Admin and Admin only.
+    on = {code: stored.get(code, {}).get("enabled", True) and suppliers.visible_to(code, viewer) for code in ("southair", "sooperfare", KYTE, HITIT)}
     multi_city = request.multi_city
     use_southair = on["southair"] and not multi_city  # Southair has no multi-city search
     use_sooperfare = on["sooperfare"] and (sooperfare.configured() or sooperfare_factory is not None)
@@ -1021,28 +1022,37 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
         ky = outcomes[KYTE]
         if isinstance(ky, BaseException):
             logger.warning("Kyte search failed", extra={"error_code": getattr(ky, "error_code", type(ky).__name__)})
-            providers.append(ProviderStatus(name=kyte.NAME, status="failed"))
+            providers.append(ProviderStatus(name=kyte.NAME, status="failed", testing=suppliers.marked_testing(KYTE, viewer) or None))
         else:
             ky_flights, transaction_id = ky
             _add_kyte(session, ky_flights, transaction_id, viewer, flights_by_direction)
-            providers.append(ProviderStatus(name=kyte.NAME, status="responded"))
+            providers.append(ProviderStatus(name=kyte.NAME, status="responded", testing=suppliers.marked_testing(KYTE, viewer) or None))
             ranked(KYTE)
     if use_hitit:
         ht = outcomes[HITIT]
         if isinstance(ht, BaseException):
             logger.warning("Hitit search failed", extra={"error_code": getattr(ht, "error_code", type(ht).__name__)})
-            providers.append(ProviderStatus(name=hitit.NAME, status="failed"))
+            providers.append(ProviderStatus(name=hitit.NAME, status="failed", testing=suppliers.marked_testing(HITIT, viewer) or None))
         else:
             ht_flights, response_id = ht
             _add_hitit(session, ht_flights, response_id, viewer, flights_by_direction)
-            providers.append(ProviderStatus(name=hitit.NAME, status="responded"))
+            providers.append(ProviderStatus(name=hitit.NAME, status="responded", testing=suppliers.marked_testing(HITIT, viewer) or None))
             ranked(HITIT)
 
+    if suppliers.pkr_only(viewer):
+        _keep_pkr_only(session, flights_by_direction, itineraries)
     for _, flight_view in (item for items in flights_by_direction.values() for item in items):
         for fare_view in flight_view.fares:
             ref = session.fares.get(fare_view.id)
             if ref is not None and restricted_airlines.segment_restricted(ref.segment):
                 fare_view.booking_mode = "request"
+            if ref is not None and suppliers.marked_testing(ref.provider, viewer):
+                fare_view.testing = True
+    for itinerary in itineraries:
+        for fare in itinerary.fares:
+            ref = session.fares.get(fare.fare_ids[0]) if fare.fare_ids else None
+            if ref is not None and suppliers.marked_testing(ref.provider, viewer):
+                fare.testing = True
     if not any(flights_by_direction.values()) and not itineraries and not any(p.status == "responded" for p in providers):
         return _unavailable(session, expires_at, providers, viewer)
     journeys = []
@@ -1059,6 +1069,50 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     if viewer.visibility.supplier_names:
         view.providers = providers
     return view
+
+
+def _ref_currency(ref: FareRef | None, *money: FlightMoney | None) -> str | None:
+    """The currency a fare is priced in: its shown price, else what the supplier sent. None when unknown."""
+    for amount in money:
+        if amount is not None:
+            return amount.currency
+    if ref is None:
+        return None
+    for own in (ref.ky, ref.ht):
+        if own is not None:
+            return own.currency
+    return ref.adult_total.currency if ref.adult_total and ref.adult_total.currency else None
+
+
+def _keep_pkr_only(session: SearchSession, flights_by_direction: dict, itineraries: list) -> None:
+    """Issue 377: agencies and the website see fares priced in PKR only. A fare in another currency is dropped (no
+    conversion), with its flight when nothing is left, and can't be priced or booked later from this search."""
+    def allowed(fare_id: str, *money: FlightMoney | None) -> bool:
+        return suppliers.currency_allowed(_ref_currency(session.fares.get(fare_id), *money), "agency_owner")
+
+    for direction, items in flights_by_direction.items():
+        kept = []
+        for key, flight in items:
+            flight.fares = [fare for fare in flight.fares if allowed(fare.id, fare.total_price, fare.selling_price)]
+            if flight.fares:
+                kept.append((key, flight))
+        flights_by_direction[direction] = kept
+    for itinerary in itineraries:
+        itinerary.fares = [f for f in itinerary.fares if all(allowed(i, f.total_price, f.selling_price) for i in f.fare_ids)]
+    itineraries[:] = [itinerary for itinerary in itineraries if itinerary.fares]
+    shown = {fare.id for items in flights_by_direction.values() for _, flight in items for fare in flight.fares}
+    shown |= {i for itinerary in itineraries for fare in itinerary.fares for i in fare.fare_ids}
+    for fare_id in [fare_id for fare_id in session.fares if fare_id not in shown]:
+        del session.fares[fare_id]
+
+
+FARE_GONE = "That fare isn't available any more. Search again."
+
+
+def _sellable_to(viewer: BackOfficeUser, provider: str, *currencies: str | None) -> bool:
+    """Issue 377: whether this viewer may price or book a fare of this provider and currency (Testing provider: Super Admin
+    and Admin only; agencies and the website: PKR only). Used at reprice, hold and request, so an old link can't get around it."""
+    return suppliers.visible_to(provider, viewer) and all(suppliers.currency_allowed(currency, viewer) for currency in currencies)
 
 
 def _unavailable(session: SearchSession, expires_at: datetime, providers: list[ProviderStatus], viewer: BackOfficeUser) -> FlightSearchView:
@@ -1420,6 +1474,9 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
     if session is None:
         raise RepriceError(404, "This search has expired. Search again.", code="search_expired")
     wanted = _selected_refs(session, fare_ids)
+    await suppliers.current()
+    if not _sellable_to(viewer, wanted[0].provider, *(_ref_currency(ref) for ref in wanted)):
+        raise RepriceError(404, FARE_GONE, code="fare_gone")  # Testing provider or non-PKR fare for an agency or the website
     restricted = any(restricted_airlines.segment_restricted(ref.segment) for ref in wanted)
     provider, context, fee = wanted[0].provider, None, 0
     try:
@@ -1439,6 +1496,8 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
     except (SouthairError, sooperfare.SooperfareError, kyte.KyteError, hitit.HititError) as error:
         logger.warning("Reprice failed", extra={"error_code": error.error_code, "provider": provider})
         raise RepriceError(502, "The flight supplier couldn't reprice this fare. Try again.") from None
+    if not _sellable_to(viewer, provider, currency):
+        raise RepriceError(404, FARE_GONE, code="fare_gone")
     passengers = []
     adjust = pricing_rules.for_fares(wanted, currency)  # the rules as shown on the search, one per fare (direction)
     base_each = dict((context or {}).get("base_each") or {})  # the supplier's base fare per passenger, when it sends one

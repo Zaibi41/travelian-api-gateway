@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from uuid import NAMESPACE_URL, uuid5
 
+from app.core.config import settings
 from app.schemas.group_ticketing import GroupInventory, GroupTicket
 from app.services import suppliers
 from app.services.vendor_fanout import gather_vendor_calls
@@ -107,10 +108,38 @@ def staff_only_vendors() -> set[str]:
     return {al_ayyan.NAME} if al_ayyan.staff_only() else set()
 
 
+def ticket_currency(ticket) -> str:
+    return (getattr(ticket, "currency", None) or settings.group_ticketing_default_currency).strip().upper()
+
+
+def ticket_hidden_for(ticket, viewer) -> bool:
+    """Whether this viewer may not be served this group fare: a supplier only staff may see for now, a Testing supplier
+    (Super Admin and Admin only) or, for agencies and the website, a fare priced in a currency other than PKR (issue 377).
+    `viewer` is a user or a role name; None is the strictest (agency machine integrations)."""
+    from app.core.field_visibility import BACK_OFFICE_ROLES
+
+    role = viewer if isinstance(viewer, str) or viewer is None else getattr(viewer, "role", None)
+    if role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+        return True
+    return not suppliers.visible_to(ticket.vendor, role) or not suppliers.currency_allowed(ticket_currency(ticket), role)
+
+
+def for_viewer(groups: list[GroupInventory], viewer=None) -> list[GroupInventory]:
+    """What this viewer may see: whole groups of a hidden supplier go, and single fares in another currency go (a group with
+    none left goes too). viewer None: the website / agency machines (the strictest)."""
+    shown = []
+    for group in groups:
+        tickets = [ticket for ticket in group.tickets if not ticket_hidden_for(ticket, viewer)]
+        if tickets:
+            shown.append(group if len(tickets) == len(group.tickets) else group.model_copy(update={"tickets": tickets}))
+        elif not group.tickets and not ticket_hidden_for(group, viewer):  # an empty group is kept as it was
+            shown.append(group)
+    return shown
+
+
 def for_customers(groups: list[GroupInventory]) -> list[GroupInventory]:
     """What the website and agencies may see."""
-    hidden = staff_only_vendors()
-    return [group for group in groups if group.vendor not in hidden]
+    return for_viewer(groups, None)
 
 
 def filter_group_inventory(

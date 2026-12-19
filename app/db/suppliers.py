@@ -12,13 +12,20 @@ from app.db import agencies
 from app.db.finance import Actor, audit
 
 _LOCK = "SELECT pg_advisory_xact_lock(73411946)"
-_FIELDS = ("enabled", "priority", "environment", "public_label", "category")
-_DEFAULTS = {"enabled": True, "priority": None, "environment": None, "public_label": None, "category": None}
+_FIELDS = ("enabled", "priority", "environment", "public_label", "category", "status")
+_COLUMNS = "enabled, priority, environment, public_label, category, status"
+
+
+def _defaults(code: str) -> dict:
+    from app.services import suppliers as service
+
+    return {"enabled": True, "priority": None, "environment": None, "public_label": None, "category": None,
+            "status": service.default_status(code)}
 
 
 def stored() -> dict[str, dict]:
     with agencies.application_engine().begin() as connection:
-        rows = connection.execute(text("SELECT code, enabled, priority, environment, public_label, category FROM supplier_settings")).mappings().all()
+        rows = connection.execute(text("SELECT code, " + _COLUMNS + " FROM supplier_settings")).mappings().all()
     return {row["code"]: dict(row) for row in rows}
 
 
@@ -64,16 +71,16 @@ def save_health(code: str, ok: bool, error_code: str | None, now: datetime, aler
 
 def _upsert(connection, viewer, code: str, values: dict) -> None:
     connection.execute(text(
-        "INSERT INTO supplier_settings (code, enabled, priority, environment, public_label, category, updated_by_user_id)"
-        " VALUES (:code, :enabled, :priority, :environment, :public_label, :category, :actor)"
+        "INSERT INTO supplier_settings (code, enabled, priority, environment, public_label, category, status, updated_by_user_id)"
+        " VALUES (:code, :enabled, :priority, :environment, :public_label, :category, :status, :actor)"
         " ON CONFLICT (code) DO UPDATE SET enabled=:enabled, priority=:priority, environment=:environment, public_label=:public_label,"
-        " category=:category, updated_by_user_id=:actor, updated_at=clock_timestamp()"), {**values, "code": code, "actor": viewer.user_id})
+        " category=:category, status=:status, updated_by_user_id=:actor, updated_at=clock_timestamp()"), {**values, "code": code, "actor": viewer.user_id})
 
 
 def _current(connection, code: str) -> dict:
-    row = connection.execute(text("SELECT enabled, priority, environment, public_label, category FROM supplier_settings WHERE code=:c"),
+    row = connection.execute(text("SELECT " + _COLUMNS + " FROM supplier_settings WHERE code=:c"),
                              {"c": code}).mappings().one_or_none()
-    return dict(row) if row else dict(_DEFAULTS)
+    return dict(row) if row else _defaults(code)
 
 
 def change(viewer, code: str, values: dict) -> None:
@@ -97,13 +104,13 @@ def reorder(viewer, codes: list[str], expected: list[str]) -> None:
     with agencies.application_engine().begin() as connection:
         connection.execute(text(_LOCK))
         rows = {r["code"]: dict(r) for r in connection.execute(text(
-            "SELECT code, enabled, priority, environment, public_label, category FROM supplier_settings")).mappings()}
+            "SELECT code, " + _COLUMNS + " FROM supplier_settings")).mappings()}
         before = sorted(codes, key=lambda code: service.rank(code, rows))
         if before != expected:
             raise HTTPException(409, "The order changed meanwhile. Reload and try again.")
         if before == codes:
             return
         for place, code in enumerate(codes, start=1):
-            _upsert(connection, viewer, code, {**{k: rows.get(code, _DEFAULTS)[k] for k in _FIELDS}, "priority": place})
+            _upsert(connection, viewer, code, {**{k: rows.get(code, _defaults(code))[k] for k in _FIELDS}, "priority": place})
         audit(connection, Actor(viewer.user_id, viewer.role), "supplier_order_changed", "supplier", service.BY_CODE[codes[0]].product,
               before={"order": before}, after={"order": codes})

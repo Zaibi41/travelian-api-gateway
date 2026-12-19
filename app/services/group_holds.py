@@ -46,10 +46,10 @@ from app.schemas.group_holds import (
 )
 from app.schemas.group_ticketing import GroupInventory, GroupSource, GroupTicket
 from app.schemas.live_flights import HoldContact, HoldPassenger
-from app.services import duplicate_bookings, flight_holds, group_terms, notifications, pricing
+from app.services import duplicate_bookings, flight_holds, group_terms, notifications, pricing, suppliers
 from app.services.flight_pricing_rules import channel_for
 from app.services.group_ticketing_status import ticketing_status
-from app.services.group_ticketing import TicketNotFound, find_ticket, sector_codes, staff_only_vendors, stock_label
+from app.services.group_ticketing import TicketNotFound, find_ticket, sector_codes, stock_label, ticket_hidden_for
 from app.services import baggage as bags
 from app.services.group_ticketing_view import GroupLegView, GroupMoney, _departure_time, group_baggage, selling_price, supplier_cost, type_costs
 from app.services.live_flights import money_text
@@ -659,7 +659,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         raise GroupHoldError(error.status if error.status != 404 else 409,
                              "This group fare is no longer available. Search again." if error.status != 503
                              else "Group fares can't be checked right now. Nothing was held.", "fare_gone") from None
-    if viewer.role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+    await suppliers.current()
+    if ticket_hidden_for(ticket, viewer):
         raise GroupHoldError(409, "This group fare is no longer available. Search again.", "fare_gone")
     provider = provider_for(ticket.vendor)
     if provider is None and not request_only:

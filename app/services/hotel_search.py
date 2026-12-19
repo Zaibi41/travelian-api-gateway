@@ -345,8 +345,14 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
             rate_views = []
             for ref in refs:
                 rate_id = secrets.token_urlsafe(12)
+                rate_view = _rate_view(rate_id, ref, viewer)
+                if not suppliers.currency_allowed(rate_view.total.currency, viewer):
+                    continue  # issue 377: agencies and the website see Rs rates only (after the USD to Rs conversion)
                 session.rates[rate_id] = ref
-                rate_views.append(_rate_view(rate_id, ref, viewer))
+                rate_views.append(rate_view)
+            if not rate_views:
+                session.hotels.pop(hotel_id, None)
+                continue
             hotel_view = HotelView(
                 id=hotel_id, name=info.name, star_rating=info.star_rating, city=info.city,
                 country_code=info.country_code, address=info.address, images=list(info.images), rates=rate_views,

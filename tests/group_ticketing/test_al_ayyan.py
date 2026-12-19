@@ -14,7 +14,7 @@ from app.core.field_visibility import ALL, NONE
 from app.services.group_ticketing import get_group_inventory_vendors, group_ticket_id
 from app.services.group_ticketing_view import inventory_view
 from app.schemas.live_flights import HoldContact, HoldPassenger
-from app.services import group_holds, group_ticketing, public_booking
+from app.services import group_holds, group_ticketing, public_booking, suppliers
 from app.services.group_holds import SupplierRefused
 from app.vendors.group_ticketing.al_ayyan import holds, inventory
 
@@ -175,7 +175,8 @@ def test_registered_only_when_configured():
     (False, True, False),
 ])
 def test_customers_see_it_only_once_opened(test_system, public, hidden):
-    with patch.object(settings, "al_ayyan_test_system", test_system), patch.object(settings, "al_ayyan_public_enabled", public):
+    with patch.object(settings, "al_ayyan_test_system", test_system), patch.object(settings, "al_ayyan_public_enabled", public), \
+         patch.dict(suppliers._settings, {"al_ayyan": {"status": "live"}}):  # issue 377: Testing hides it from customers on its own
         groups = inventory.normalize([group()])
         assert (group_ticketing.for_customers(groups) == []) is hidden
 
