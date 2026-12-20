@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # Our Dhillu & Sahi hold time: hold time + this many minutes. agent-booking-detail has no expiry field (checked on
     # booking 33697, 14 Nov 2026), so this is an estimate; other suppliers keep GROUP_HOLD_MINUTES.
     dhillu_sahi_hold_default_minutes: int = Field(45, ge=1, le=1440)
+    # Skypass holds: also create the booking on hold at Skypass (submit-booking), use Skypass's hold time and release
+    # with cancel-booking. Off: a Skypass hold only holds seats (hold-available-seats / release-seats).
+    skypass_submit_booking_enabled: bool = False
     # Al Haider (Group Ticketing): a permanent access token sent as a Bearer header (no login call).
     al_haider_base_url: str | None = None
     al_haider_access_token: SecretStr | None = None

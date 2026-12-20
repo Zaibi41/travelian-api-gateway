@@ -7,13 +7,21 @@ Documented requests (Skypass Postman collection, docs/api/group-holds.md):
     -> {"status": "success", "message": "Ticket on hold free now."}
 - GET  /ticket/{id}            -> tickets.open_adult_price (per adult), tickets.airline_pnr
 The hold answer carries no hold id, expiry or price: the gateway keeps its own hold record
-(expiry = creation + GROUP_HOLD_MINUTES) and takes the price from the listing. Issuing
-(submit-booking) is not built: its effect on production is not documented.
-Hold and release change supplier state and are never retried here.
+(expiry = creation + GROUP_HOLD_MINUTES) and takes the price from the listing.
+With SKYPASS_SUBMIT_BOOKING_ENABLED the seat hold is followed by submit-booking, a booking on hold at
+Skypass (booking.py). Issuing is not built.
+
+supplier_ref: "ticket_id:slot" (seats held only; released with release-seats),
+"ticket_id:slot:B<booking_id>" (booking on hold at Skypass; released with cancel-booking) or
+"ticket_id:slot:?" (submit-booking sent but the booking not identified; released by hand).
+Hold, submit and release change supplier state; hold and submit are never retried.
 """
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -23,6 +31,7 @@ from app.core.config import settings
 from app.schemas.group_ticketing import GroupTicket
 from app.schemas.live_flights import HoldContact, HoldPassenger
 from app.services.group_ticketing_view import GroupMoney, supplier_cost
+from app.vendors.group_ticketing.skypass import booking
 from app.vendors.group_ticketing.skypass.inventory import SkypassError, _authenticate
 
 NAME = "skypass"
@@ -32,8 +41,24 @@ class SkypassRefused(Exception):
     """The supplier answered clearly that it did nothing."""
 
 
+class SkypassReleaseByHand(SkypassRefused):
+    """The booking can't be released through the API. final: the release is not tried again."""
+
+    final = True
+
+    def __init__(self, message: str, error_code: str):
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def booking_ref(seat_ref: str, booking_id: str | None) -> str:
+    """The supplier_ref once submit-booking was sent; booking_id None: not identified."""
+    return f"{seat_ref}:{'B' + booking_id if booking_id else '?'}"
+
+
 def _split_ref(supplier_ref: str) -> tuple[str, str]:
-    ticket_id, _, slot = supplier_ref.partition(":")
+    ticket_id, _, rest = supplier_ref.partition(":")
+    slot = rest.partition(":")[0]
     if not ticket_id or not slot:
         raise SkypassError("Skypass hold reference is incomplete", error_code="invalid_reference")
     return ticket_id, slot
@@ -44,6 +69,16 @@ class SkypassHoldProvider:
 
     supports_issue = False
     issue_unavailable_reason = "Issuing is not available for this provider yet"
+    #: Seconds between reads of the booking list after submit-booking.
+    read_delay = 1.0
+
+    @property
+    def submits_booking(self) -> bool:
+        return settings.skypass_submit_booking_enabled
+
+    def booking_check(self, passengers: list[HoldPassenger]) -> list[tuple[int, str]]:
+        """What submit-booking needs from every traveler and they lack: (index, field)."""
+        return booking.missing_fields(passengers)
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.base_url = (settings.skypass_endpoint or "").rstrip("/")
@@ -106,8 +141,62 @@ class SkypassHoldProvider:
             raise SkypassError("Skypass ticket detail has no usable adult price", error_code="invalid_response")
         return GroupMoney(amount_minor=int(amount * 100) * max(held.adults, 1), currency=settings.group_ticketing_default_currency)
 
+    async def submit(self, ticket_id: str, passengers: list[HoldPassenger], agent: booking.Agent,
+                     before_send: Callable[[], Awaitable[None]]) -> booking.Submitted:
+        """Create the booking on hold at Skypass for the seats just held, and find it in the booking list.
+        submit-booking is sent at most once, only after the list was read and before_send succeeded; anything raised
+        means it was not sent. Its answer is not relied on."""
+        async with self._client() as client:
+            token = await _authenticate(client, self.base_url)
+            before = {str(row.get("id")) for row in await booking.list_rows(client, self.base_url, token)}
+            fields = booking.submit_fields(ticket_id, passengers, agent)
+            await before_send()
+            sent_at = datetime.now(timezone.utc)
+            answer = await booking.post_submit(client, self.base_url, token, fields)
+            found = None
+            for attempt in range(3):
+                if attempt:
+                    await asyncio.sleep(self.read_delay)
+                try:
+                    rows = await booking.list_rows(client, self.base_url, token)
+                except SkypassError:
+                    continue
+                candidates = booking.new_rows(rows, before, ticket_id, passengers, sent_at - timedelta(minutes=5))
+                if candidates:
+                    found = booking.identify(candidates, passengers, read_at=datetime.now(timezone.utc))
+                    break
+        return booking.Submitted(found, answer, sent_at)
+
+    async def _cancel(self, booking_id: str) -> None:
+        """cancel-booking with the booking_id. Refused: released only if the list shows the booking Cancelled
+        (Skypass may have ended it first); otherwise it is released by hand, never tried with another id."""
+        async with self._client() as client:
+            token = await _authenticate(client, self.base_url)
+            try:
+                payload = await self._post_form(client, token, "cancel-booking", {"id": booking_id}, "cancellation")
+                refused = str(payload.get("status", "")).casefold() != "success"
+            except SkypassError as error:
+                if error.error_code not in {f"upstream_http_{code}" for code in (400, 403, 404, 405, 409, 410, 422)}:
+                    raise  # unclear: the expiry job tries again
+                refused = True
+            if not refused:
+                return
+            try:
+                rows = await booking.list_rows(client, self.base_url, token)
+            except SkypassError:
+                rows = []
+        if booking.is_cancelled(rows, booking_id):
+            return
+        raise SkypassReleaseByHand("Skypass refused the cancellation", "cancel_refused")
+
     async def release(self, held) -> None:
         ticket_id, slot = _split_ref(held.supplier_ref)
+        parts = held.supplier_ref.split(":", 2)
+        if len(parts) == 3:
+            if not parts[2].startswith("B"):
+                raise SkypassReleaseByHand("The Skypass booking was not identified", "release_manually")
+            await self._cancel(parts[2][1:])
+            return
         async with self._client() as client:
             token = await _authenticate(client, self.base_url)
             payload = await self._post_form(client, token, "release-seats", {"ticket_id": ticket_id, "open_seats_slot": slot}, "release")
