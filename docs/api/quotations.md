@@ -25,7 +25,10 @@ edit to change). The public share routes (`/v1/public/quotations/{token}`, `/pdf
 ## Sharing
 
 `GET /v1/quotations/{id}/share` -> `{ whatsapp_text, whatsapp_url, page_url, pdf_url }`. `page_url` is the website's public quotation
-page: `PUBLIC_SITE_URL` (an existing setting, default https://travelian.pk) + `/quotation/<share_token>`. The message text carries
+page: `PUBLIC_SITE_URL` (an existing setting, default https://travelian.pk) + `/quotation/<share_token>`. `image_text` (sent with the
+image) and the image print the same lines per flight: route, airline and flight number (when they fit one line), date, departure and
+arrival time, stops and the wait there (connections only), baggage; then the price. Neither says anything about validity (issue 423).
+`whatsapp_text` is `image_text` plus the PDF link. The message text carries
 the page link and the PDF link; `whatsapp_url` is the wa.me link for the same text; `pdf_url` stays as its own field.
 
 ## Group Ticketing fares

@@ -193,7 +193,7 @@ def _image(quotation: store.Quotation) -> Response:
 
 @router.get("/{quotation_id}/image", response_class=Response, responses={200: {"content": {"image/png": {}}}})
 async def quotation_image_file(quotation_id: QuotationId, viewer: BookingViewer):
-    """The quotation as one portrait PNG, made to be read on a phone (the same content as the PDF)."""
+    """The quotation as one portrait PNG, made to be read on a phone: the ticket details of the WhatsApp text."""
     return await run_in_threadpool(_image, await _mine(quotation_id, viewer))
 
 

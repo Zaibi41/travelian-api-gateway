@@ -421,6 +421,12 @@ def segment_views(segments) -> list[SegmentView]:
     return views
 
 
+def _layovers(segments) -> dict:
+    """{"layovers": minutes on the ground at each stop, in order} for a connection; nothing for a direct flight."""
+    gaps = [view.layover_minutes for view in segment_views(segments)[1:]]
+    return {"layovers": gaps} if gaps else {}
+
+
 def segment(direction: str, leg: normalize.Leg, flight: normalize.Flight, fare: normalize.Fare) -> dict:
     """One flight of a booking's itinerary, as the supplier described it. No passenger data."""
     return {
@@ -429,6 +435,7 @@ def segment(direction: str, leg: normalize.Leg, flight: normalize.Flight, fare: 
         "departure_local": flight.departure_local, "arrival_local": flight.arrival_local,
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.code, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": fare.meal,
+        **_layovers(flight.segments),
     }
 
 
@@ -544,6 +551,7 @@ def _sf_segment(direction: str, flight: sf_normalize.Flight, fare: sf_normalize.
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_layovers(flight.segments),
     }
 
 
@@ -818,6 +826,7 @@ def _ky_segment(flight: ky_normalize.Flight, fare: ky_normalize.Fare) -> dict:
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_layovers(flight.segments),
     }
 
 
@@ -905,6 +914,7 @@ def _ht_segment(flight: ht_normalize.Flight, fare: ht_normalize.Fare) -> dict:
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_layovers(flight.segments),
     }
 
 

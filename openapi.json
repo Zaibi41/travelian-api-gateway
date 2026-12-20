@@ -52258,7 +52258,7 @@
     },
     "/v1/quotations/{quotation_id}/image": {
       "get": {
-        "description": "The quotation as one portrait PNG, made to be read on a phone (the same content as the PDF).",
+        "description": "The quotation as one portrait PNG, made to be read on a phone: the ticket details of the WhatsApp text.",
         "operationId": "quotation_image_file_v1_quotations__quotation_id__image_get",
         "parameters": [
           {

@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import time
 import urllib.parse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
@@ -28,14 +28,14 @@ from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
 from app.schemas.quotations import (PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
                                     QuotationView, Revalidation, Travelers, Trip)
-from app.services import group_terms, itinerary_pdf, live_flights
+from app.services import baggage, group_terms, itinerary_pdf, live_flights
 from app.services.group_ticketing_view import Party
 
 MAX_VALIDITY = timedelta(days=30)
 DEFAULT_VALIDITY = timedelta(hours=24)
 #: What of a flight is kept: what the customer is shown. No provider, supplier name, cost or internal reference.
 _FLIGHT_KEYS = ("direction", "leg", "origin", "destination", "airline_code", "airline_name", "flight_number", "departure_local",
-                "arrival_local", "duration_minutes", "stops", "stop_cities", "fare_name", "baggage", "meal", "refundable")
+                "arrival_local", "duration_minutes", "stops", "stop_cities", "layovers", "fare_name", "baggage", "meal", "refundable")
 
 
 class QuotationError(Exception):
@@ -443,38 +443,108 @@ def _travelers_text(travelers: Travelers) -> str:
     return ", ".join(f"{count} {label if count == 1 else label + ('ren' if label == 'Child' else 's')}" for count, label in parts if count)
 
 
-def whatsapp_text(quotation: Quotation) -> str:
+# What the customer is told (issue 423): the image and the WhatsApp text print these same lines, so they never disagree.
+# Nothing about validity is among them.
+
+#: The airline and flight number are shown only when they fit on one line of the image: (points of room, font size).
+AIRLINE_LINE = (308, 12)
+
+
+def _day(value: str | None) -> tuple[date | None, str]:
+    """(date, "HH:MM") of a local time; the clock is empty when only the day is known."""
+    try:
+        moment = datetime.fromisoformat(value or "")
+    except ValueError:
+        return None, ""
+    return moment.date(), (f"{moment:%H:%M}" if "T" in value else "")
+
+
+def _span(minutes) -> str:
+    return f"{minutes // 60}h {minutes % 60:02d}m" if isinstance(minutes, int) and minutes > 0 else ""
+
+
+def _place(code: str) -> str:
+    return itinerary_pdf.city(code) or code
+
+
+def _airline_line(flight: dict) -> str:
+    """"Salam Air OV 522", or "" when it would not fit on one line."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    _, name, number = itinerary_pdf.airline_of(flight)
+    line = " ".join(part for part in (name, number) if part)
+    room, size = AIRLINE_LINE
+    return line if stringWidth(line, itinerary_pdf._fonts()[1], size) <= room else ""
+
+
+def _stops_line(flight: dict, group: bool) -> str:
+    """"1 stop via Sharjah, 8h 40m" (the wait at the stop); "" for a direct flight."""
+    cities = flight.get("stop_cities") or []
+    stops = flight.get("stops")
+    if stops is None:
+        if group and not cities:
+            return ""  # a group fare doesn't say: nothing is claimed
+        stops = len(cities)
+    if not stops:
+        return ""
+    head = f"{stops} stop{'' if stops == 1 else 's'}"
+    if not cities:
+        return head
+    waits = flight.get("layovers") or []
+    waits = [_span(wait) for wait in waits] if len(waits) == len(cities) else [""] * len(cities)
+    if len(cities) == 1:
+        return f"{head} via {_place(cities[0])}" + (f", {waits[0]}" if waits[0] else "")
+    return f"{head} via " + ", ".join(_place(city) + (f" ({wait})" if wait else "") for city, wait in zip(cities, waits))
+
+
+def flight_lines(flight: dict, group: bool) -> list[tuple[str, str]]:
+    """(kind, text) for one flight: route, airline, date, times, stops, baggage. A line with nothing to say is left out."""
+    origin, destination = (flight.get("origin") or "").upper(), (flight.get("destination") or "").upper()
+    leaves, departs = _day(flight.get("departure_local"))
+    lands, arrives = _day(flight.get("arrival_local"))
+    days = (lands - leaves).days if leaves and lands else 0
+    if arrives and days:
+        arrives += f" ({days:+d})"  # arrives days later: there is no arrival date line
+    bags = flight.get("baggage") or baggage.UNKNOWN  # already the short form: reading "7 kg" again would call it checked
+    lines = [("route", f"{_place(origin)} to {_place(destination)}"),
+             ("airline", _airline_line(flight)),
+             ("date", f"{leaves:%a}, {leaves.day} {leaves:%b %Y}" if leaves else ""),
+             ("times", " · ".join(part for part in (f"Departs {departs}" if departs else "", f"Arrives {arrives}" if arrives else "") if part)),
+             ("stops", _stops_line(flight, group)),
+             ("baggage", bags if bags.startswith("Baggage") else f"Baggage: {bags}")]
+    return [(kind, text) for kind, text in lines if text]
+
+
+def party_line(quotation: Quotation) -> str:
+    """Who and which cabin the price is for; "" for the usual one adult in economy."""
     trip, travelers = _trip(quotation)
-    lines = [f"Fare quotation from {quoted_by(quotation)}"]
-    if quotation.customer_name:
-        lines.append(f"For: {quotation.customer_name}")
-    lines.append("")
-    for flight in quotation.itinerary:
-        label = f"Flight {flight['leg']}" if flight.get("leg") else "Return" if flight.get("direction") == "return" else "Outbound"
-        origin, destination = flight["origin"], flight["destination"]
-        number = " ".join(part for part in (flight.get("airline_name"), flight.get("flight_number")) if part)
-        lines.append(f"{label}: {itinerary_pdf.city(origin) or origin} ({origin}) to {itinerary_pdf.city(destination) or destination} ({destination})")
-        departs = " ".join(itinerary_pdf._local(flight.get("departure_local"))).strip()
-        arrives = " ".join(itinerary_pdf._local(flight.get("arrival_local"))).strip()
-        lines.append("  " + " · ".join(part for part in (number, f"departs {departs}" if departs else "", f"arrives {arrives}" if arrives else "") if part))
-        extras = [value for value in (flight.get("fare_name"), f"Baggage {flight['baggage']}" if flight.get("baggage") else "") if value]
-        if extras:
-            lines.append("  " + " · ".join(extras))
-    if is_group(quotation):
-        lines += ["", group_terms.TERM]
-    lines += ["", f"Travelers: {_travelers_text(travelers)} ({trip.cabin.replace('_', ' ')})",
-              f"Total: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}",
-              f"Valid until: {itinerary_pdf.pkt(quotation.valid_until)}", "", f"View your quotation: {page_url(quotation)}", f"PDF: {pdf_url(quotation)}"]
-    return "\n".join(lines)
+    if (travelers.adults, travelers.children, travelers.infants) == (1, 0, 0) and trip.cabin == "economy":
+        return ""
+    return f"{_travelers_text(travelers)} · {trip.cabin.replace('_', ' ').capitalize()}"
+
+
+def price_line(quotation: Quotation) -> str:
+    return f"Price: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}"
 
 
 def image_text(quotation: Quotation) -> str:
-    """The short message sent with the image."""
-    trip, _ = _trip(quotation)
-    route = f"{itinerary_pdf.city(trip.origin) or trip.origin} to {itinerary_pdf.city(trip.destination) or trip.destination}"
-    return "\n".join([f"Fare quotation from {quoted_by(quotation)}: {route}",
-                      f"Total: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}",
-                      f"Valid until: {itinerary_pdf.pkt(quotation.valid_until)}", page_url(quotation)])
+    """The WhatsApp message sent with the image: the image's details and the link to the quotation."""
+    group = is_group(quotation)
+    lines = [f"Fare quotation from {quoted_by(quotation)}"]
+    if quotation.customer_name:
+        lines.append(f"For {quotation.customer_name}")
+    for flight in quotation.itinerary:
+        lines += ["", *(text for _, text in flight_lines(flight, group))]
+    lines += ["", *filter(None, (party_line(quotation), price_line(quotation)))]
+    if group:
+        lines += ["", group_terms.TERM]
+    lines += ["", f"View your quotation: {page_url(quotation)}"]
+    return "\n".join(lines)
+
+
+def whatsapp_text(quotation: Quotation) -> str:
+    """The message without an image: the same, and the PDF link."""
+    return f"{image_text(quotation)}\nPDF: {pdf_url(quotation)}"
 
 
 def _wa(text: str) -> str:
