@@ -40,7 +40,7 @@ def test_sent_once_with_the_signed_link(wired, monkeypatch):
     monkeypatch.setattr(ce, "ses_send", lambda to, email: (sent.append((to, email)), (True, "sent"))[1])
     assert ce.deliver("TRV-1", "booking_held") == (True, "sent")
     to, email = sent[0]
-    assert to == "ali@example.invalid" and "/my-bookings/view/tok123" in email.html and "Airblue PA401" in email.html
+    assert to == "ali@example.invalid" and "/my-bookings/view/tok123" in email.html and "Airblue · PA 401" in email.html
     assert "Southair" not in email.html and "SooperFare" not in email.html
     assert ce.deliver("TRV-1", "booking_held") == (False, "already sent") and len(sent) == 1
 

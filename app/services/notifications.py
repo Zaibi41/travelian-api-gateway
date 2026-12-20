@@ -92,6 +92,44 @@ def _send_email(subject: str, body: str, html: str | None = None) -> bool:
         return False
 
 
+#: The staff email's status badge per kind.
+_BADGES = {"hold_created": "Seats held", "bank_transfer_hold": "Seats held", "book_only_hold": "Seats held",
+           "booking_requested": "New request", "restricted_request": "New request", "paid_issuance_pending": "Paid",
+           "auto_issued": "Ticket issued", "auto_issue_failed": "Action needed", "paid_not_ticketed": "Action needed",
+           "payment_slip_uploaded": "Payment slip", "possible_double_booking": "Check", "supplier_price_higher": "Check",
+           "supplier_booking_unconfirmed": "Check"}
+#: The hold emails' heading and first line (travelian#422, the approved staff design).
+_HOLDS = ("hold_created", "bank_transfer_hold", "book_only_hold")
+
+
+def _staff_facts(reference: str) -> dict[str, Any]:
+    """What the staff email shows from the booking itself: flight, travel date, who booked, the provider's name (staff
+    only) and the fare. Empty when the booking can't be read: the email still goes with what the caller passed."""
+    from app.services import suppliers
+
+    try:
+        with agencies.application_engine().begin() as connection:
+            row = connection.execute(text(
+                "SELECT b.provider_id, b.itinerary, b.currency, b.total_minor, b.created_by_user_id, a.name AS agency_name"
+                " FROM bookings b LEFT JOIN agencies a ON a.id = COALESCE(b.agency_id, (SELECT x.agency_id FROM agency_cognito_assignments x"
+                " WHERE x.user_id = b.created_by_user_id LIMIT 1)) WHERE b.reference = :r"), {"r": reference}).mappings().one_or_none()
+        if row is None:
+            return {}
+        legs = [leg for leg in row["itinerary"] or [] if isinstance(leg, dict)]
+        day = str(legs[0].get("departure_local") or "")[:10] if legs else ""
+        return {
+            "route": " → ".join([legs[0].get("origin") or "?"] + [leg.get("destination") or "?" for leg in legs]) if legs else None,
+            "travel_date": f"{datetime.fromisoformat(day):%a, %d %b %Y}" if day else None,
+            "flight": " / ".join(str(leg["flight_number"]) for leg in legs if leg.get("flight_number")) or None,
+            "booked_by": row["agency_name"] or ("Customer (website)" if row["created_by_user_id"] is None else "Travelian staff"),
+            "provider": next((s.name for s in suppliers.SUPPLIERS if s.code == row["provider_id"]), None),
+            "fare": _money(row["total_minor"], row["currency"]) if row["total_minor"] is not None else None,
+        }
+    except Exception as error:  # noqa: BLE001 - extra detail never stops a notification
+        logger.warning("Staff email booking detail not read", extra={"reference": reference, "error_type": type(error).__name__})
+        return {}
+
+
 async def booking_event(kind: str, *, reference: str, passenger: str | None, route: str | None, fare_minor: int | None,
                         currency: str | None, pnr: str | None, hold_expires_at: datetime | None, note: str | None = None) -> None:
     """Record and email one staff notification. Never raises: the booking it reports is already saved."""
@@ -118,15 +156,16 @@ async def booking_event(kind: str, *, reference: str, passenger: str | None, rou
     except Exception as error:  # noqa: BLE001
         logger.error("Staff notification not recorded", extra={"reference": reference, "error_type": type(error).__name__})
         return
-    lines = [f"Booking reference: {reference}", f"Passenger: {passenger or '—'}", f"Route: {route or '—'}",
-             f"Fare: {details['fare']}", f"PNR: {pnr or '— (no supplier hold)'}",
-             f"Hold expires: {hold_expires_at.strftime('%d %b %Y %H:%M UTC') if hold_expires_at else '—'}"]
-    if note:
-        lines.append(note)
     from app.services import email_templates as templates
 
-    email = templates.staff_alert(templates.StaffAlert(title=titles.get(kind, "Booking"), reference=reference, passenger=passenger, route=route,
-                                                       fare=details["fare"], pnr=pnr, hold_expires_at=hold_expires_at, note=note))
+    facts = await run_in_threadpool(_staff_facts, reference)
+    on_hold = kind in _HOLDS
+    email = templates.staff_alert(templates.StaffAlert(
+        title=titles.get(kind, "Booking"), reference=reference, passenger=passenger, route=facts.get("route") or route,
+        travel_date=facts.get("travel_date"), flight=facts.get("flight"), booked_by=facts.get("booked_by"), provider=facts.get("provider"),
+        fare=facts.get("fare") or (details["fare"] if fare_minor is not None else None), pnr=pnr, hold_expires_at=hold_expires_at, note=note,
+        badge=_BADGES.get(kind), heading=f"New booking on hold: {reference}" if on_hold else None,
+        intro="Customer must pay before the hold expires. Follow up if payment is not received." if on_hold else None))
     if await run_in_threadpool(_send_email, email.subject, email.text, email.html):
         try:
             await run_in_threadpool(_mark_emailed, notification_id)

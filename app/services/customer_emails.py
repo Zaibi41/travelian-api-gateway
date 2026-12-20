@@ -28,7 +28,7 @@ from app.core.titles import title_text
 from app.db import agencies
 from app.db.public_bookings import new_token, token_hash
 from app.db.supplier_bookings import _event
-from app.services import baggage
+from app.services import baggage, flight_words
 from app.services import email_templates as t
 
 logger = logging.getLogger(__name__)
@@ -158,7 +158,35 @@ def _link_itinerary(facts: dict[str, Any]) -> list | None:
     return [{"departure_local": stored.stay.check_out.isoformat()}] if stored else None
 
 
-def booking_from(facts: dict[str, Any], link: str | None) -> t.Booking:
+def flights_of(legs: list[dict]) -> list[t.Flight]:
+    """The email's route cards, one per flight, from the stored itinerary. A leg without both airports and a departure
+    time gets no card (the plain route and travel date rows are shown instead)."""
+    from app.services.itinerary_pdf import airline_of, city
+
+    flights = []
+    for leg in legs:
+        origin, destination = str(leg.get("origin") or "").upper(), str(leg.get("destination") or "").upper()
+        departs, arrives = str(leg.get("departure_local") or ""), str(leg.get("arrival_local") or "")
+        if not (origin and destination and departs[:10]):
+            return []
+        try:
+            date = f"{datetime.fromisoformat(departs[:10]):%a, %d %b %Y}"
+        except ValueError:
+            return []
+        _, airline, number = airline_of(leg)
+        flights.append(t.Flight(origin=origin, destination=destination, departs=departs[11:16], arrives=arrives[11:16],
+                                origin_city=city(origin), destination_city=city(destination), date=date, airline=airline or "",
+                                number=number or "", duration=flight_words.duration(leg.get("duration_minutes")),
+                                stops=flight_words.stops(leg)))
+    return flights
+
+
+def itinerary_url(token: str) -> str:
+    """The itinerary PDF behind the same signed link (app/api/routes/public.py)."""
+    return f"{settings.public_api_url.rstrip('/')}/v1/public/booking-links/{token}/itinerary.pdf"
+
+
+def booking_from(facts: dict[str, Any], link: str | None, download: str | None = None) -> t.Booking:
     """The template's booking: no supplier, cost or internal fields (the template data has none)."""
     legs = [leg for leg in facts.get("itinerary") or [] if isinstance(leg, dict)]
     route = " → ".join([legs[0].get("origin") or "?"] + [leg.get("destination") or "?" for leg in legs]) if legs else None
@@ -168,7 +196,8 @@ def booking_from(facts: dict[str, Any], link: str | None) -> t.Booking:
     return t.Booking(reference=facts["reference"], passengers=[name for name, _ in facts["travelers"]], amount_minor=facts["total_minor"] or 0,
                      currency=facts["currency"] or "PKR", pnr=facts.get("pnr"), route=route, baggage=baggage_of(legs), travel_date=_when(legs[0].get("departure_local")) if legs else None,
                      airline=airline, flight=flight, hold_expires_at=facts.get("hold_expires_at"), paid_minor=facts.get("paid_minor") or None, card_fee_minor=int(facts.get("card_fee_minor") or 0),
-                     tickets=[(name, number) for name, number in facts["travelers"] if number], customer_name=customer, view_url=link)
+                     tickets=[(name, number) for name, number in facts["travelers"] if number], customer_name=customer, view_url=link,
+                     flights=flights_of(legs), download_url=download)
 
 
 def _accounts(kind: str) -> list[t.Account]:
@@ -283,12 +312,17 @@ def deliver(reference: str, kind: str, *, method: str = "card", resend_by: str |
         if not to:
             _record(facts["id"], kind, False, "no customer email on the booking", None, actor=resend_by)
             return False, "no customer email on the booking"
+        download = None
         try:
-            link = view_url(create_link(facts["id"], _link_itinerary(facts), kind))
+            token = create_link(facts["id"], _link_itinerary(facts), kind)
+            link = view_url(token)
+            if facts.get("product") in ("flight", "group"):
+                download = itinerary_url(token)
         except Exception:  # noqa: BLE001 - no link (e.g. before the migration): the button falls back to My Bookings
             logger.warning("Booking link not created", extra={"reference": reference})
             link = None
-        email = render(kind, (hotel_booking_from if kind in HOTEL_KINDS else booking_from)(facts, link), method=method)
+        booking = hotel_booking_from(facts, link) if kind in HOTEL_KINDS else booking_from(facts, link, download)
+        email = render(kind, booking, method=method)
         if _address_blocked(facts["id"]):
             # Bounced for good, or marked as spam, and the address hasn't been changed since (#59): don't send again.
             why = "address bounced or complained"

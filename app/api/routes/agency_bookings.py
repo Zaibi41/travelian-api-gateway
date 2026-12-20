@@ -19,7 +19,7 @@ from app.api.routes.admin_dashboard import _now
 from app.api.routes.agency_dashboard import Viewer, _read_bookings
 from app.core.config import settings
 from app.core.field_visibility import NONE
-from app.db import agencies, agency_logos, booking_people
+from app.db import booking_people
 from app.schemas.admin_bookings import BookingDetail, BookingList, BookingStatus, Card, DateType, IssuanceStatus, PaymentStatus, Product
 from app.schemas.admin_dashboard import Period
 from app.services import admin_bookings as service
@@ -94,8 +94,8 @@ async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(
 )
 async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)],
                            format: Literal["pdf", "png"] = "pdf", fare: bool = True):
-    """The booking's itinerary / e-ticket, printed with the agency's own logo (Travelian's when none is set). Same document and
-    rules as the admin one: never a supplier name, cost or profit."""
+    """The booking's itinerary / e-ticket with the agency's own logo, name and filled-in contact details, never Travelian's
+    (travelian#422). Same content rules as the admin one: never a supplier name, cost or profit."""
     from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
 
     bookings = await run_in_threadpool(_read_bookings, viewer)
@@ -113,15 +113,11 @@ async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_l
             raise HTTPException(409, ITINERARY_NOT_YET)
         pnr = booking.final_pnr
     document = itinerary_pdf_service.document_for(booking, people, pnr=pnr, show_fare=fare)
-    logo = await run_in_threadpool(agency_logos.get, viewer.agency_id)
-    if logo is not None:
-        document.logo = logo[1]
-    document.agency_contact = await run_in_threadpool(agencies.footer_contact, viewer.agency_id)
-    content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
+    await run_in_threadpool(itinerary_pdf_service.brand_for_agency, document, viewer.agency_id)
+    content = await run_in_threadpool(itinerary_pdf_service.render_png if format == "png" else itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     media, filename = "application/pdf", f"{safe}{'' if fare else '-no-fare'}.pdf"
     if format == "png":
-        content = await run_in_threadpool(itinerary_pdf_service.to_png, content)
         media, filename = "image/png", f"{safe}-itinerary{'' if fare else '-no-fare'}.png"
     return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
@@ -144,11 +140,8 @@ async def agency_invoice(viewer: Viewer, booking_id: Annotated[str, Path(max_len
         raise HTTPException(503, "Booking details are not available.") from None
     document = itinerary_pdf_service.document_for(booking, people, pnr=service.visible_pnr(booking, NONE), show_fare=True)
     document.kind = "invoice"
-    document.issuer = await run_in_threadpool(agency_logos.agency_name, viewer.agency_id)
-    logo = await run_in_threadpool(agency_logos.get, viewer.agency_id)
-    if logo is not None:
-        document.logo = logo[1]
-    document.agency_contact = await run_in_threadpool(agencies.footer_contact, viewer.agency_id)
+    await run_in_threadpool(itinerary_pdf_service.brand_for_agency, document, viewer.agency_id)
+    document.issuer = document.agency_name
     content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{safe}-invoice.pdf"', "Cache-Control": "no-store"})

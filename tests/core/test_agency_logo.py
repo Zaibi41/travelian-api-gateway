@@ -24,6 +24,7 @@ def store(monkeypatch):
     held = {}
     monkeypatch.setattr(agency_logos, "get", lambda agency_id: held.get(agency_id))
     monkeypatch.setattr(agencies, "footer_contact", lambda agency_id: [])
+    monkeypatch.setattr(agency_logos, "agency_name", lambda agency_id: "Sky Travels")
     monkeypatch.setattr(agency_logos, "put", lambda agency_id, data, user_id: held.__setitem__(agency_id, (agency_logos.check(data), data)))
     monkeypatch.setattr(agency_logos, "delete", lambda agency_id: held.pop(agency_id, None))
     return held

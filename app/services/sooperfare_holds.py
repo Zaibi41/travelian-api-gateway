@@ -114,6 +114,15 @@ def _expiry(value) -> datetime | None:
         return None
 
 
+def _itinerary(refs: list, base_minor: int | None, selling_total_minor: int) -> list[dict]:
+    """The flights to store. The airline's base fare and the selling total it goes with are kept on the first one, so the
+    print can show base fare and taxes (travelian#422)."""
+    legs = [ref.segment for ref in refs if ref.segment]
+    if legs and base_minor:
+        legs[0] = {**legs[0], "fare_split": {"base_minor": base_minor, "total_minor": selling_total_minor}}
+    return legs
+
+
 async def hold(request: HoldRequest, viewer: BackOfficeUser, quote: live_flights.Quote, *, card, owner, links, warnings, factory=None,
                into: str | None = None) -> HoldView:
     HoldError = flight_holds.HoldError
@@ -231,7 +240,7 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, quote: live_flights
             actor_user_id=flight_holds.actor(viewer), customer=flight_holds._customer(request),
             travelers=[replace(t, selling_minor=selling_by_kind.get(t.passenger_type), cost_minor=costs_each.get(t.passenger_type))
                        for t in flight_holds._travelers(request, links)],
-            itinerary=[ref.segment for ref in fresh if ref.segment], source=None,
+            itinerary=_itinerary(fresh, quote.base_total_minor, selling_total), source=None,
             audit={"provider": sooperfare.NAME, "pnr": pnr, "time_limit": data.get("expiry_at"), "selling_total_minor": selling_total,
                    "currency": currency, "total_source": "booking_list", "fare_info": total_check},
         ))

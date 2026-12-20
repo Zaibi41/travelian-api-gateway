@@ -1213,6 +1213,8 @@ class Quote:
     provider: str = "southair"
     #: SooperFare: what its reservation needs (search and option refs, passenger slots, platform fee). Server side only.
     supplier_context: dict | None = None
+    #: The airline's base fare for all travelers, when the supplier sent it (travelian#422: kept on the booking for the print).
+    base_total_minor: int | None = None
 
 
 def get_quote(quote_id: str, user_id: str) -> Quote | None:
@@ -1587,6 +1589,8 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         expires_at=_now() + QUOTE_TTL_SECONDS, price_changed=price_changed, old_total_minor=old_total,
         provider=provider, supplier_context=context,
     )
+    split = base_split([(kind, number, selling) for kind, number, _, selling in passengers], base_each, currency)
+    quote.base_total_minor = split[0].amount_minor if split else None
     _store_quote(quote)
     from app.services.sooperfare_holds import required_documents
 

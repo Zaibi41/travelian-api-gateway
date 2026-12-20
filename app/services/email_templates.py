@@ -1,11 +1,12 @@
-"""Travelian's email templates: every message to customers and staff, as (subject, HTML, plain text).
+"""Travelian's email templates: every message to customers, agents and staff, as (subject, HTML, plain text).
 
-One shared layout (logo header, coloured status strip, content, contact footer), table-based with inline CSS so it
-renders the same in Gmail, Outlook, Apple Mail and on phones. Every value is escaped. Customer templates take no
-supplier name, cost or internal note: the data they accept has no such fields. Staff alerts carry everything staff
-need to act, with a red URGENT banner for paid-but-not-ticketed bookings.
+One shared layout (travelian#422, the owner's approved design): logo and booking reference, one status badge, the message
+(pay-before box, route card, detail list, one primary button) and a fixed footer. Table-based with inline CSS so it renders
+the same in Gmail, Outlook, Apple Mail and on phones. Every value is escaped. Customer templates take no supplier name,
+cost or internal note: the data they accept has no such fields. Staff alerts carry everything staff need to act, with an
+INTERNAL badge, and a red URGENT banner for paid-but-not-ticketed bookings.
 
-Times: the hold deadline is shown in Pakistan time (PKT, UTC+5) with the UTC time under it, so nobody misses it.
+Times: the hold deadline is shown in Pakistan time (PKT, UTC+5) only.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from html import escape
+from urllib.parse import quote
 
 from app.core.config import settings
 from app.services import site_contact
@@ -23,13 +25,15 @@ NAVY = "#00245D"          # brand navy: headings, header text, buttons
 BLUE = "#073C92"          # primary
 TEAL = "#1A8B93"
 TEAL_SOFT = "#E7F7F8"
-INK = "#0F1729"
-MUTED = "#5B6475"
-LINE = "#E5E7EB"
-PAGE = "#F3F5F9"
-AMBER_BG, AMBER_LINE, AMBER_INK = "#FFF8E6", "#F5C451", "#7A4A00"
+INK = "#1B2A41"
+BODY = "#33435B"
+MUTED = "#5B6B82"
+LINE = "#E3E8EF"
+PAGE = "#EEF1F5"
+SOFT = "#F6F8FB"
+AMBER_BG, AMBER_LINE, AMBER_INK, AMBER_STRONG = "#FFF6E5", "#F2D9A6", "#7A4B00", "#5C3700"
 RED, RED_SOFT, RED_INK = "#C81E1E", "#FDECEC", "#8A1414"
-GREEN_SOFT, GREEN_INK = "#E8F6EF", "#1D6B47"
+GREEN_SOFT, GREEN_INK = "#E8F6EF", "#0B6B3A"
 
 FONT = "'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 DISPLAY = "'Plus Jakarta Sans', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
@@ -63,8 +67,8 @@ def _site() -> str:
 def _logo() -> str:
     return f"{_site()}/travelian-logo-wordmark.png"
 
-TONES = {  # status strip: background, text
-    "info": (NAVY, "#FFFFFF"), "waiting": (AMBER_BG, AMBER_INK), "done": (TEAL, "#FFFFFF"), "urgent": (RED, "#FFFFFF"),
+TONES = {  # status badge: background, text
+    "info": ("#E7ECF5", NAVY), "waiting": ("#FFF1D6", AMBER_INK), "done": (GREEN_SOFT, GREEN_INK), "urgent": (RED_SOFT, RED_INK),
 }
 
 
@@ -94,6 +98,22 @@ class HotelStay:
 
 
 @dataclass
+class Flight:
+    """One flight on the route card: times are local at each airport."""
+    origin: str
+    destination: str
+    departs: str = ""                   # "18:00"
+    arrives: str = ""
+    origin_city: str = ""
+    destination_city: str = ""
+    date: str = ""                      # "Tue, 15 Dec 2026"
+    airline: str = ""                   # the airline the customer flies (not the supplier)
+    number: str = ""
+    duration: str | None = None         # "4h 00m"; None when the booking doesn't carry it
+    stops: str | None = None            # "Non-stop"
+
+
+@dataclass
 class Booking:
     """What a customer email may show. No supplier, cost or internal fields exist here on purpose."""
     reference: str
@@ -113,6 +133,8 @@ class Booking:
     customer_name: str | None = None    # "Mr Mohammad Hafeez" for the greeting
     view_url: str | None = None         # signed link that opens this booking (read-only); Find my booking when absent
     hotel: HotelStay | None = None      # set for hotel bookings (the hotel_* emails)
+    flights: list[Flight] = field(default_factory=list)
+    download_url: str | None = None     # the itinerary PDF behind the same signed link; None: no "Download itinerary"
 
 
 @dataclass
@@ -133,6 +155,12 @@ class StaffAlert:
     hold_status: str | None = None
     reason: str | None = None
     action: str | None = None
+    badge: str | None = None            # the status badge; "Alert" when not given
+    heading: str | None = None          # "New booking on hold: TRV-..."; the title when not given
+    intro: str | None = None
+    flight: str | None = None
+    booked_by: str | None = None
+    provider: str | None = None         # supplier name: staff emails only
 
 
 @dataclass
@@ -159,10 +187,6 @@ def pkt(value: datetime) -> str:
     return f"{local:%d %b %Y}, {local.strftime('%I:%M %p').lstrip('0')} PKT"
 
 
-def utc(value: datetime) -> str:
-    return f"{value.astimezone(timezone.utc):%d %b %Y, %H:%M} UTC"
-
-
 def _e(value: object) -> str:
     return escape("" if value is None else str(value), quote=True)
 
@@ -173,8 +197,8 @@ def _p(text: str, *, size: int = 15, color: str = INK, margin: str = "0 0 14px",
     return f'<p style="margin:{margin};font-family:{FONT};font-size:{size}px;line-height:1.6;color:{color};font-weight:{weight};">{text}</p>'
 
 
-def _heading(text: str) -> str:
-    return (f'<h1 style="margin:0 0 12px;font-family:{DISPLAY};font-size:22px;line-height:1.3;color:{NAVY};font-weight:700;">'
+def _heading(text: str, size: int = 28) -> str:
+    return (f'<h1 style="margin:0 0 8px;font-family:{DISPLAY};font-size:{size}px;line-height:1.2;color:{NAVY};font-weight:700;">'
             f'{_e(text)}</h1>')
 
 
@@ -184,24 +208,26 @@ def _section_title(text: str, color: str = NAVY) -> str:
 
 
 def _rows(rows: list[tuple[str, str]], *, total: tuple[str, str] | None = None, mono: set[str] = frozenset()) -> str:
-    """Label / value rows (values already escaped HTML)."""
+    """The detail list: label / value rows (values already escaped HTML)."""
     out = []
-    for label, value in rows:
+    for index, (label, value) in enumerate(rows):
         family = MONO if label in mono else FONT
+        line = "0" if not total and index == len(rows) - 1 else f"1px solid {LINE}"
         out.append(
-            f'<tr><td style="padding:10px 0;border-bottom:1px solid {LINE};font-family:{FONT};font-size:14px;color:{MUTED};vertical-align:top;width:42%;">{_e(label)}</td>'
-            f'<td style="padding:10px 0;border-bottom:1px solid {LINE};font-family:{family};font-size:14px;color:{INK};font-weight:600;text-align:right;vertical-align:top;word-break:break-word;">{value}</td></tr>')
+            f'<tr><td style="padding:14px 0;border-bottom:{line};font-family:{FONT};font-size:14px;color:{MUTED};vertical-align:top;width:42%;">{_e(label)}</td>'
+            f'<td style="padding:14px 0;border-bottom:{line};font-family:{family};font-size:14px;color:{INK};font-weight:700;text-align:right;vertical-align:top;word-break:break-word;">{value}</td></tr>')
     if total:
         out.append(
-            f'<tr><td style="padding:14px 0 4px;font-family:{FONT};font-size:15px;color:{INK};font-weight:700;">{_e(total[0])}</td>'
-            f'<td style="padding:14px 0 4px;font-family:{DISPLAY};font-size:20px;color:{NAVY};font-weight:700;text-align:right;white-space:nowrap;">{total[1]}</td></tr>')
-    return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">{"".join(out)}</table>'
+            f'<tr><td style="padding:14px 0;font-family:{FONT};font-size:14px;color:{MUTED};">{_e(total[0])}</td>'
+            f'<td style="padding:14px 0;font-family:{FONT};font-size:18px;color:{NAVY};font-weight:700;text-align:right;white-space:nowrap;">{total[1]}</td></tr>')
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:0 0 12px;">'
+            f'{"".join(out)}</table>')
 
 
 def _badge(text: str, tone: str) -> str:
-    bg, ink = {"waiting": (AMBER_BG, AMBER_INK), "done": (GREEN_SOFT, GREEN_INK), "info": ("#E7F0FE", BLUE), "urgent": (RED_SOFT, RED_INK)}[tone]
-    return (f'<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{bg};color:{ink};font-family:{FONT};'
-            f'font-size:12px;font-weight:700;">{_e(text)}</span>')
+    bg, ink = TONES[tone]
+    return (f'<span style="display:inline-block;padding:5px 10px;border-radius:999px;background:{bg};color:{ink};font-family:{FONT};'
+            f'font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">{_e(text)}</span>')
 
 
 def _box(inner: str, *, bg: str = "#F8FAFC", line: str = LINE) -> str:
@@ -209,21 +235,54 @@ def _box(inner: str, *, bg: str = "#F8FAFC", line: str = LINE) -> str:
             f'<tr><td style="background:{bg};border:1px solid {line};border-radius:10px;padding:18px 20px;">{inner}</td></tr></table>')
 
 
-def _deadline(expires: datetime, note: str) -> str:
-    return _box(
-        f'<p style="margin:0 0 4px;font-family:{FONT};font-size:12px;letter-spacing:0.04em;color:{AMBER_INK};font-weight:700;">PAY BEFORE THE HOLD ENDS</p>'
-        f'<p style="margin:0;font-family:{DISPLAY};font-size:20px;color:{AMBER_INK};font-weight:700;">{_e(pkt(expires))}</p>'
-        f'<p style="margin:2px 0 10px;font-family:{FONT};font-size:12px;color:{AMBER_INK};">{_e(utc(expires))}</p>'
-        f'<p style="margin:0;font-family:{FONT};font-size:14px;line-height:1.55;color:{AMBER_INK};">{note}</p>',
-        bg=AMBER_BG, line=AMBER_LINE)
+def _deadline(expires: datetime, note: str = "", *, label: str = "PAY BEFORE") -> str:
+    """The highlighted box with the hold time in PKT; the time never wraps (the zone stacks under it on a phone)."""
+    when = pkt(expires).removesuffix(" PKT")
+    under = f'<p style="margin:0 0 16px;font-family:{FONT};font-size:14px;line-height:1.55;color:{BODY};">{note}</p>' if note else ""
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 0 16px;">'
+            f'<tr><td style="background:{AMBER_BG};border:1px solid {AMBER_LINE};border-radius:10px;padding:16px 20px;">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+            f'<td class="stack" style="font-family:{FONT};">'
+            f'<span style="display:block;font-size:12px;font-weight:700;letter-spacing:0.06em;color:{AMBER_INK};">{_e(label)}</span>'
+            f'<span style="display:block;font-size:20px;font-weight:700;color:{AMBER_STRONG};margin-top:2px;white-space:nowrap;">{_e(when)}</span></td>'
+            f'<td class="stack" style="font-family:{FONT};font-size:13px;color:{AMBER_STRONG};text-align:right;">Pakistan time (PKT)</td>'
+            f'</tr></table></td></tr></table>') + under
 
 
-def _button(label: str, href: str, color: str = NAVY) -> str:
-    """Bulletproof button (table cell + link; a VML fallback isn't needed for a flat rounded rectangle)."""
+def _route_card(flight: Flight) -> str:
+    def end(time: str, code: str, city: str, align: str) -> str:
+        return (f'<td width="32%" style="width:32%;vertical-align:middle;text-align:{align};font-family:{FONT};">'
+                + (f'<span style="display:block;font-size:26px;font-weight:700;color:{NAVY};line-height:1.1;">{_e(time)}</span>' if time else "")
+                + f'<span style="display:block;font-size:14px;font-weight:700;margin-top:4px;color:{INK};">{_e(code)}</span>'
+                + f'<span style="display:block;font-size:13px;color:{MUTED};">{_e(city)}</span></td>')
+
+    middle = (f'<td width="36%" style="width:36%;vertical-align:middle;text-align:center;padding:0 8px;font-family:{FONT};font-size:13px;">'
+              + (f'<div style="color:{MUTED};">{_e(flight.duration)}</div>' if flight.duration else "")
+              + '<div style="height:2px;line-height:2px;font-size:0;background:#C9D3E0;margin:6px 0;">&nbsp;</div>'
+              + (f'<div style="color:{BODY};">{_e(flight.stops)}</div>' if flight.stops else "")
+              + '</td>')
+    foot = " · ".join(part for part in (flight.airline, flight.number) if part)
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;margin:0 0 8px;">'
+            f'<tr><td style="border:1px solid {LINE};border-radius:10px;padding:18px 20px;">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+            f'{end(flight.departs, flight.origin, flight.origin_city, "left")}{middle}{end(flight.arrives, flight.destination, flight.destination_city, "right")}'
+            f'</tr></table>'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;border-top:1px solid {LINE};"><tr>'
+            f'<td style="padding-top:12px;font-family:{FONT};font-size:13px;color:{BODY};">{_e(flight.date)}</td>'
+            f'<td style="padding-top:12px;font-family:{FONT};font-size:13px;color:{BODY};text-align:right;">{_e(foot)}</td>'
+            f'</tr></table></td></tr></table>')
+
+
+def _button(label: str, href: str, color: str = NAVY, *, links: tuple = ()) -> str:
+    """The email's one primary button (table cell + link; no VML needed for a flat rounded rectangle), with any other
+    action as a text link beside it: links = ((label, href), ...), entries without an href are left out."""
+    others = "".join(f'<td class="stack" style="padding-left:20px;vertical-align:middle;font-family:{FONT};font-size:14px;">'
+                     f'<a href="{_e(url)}" style="color:{NAVY};font-weight:500;">{_e(name)}</a></td>' for name, url in links if url)
     return (f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 22px;"><tr>'
+            f'<td class="stack" style="vertical-align:middle;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
             f'<td style="background:{color};border-radius:8px;mso-padding-alt:14px 26px;">'
             f'<a href="{_e(href)}" style="display:inline-block;padding:14px 26px;font-family:{FONT};font-size:15px;font-weight:700;color:#FFFFFF;'
-            f'text-decoration:none;border-radius:8px;">{_e(label)}</a></td></tr></table>')
+            f'text-decoration:none;border-radius:8px;">{_e(label)}</a></td></tr></table></td>{others}</tr></table>')
 
 
 def _steps(steps: list[tuple[str, str]]) -> str:
@@ -238,26 +297,28 @@ def _steps(steps: list[tuple[str, str]]) -> str:
     return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px;">{"".join(out)}</table>'
 
 
-def _summary(booking: Booking, status: str, tone: str, *, total_label: str = "Total") -> str:
-    rows = [("Booking reference", f"<strong>{_e(booking.reference)}</strong>")]
+def _summary(booking: Booking, *, total_label: str = "Total fare") -> str:
+    """The route card(s) and the detail list. The status is the badge at the top, so it isn't repeated here."""
+    mono = lambda value: _e(value)  # noqa: E731
+    rows = [("Booking reference", mono(booking.reference))]
     if booking.pnr:
-        rows.append(("Airline PNR", _e(booking.pnr)))
-    if booking.airline or booking.flight:
-        rows.append(("Flight", _e(" ".join(part for part in (booking.airline, booking.flight) if part))))
-    if booking.route:
-        rows.append(("Route", _e(booking.route)))
-    if booking.travel_date:
-        rows.append(("Travel date", _e(booking.travel_date)))
+        rows.append(("PNR", mono(booking.pnr)))
+    if not booking.flights:
+        if booking.airline or booking.flight:
+            rows.append(("Flight", _e(" ".join(part for part in (booking.airline, booking.flight) if part))))
+        if booking.route:
+            rows.append(("Route", _e(booking.route)))
+        if booking.travel_date:
+            rows.append(("Travel date", _e(booking.travel_date)))
     if booking.baggage:
         rows.append(("Baggage", _e(booking.baggage)))
     rows.append(("Passengers" if len(booking.passengers) > 1 else "Passenger", "<br>".join(_e(p) for p in booking.passengers) or "—"))
-    rows.append(("Status", _badge(status, tone)))
     if booking.paid_minor is not None:
         rows.append(("Paid", _e(money(booking.paid_minor, booking.currency))))
     if booking.card_fee_minor:
         rows.append(("Card fee paid", _e(money(booking.card_fee_minor, booking.currency))))
-    return _section_title("Booking summary") + _rows(rows, total=(total_label, _e(money(booking.amount_minor, booking.currency))),
-                                                     mono={"Booking reference", "Airline PNR"})
+    return ("".join(_route_card(flight) for flight in booking.flights)
+            + _rows(rows, total=(total_label, _e(money(booking.amount_minor, booking.currency))), mono={"Booking reference", "PNR"}))
 
 
 def _accounts(accounts: list[Account], reference: str, amount: str, kind: str) -> str:
@@ -288,17 +349,51 @@ def _tickets(tickets: list[tuple[str, str]]) -> str:
     return _section_title("Your e-tickets") + _rows([(name, _e(number)) for name, number in tickets], mono={name for name, _ in tickets})
 
 
+_WHY = {"customer": "You received this email because a booking was made with Travelian.",
+        "agency": "You received this email because you registered a Travel Partner account with Travelian."}
+_STAFF_NOTE = "Internal notification for Travelian staff. Do not forward."
+
+
+def _footer(reference: str, audience: str) -> str:
+    """The fixed footer: the phone number once with Call and WhatsApp buttons; email, website and address; the social
+    links on their own row; why the email was received. Staff emails carry only the internal note."""
+    small = f"font-family:{FONT};font-size:12px;line-height:1.5;color:{MUTED};"
+    start = f'<tr><td class="pad" align="center" style="padding:{{}};background:{SOFT};border-top:1px solid {LINE};text-align:center;">'
+    if audience == "staff":
+        return (start.format("18px 28px") + f'<p style="margin:0;{small}">{_STAFF_NOTE}<br>Travelian Private Limited · {ADDRESS}</p></td></tr>')
+    value = contact()
+    whatsapp_link = value.whatsapp_url if audience == "agency" or not reference else _whatsapp(reference)
+    pill = lambda label, href: (f'<a href="{_e(href)}" style="display:inline-block;margin:0 5px;padding:12px 20px;border:1px solid {NAVY};border-radius:999px;'  # noqa: E731
+                                f'background:#FFFFFF;font-family:{FONT};font-size:14px;line-height:20px;font-weight:700;color:{NAVY};text-decoration:none;">{label}</a>')
+    link = lambda label, href: f'<a href="{_e(href)}" style="color:{NAVY};text-decoration:none;">{_e(label)}</a>'  # noqa: E731
+    numbers = _e(value.phone) + ("" if value.phone == value.whatsapp else
+                                 f'<br><span style="font-size:13px;font-weight:400;">WhatsApp {_e(value.whatsapp)}</span>')
+    why = _WHY[audience] + (f"<br>Booking reference {_e(reference)}." if audience == "customer" and reference else "")
+    return (start.format("26px 28px 22px")
+            + f'<p style="margin:0 0 12px;font-family:{FONT};font-size:15px;font-weight:700;color:{NAVY};">'
+              f'{"Need help?" if audience == "agency" else "Need help with your booking?"}</p>'
+            + f'<p style="margin:0;">{pill("Call us", "tel:" + value.tel)}{pill("WhatsApp us", whatsapp_link)}</p>'
+            + f'<p style="margin:12px 0 0;font-family:{FONT};font-size:16px;font-weight:700;color:{INK};">{numbers}</p>'
+            + f'<p style="margin:10px 0 0;font-family:{FONT};font-size:13px;color:{BODY};">{link(value.email, "mailto:" + value.email)}'
+              f' &nbsp;·&nbsp; {link("www.travelian.pk", _site())}</p>'
+            + f'<p style="margin:4px 0 0;font-family:{FONT};font-size:13px;color:{MUTED};">{ADDRESS}</p>'
+            + f'<p style="margin:16px 0 0;padding-top:14px;border-top:1px solid {LINE};font-family:{FONT};font-size:13px;">'
+            + " &nbsp;·&nbsp; ".join(link(name, url) for name, url in SOCIAL) + "</p>"
+            + f'<p style="margin:14px 0 0;{small}">{why}</p></td></tr>')
+
+
 def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str, audience: str = "customer") -> str:
-    strip_bg, strip_ink = TONES[tone]
-    footer_note = {"customer": "You're receiving this because you booked with Travelian. Please quote your booking reference in every message.",
-                   "agency": "You're receiving this because you registered a Travel Partner account with Travelian.",
-                   }.get(audience, "Internal notification for Travelian staff. Don't forward it to customers.")
-    socials = " &nbsp;·&nbsp; ".join(f'<a href="{_e(url)}" style="color:{BLUE};text-decoration:none;">{_e(name)}</a>' for name, url in SOCIAL)
-    reference_cell = "" if audience == "agency" else (
-        f'<td style="vertical-align:middle;text-align:right;font-family:{FONT};">'
-        f'<span style="display:block;font-size:11px;color:{MUTED};">Booking ref</span>'
-        f'<span style="display:block;font-family:{MONO};font-size:16px;font-weight:700;color:{NAVY};">{_e(reference)}</span></td>')
-    whatsapp_link = contact().whatsapp_url if audience == "agency" else _whatsapp(reference)
+    """The one layout of every HTML email. audience: customer (also an agent's booking emails), agency (account emails:
+    no booking reference) or staff (INTERNAL badge). `status` is shown once, as the badge above the message."""
+    if audience == "staff":
+        corner = (f'<td style="vertical-align:middle;text-align:right;"><span style="display:inline-block;padding:5px 10px;border-radius:999px;'
+                  f'background:#E7ECF5;font-family:{FONT};font-size:12px;font-weight:700;letter-spacing:0.06em;color:{NAVY};">INTERNAL</span></td>')
+    elif reference and audience != "agency":
+        corner = (f'<td style="vertical-align:middle;text-align:right;font-family:{FONT};">'
+                  f'<span style="display:block;font-size:12px;color:{MUTED};">Booking ref</span>'
+                  f'<span style="display:block;font-family:{MONO};font-size:16px;font-weight:700;color:{NAVY};">{_e(reference)}</span></td>')
+    else:
+        corner = ""
     return f"""<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -307,39 +402,31 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
 <meta name="x-apple-disable-message-reformatting">
 <meta name="color-scheme" content="light only">
 <title>{_e(status)}{": " + _e(reference) if reference else ""}</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=Plus+Jakarta+Sans:wght@700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&amp;family=Plus+Jakarta+Sans:wght@700&amp;display=swap" rel="stylesheet">
 <style>
   @media only screen and (max-width: 620px) {{
     .card {{ width: 100% !important; border-radius: 0 !important; }}
     .pad {{ padding-left: 20px !important; padding-right: 20px !important; }}
-    .qr, .acct {{ display: block !important; width: 100% !important; }}
+    .qr, .acct, .stack {{ display: block !important; width: 100% !important; text-align: left !important; }}
     .qr {{ padding: 0 0 14px !important; }}
-    .hide-sm {{ display: none !important; }}
+    .stack {{ padding-left: 0 !important; padding-top: 8px !important; }}
   }}
 </style>
 </head>
 <body style="margin:0;padding:0;background:{PAGE};-webkit-text-size-adjust:100%;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{_e(preheader)}&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{PAGE};">
-<tr><td align="center" style="padding:24px 12px;">
+<tr><td align="center" style="padding:20px 12px;">
 <table role="presentation" class="card" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background:#FFFFFF;border:1px solid {LINE};border-radius:12px;overflow:hidden;">
-  <tr><td class="pad" style="padding:22px 32px;border-bottom:1px solid {LINE};">
+  <tr><td class="pad" style="padding:22px 28px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-      <td style="vertical-align:middle;"><a href="{_site()}" style="text-decoration:none;"><img src="{_logo()}" width="148" height="42" alt="Travelian" style="display:block;width:148px;height:auto;border:0;"></a></td>
-      {reference_cell}
+      <td style="vertical-align:middle;"><a href="{_site()}" style="text-decoration:none;"><img src="{_logo()}" width="141" height="40" alt="Travelian" style="display:block;width:141px;height:auto;border:0;"></a></td>
+      {corner}
     </tr></table>
   </td></tr>
-  <tr><td class="pad" style="padding:12px 32px;background:{strip_bg};font-family:{FONT};font-size:14px;font-weight:700;color:{strip_ink};">{_e(status)}</td></tr>
-  <tr><td class="pad" style="padding:28px 32px 10px;">{body}</td></tr>
-  <tr><td class="pad" style="padding:20px 32px 24px;background:#F8FAFC;border-top:1px solid {LINE};font-family:{FONT};font-size:13px;line-height:1.6;color:{MUTED};">
-    <p style="margin:0 0 6px;font-family:{DISPLAY};font-size:14px;font-weight:700;color:{NAVY};">Travelian</p>
-    <p style="margin:0;">Call <a href="tel:{_e(contact().tel)}" style="color:{BLUE};text-decoration:none;">{contact().phone}</a> &nbsp;·&nbsp;
-      WhatsApp <a href="{_e(whatsapp_link)}" style="color:{BLUE};text-decoration:none;">{_e(contact().whatsapp)}</a></p>
-    <p style="margin:0;"><a href="mailto:{contact().email}" style="color:{BLUE};text-decoration:none;">{contact().email}</a> &nbsp;·&nbsp; <a href="{_site()}" style="color:{BLUE};text-decoration:none;">www.travelian.pk</a></p>
-    <p style="margin:0 0 10px;">{ADDRESS}</p>
-    <p style="margin:0 0 10px;">{socials}</p>
-    <p style="margin:0;font-size:12px;">{_e(footer_note)}</p>
-  </td></tr>
+  <tr><td class="pad" style="padding:4px 28px 0;">{_badge(status, tone)}</td></tr>
+  <tr><td class="pad" style="padding:12px 28px 6px;">{body}</td></tr>
+  {_footer(reference, audience)}
 </table>
 </td></tr>
 </table>
@@ -350,18 +437,18 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
 # ---------- plain text ----------
 
 def _text(status: str, lines: list[str], *, audience: str = "customer", reference: str | None = None) -> str:
-    footer = [
-        "", "--", "Travelian", f"Call {contact().phone}" + (f" · WhatsApp {_whatsapp(reference)}" if reference else f" or WhatsApp {contact().whatsapp}"), f"{contact().email} · www.travelian.pk", ADDRESS,
-        {"customer": "Please quote your booking reference in every message.",
-         "agency": "You're receiving this because you registered a Travel Partner account with Travelian."}.get(audience, "Internal notification for Travelian staff."),
-    ]
+    if audience == "staff":
+        footer = ["", "--", _STAFF_NOTE, f"Travelian Private Limited · {ADDRESS}"]
+    else:
+        footer = ["", "--", "Travelian", f"Call {contact().phone}" + (f" · WhatsApp {_whatsapp(reference)}" if reference else f" or WhatsApp {contact().whatsapp}"),
+                  f"{contact().email} · www.travelian.pk", ADDRESS, _WHY[audience]]
     return "\n".join([status.upper(), "", *lines, *footer]) + "\n"
 
 
-def _text_summary(booking: Booking, status: str) -> list[str]:
+def _text_summary(booking: Booking) -> list[str]:
     lines = ["BOOKING SUMMARY", f"Booking reference: {booking.reference}"]
     if booking.pnr:
-        lines.append(f"Airline PNR: {booking.pnr}")
+        lines.append(f"PNR: {booking.pnr}")
     if booking.airline or booking.flight:
         lines.append("Flight: " + " ".join(part for part in (booking.airline, booking.flight) if part))
     if booking.route:
@@ -371,7 +458,6 @@ def _text_summary(booking: Booking, status: str) -> list[str]:
     if booking.baggage:
         lines.append(f"Baggage: {booking.baggage}")
     lines.append(("Passengers: " if len(booking.passengers) > 1 else "Passenger: ") + (", ".join(booking.passengers) or "—"))
-    lines.append(f"Status: {status}")
     if booking.paid_minor is not None:
         lines.append(f"Paid: {money(booking.paid_minor, booking.currency)}")
     if booking.card_fee_minor:
@@ -395,7 +481,7 @@ def _text_accounts(accounts: list[Account], reference: str, amount: str, kind: s
 
 
 def _greeting(booking: Booking) -> str:
-    return f"Dear {booking.customer_name}," if booking.customer_name else "Hello,"
+    return f"Hello {booking.customer_name}," if booking.customer_name else "Hello,"
 
 
 def _manage(booking: Booking) -> str:
@@ -414,39 +500,47 @@ def _fallback_text(booking: Booking) -> str:
 
 
 def _whatsapp(reference: str) -> str:
-    from urllib.parse import quote
-
     return f"{contact().whatsapp_url}?text={quote(f'Hello Travelian, I have a question about booking {reference}.')}"
 
 
 # ---------- customer templates ----------
 
+def _view(booking: Booking, *, links: tuple = ()) -> str:
+    """"View booking", the primary button of a customer or agent email."""
+    return _button("View booking", _manage(booking), links=links) + _fallback(booking)
+
+
+def _download(booking: Booking) -> tuple[str, str | None]:
+    return ("Download itinerary", booking.download_url)
+
+
+def _download_text(booking: Booking) -> list[str]:
+    return [f"Download itinerary: {booking.download_url}"] if booking.download_url else []
+
+
 def booking_held(booking: Booking) -> Email:
     """Seats held, card payment (PayFast) still to make."""
-    status = "Seats held: payment pending"
+    status = "Seats held"
     amount = money(booking.amount_minor, booking.currency)
     expires = booking.hold_expires_at
     preheader = f"Your seats on booking {booking.reference} are held" + (f" until {pkt(expires)}" if expires else "") + f". Pay {amount} to get your ticket."
+    words = ("we are holding your seats. Please pay before the time below, or the seats will be released." if expires else
+             "we are holding your seats. Please pay to get your ticket.")
     body = (_heading("Your seats are held")
-            + _p(f"{_e(_greeting(booking))}")
-            + _p(f"Thank you for booking with Travelian. Your seats are <strong>on hold</strong>. Complete the payment of "
-                 f"<strong>{_e(amount)}</strong> before the hold ends and we'll issue your e-ticket.")
-            + (_deadline(expires, "If the payment isn't completed in time, the airline releases the seats and the fare may change.") if expires else "")
-            + _summary(booking, "On hold, payment pending", "waiting", total_label="Total to pay")
-            + _p("", margin="0 0 10px")
-            + _button("View booking and pay", _manage(booking))
-            + _fallback(booking)
-            + _p("Questions? Reply to this email or message us on WhatsApp.", size=13, color=MUTED))
+            + _p(_e(f"{_greeting(booking)} {words}"), color=BODY, margin="0 0 20px")
+            + (_deadline(expires) if expires else "")
+            + _summary(booking)
+            + _view(booking, links=(_download(booking),)))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Your seats are on hold. Pay {amount} before the hold ends to get your e-ticket."]
-                 + ([f"Pay before: {pkt(expires)} ({utc(expires)})"] if expires else []) + [""] + _text_summary(booking, "On hold, payment pending")
-                 + ["", f"View booking and pay: {_manage(booking)}", _fallback_text(booking)])
+                 + ([f"Pay before: {pkt(expires)}"] if expires else []) + [""] + _text_summary(booking)
+                 + ["", f"View booking: {_manage(booking)}", *_download_text(booking), _fallback_text(booking)])
     return Email(f"Seats held: pay {amount} to confirm booking {booking.reference}", _layout(reference=booking.reference, status=status, tone="waiting",
                  preheader=preheader, body=body), text, preheader)
 
 
 def book_only_held(booking: Booking) -> Email:
     """Held with Book Only: no payment taken now; Travelian's team arranges payment."""
-    status = "Seats held: no payment yet"
+    status = "Seats held"
     expires = booking.hold_expires_at
     preheader = f"Booking {booking.reference} is held. Our team will contact you to arrange payment."
     body = (_heading("Your seats are held")
@@ -454,14 +548,14 @@ def book_only_held(booking: Booking) -> Email:
             + _p("Your seats are <strong>on hold</strong>. No payment has been taken. Our team will contact you shortly to arrange "
                  "payment; your ticket is issued once the payment is received.")
             + (_deadline(expires, "Seats on hold are released by the airline at this time if payment hasn't been arranged.") if expires else "")
-            + _summary(booking, "On hold, no payment yet", "waiting")
+            + _summary(booking)
             + _steps([("We call you:", "a Travelian agent confirms the fare and the payment method with you."),
                       ("You pay:", "by bank transfer, JazzCash or card, as agreed."),
                       ("We issue your ticket:", "your e-ticket arrives by email as soon as the payment is confirmed.")])
-            + _button("View my booking", _manage(booking)) + _fallback(booking))
+            + _view(booking, links=(_download(booking),)))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", "Your seats are on hold. No payment has been taken. Our team will contact you to arrange payment."]
-                 + ([f"Hold ends: {pkt(expires)} ({utc(expires)})"] if expires else []) + [""] + _text_summary(booking, "On hold, no payment yet")
-                 + ["", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+                 + ([f"Hold ends: {pkt(expires)}"] if expires else []) + [""] + _text_summary(booking)
+                 + ["", f"View booking: {_manage(booking)}", *_download_text(booking), _fallback_text(booking)])
     return Email(f"Seats held for booking {booking.reference}: we'll contact you about payment", _layout(
         reference=booking.reference, status=status, tone="waiting", preheader=preheader, body=body), text, preheader)
 
@@ -469,7 +563,7 @@ def book_only_held(booking: Booking) -> Email:
 def transfer_instructions(booking: Booking, accounts: list[Account], kind: str = "bank") -> Email:
     """Held for bank transfer (kind 'bank') or JazzCash ('jazzcash'): the account(s), QR and how the ticket is issued."""
     method = "bank transfer" if kind == "bank" else "JazzCash"
-    status = f"Seats held: pay by {method}"
+    status = "Seats held"
     amount = money(booking.amount_minor, booking.currency)
     expires = booking.hold_expires_at
     preheader = (f"Pay {amount} by {method} using reference {booking.reference}" + (f" before {pkt(expires)}" if expires else "") + ".")
@@ -479,21 +573,20 @@ def transfer_instructions(booking: Booking, accounts: list[Account], kind: str =
                  f"account below before the hold ends, then send us the payment receipt.")
             + (_deadline(expires, "Unpaid holds are released by the airline at this time. Send your receipt early so we can verify it in time.") if expires else "")
             + _accounts(accounts, booking.reference, amount, "bank" if kind == "bank" else "jazzcash")
-            + _summary(booking, f"On hold, awaiting {method}", "waiting", total_label="Amount to pay")
-            + _p("", margin="0 0 10px")
+            + _summary(booking, total_label="Amount to pay")
             + _section_title("How your ticket is issued")
             + _steps([("Send the payment:", f"{_e(amount)} by {method}, with <strong>{_e(booking.reference)}</strong> as the reference."),
                       ("Send the receipt:", f"reply to this email or WhatsApp it to <strong>{_e(contact().whatsapp)}</strong>."),
                       ("Get your e-ticket:", "once our team confirms the payment, we issue your ticket and email it to you.")])
-            + _button("Send receipt on WhatsApp", f"{contact().whatsapp_url}?text={_e('Payment receipt for booking ' + booking.reference)}", TEAL)
-            + _p(f'<a href="{_e(_manage(booking))}" style="color:{BLUE};">View my booking</a>', size=14, margin="-10px 0 18px"))
+            + _view(booking, links=(("Send receipt on WhatsApp", f"{contact().whatsapp_url}?text={quote('Payment receipt for booking ' + booking.reference)}"),
+                                    _download(booking))))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Your seats are on hold. Send {amount} by {method} before the hold ends, then send us the receipt."]
-                 + ([f"Pay before: {pkt(expires)} ({utc(expires)})"] if expires else [])
+                 + ([f"Pay before: {pkt(expires)}"] if expires else [])
                  + _text_accounts(accounts, booking.reference, amount, "bank" if kind == "bank" else "jazzcash") + [""]
-                 + _text_summary(booking, f"On hold, awaiting {method}")
+                 + _text_summary(booking)
                  + ["", "HOW YOUR TICKET IS ISSUED", f"1. Send {amount} by {method} with {booking.reference} as the reference.",
                     f"2. Send the receipt: reply to this email or WhatsApp {contact().whatsapp}.", "3. Once we confirm the payment, we issue and email your e-ticket.",
-                    "", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+                    "", f"View booking: {_manage(booking)}", *_download_text(booking), _fallback_text(booking)])
     return Email(f"Pay {amount} by {method} for booking {booking.reference}", _layout(
         reference=booking.reference, status=status, tone="waiting", preheader=preheader, body=body), text, preheader)
 
@@ -506,12 +599,11 @@ def payment_received(booking: Booking, method: str = "card") -> Email:
             + _p(_e(_greeting(booking)))
             + _p(f"We've received <strong>{_e(paid)}</strong> by {_e(method)} for booking <strong>{_e(booking.reference)}</strong>. "
                  "Your ticket is being issued now; you'll get it in a separate email.")
-            + _summary(booking, "Paid, ticket being issued", "done", total_label="Total")
-            + _p("", margin="0 0 10px")
-            + _button("View my booking", _manage(booking)) + _fallback(booking))
+            + _summary(booking)
+            + _view(booking, links=(_download(booking),)))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"We've received {paid} by {method} for booking {booking.reference}.",
-                          "Your ticket is being issued now; you'll get it in a separate email.", ""] + _text_summary(booking, "Paid, ticket being issued")
-                 + ["", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+                          "Your ticket is being issued now; you'll get it in a separate email.", ""] + _text_summary(booking)
+                 + ["", f"View booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Payment received for booking {booking.reference}", _layout(
         reference=booking.reference, status=status, tone="done", preheader=preheader, body=body), text, preheader)
 
@@ -524,16 +616,15 @@ def ticket_issued(booking: Booking) -> Email:
             + _p("Your booking is confirmed and your ticket is issued. Show your ticket number and ID (passport or CNIC) at the airport.")
             + _tickets(booking.tickets)
             + _p("", margin="0 0 16px")
-            + _summary(booking, "Confirmed, ticket issued", "done", total_label="Total paid")
-            + _p("", margin="0 0 10px")
+            + _summary(booking, total_label="Total paid")
             + _box(_section_title("Before you fly")
                    + _p("Arrive at the airport at least 2 hours before a domestic flight and 3 hours before an international one. "
                         "Names must match your ID exactly.", size=14, margin="0"))
-            + _button("View booking and itinerary", _manage(booking)) + _fallback(booking))
+            + _view(booking, links=(_download(booking),)))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", "Your booking is confirmed and your ticket is issued.", "", "YOUR E-TICKETS"]
-                 + [f"{name}: {number}" for name, number in booking.tickets] + [""] + _text_summary(booking, "Confirmed, ticket issued")
+                 + [f"{name}: {number}" for name, number in booking.tickets] + [""] + _text_summary(booking)
                  + ["", "Arrive 2 hours before domestic and 3 hours before international flights. Names must match your ID.",
-                    f"View booking and itinerary: {_manage(booking)}", _fallback_text(booking)])
+                    f"View booking: {_manage(booking)}", *_download_text(booking), _fallback_text(booking)])
     return Email(f"Your e-ticket: booking {booking.reference}" + (f", {booking.route}" if booking.route else ""), _layout(
         reference=booking.reference, status=status, tone="done", preheader=preheader, body=body), text, preheader)
 
@@ -546,21 +637,20 @@ def issuance_pending(booking: Booking) -> Email:
             + _p(_e(_greeting(booking)))
             + _p("Your payment is received and safe. Issuing your ticket is taking a little longer than usual; our team is on it and "
                  "will email your e-ticket as soon as it's ready. You don't need to do anything.")
-            + _summary(booking, "Paid, ticket being issued", "info", total_label="Total paid")
-            + _p("", margin="0 0 10px")
+            + _summary(booking, total_label="Total paid")
             + _p(f"If you travel within 24 hours, {_call_or_whatsapp(" us on ", bold=True)}.", size=14)
-            + _button("View my booking", _manage(booking)) + _fallback(booking))
+            + _view(booking))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", "Your payment is received and safe. Issuing your ticket is taking a little longer than usual;",
                           "our team will email your e-ticket as soon as it's ready. You don't need to do anything.", ""]
-                 + _text_summary(booking, "Paid, ticket being issued") + ["", f"Travelling within 24 hours? {_call_or_whatsapp(" ", capital=True)}.",
-                                                                        f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+                 + _text_summary(booking) + ["", f"Travelling within 24 hours? {_call_or_whatsapp(" ", capital=True)}.",
+                                                                        f"View booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"We're issuing your ticket: booking {booking.reference}", _layout(
         reference=booking.reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
 
 
 def paid_not_ticketed(booking: Booking) -> Email:
     """Paid, but the seats couldn't be ticketed (hold lost): the customer chooses a refund or a new booking."""
-    status = "Action needed: we couldn't issue your ticket"
+    status = "Action needed"
     paid = money(booking.paid_minor if booking.paid_minor is not None else booking.amount_minor, booking.currency)
     preheader = f"Your payment of {paid} for {booking.reference} is safe. Choose a full refund or a new booking."
     body = (_heading("We couldn't issue your ticket")
@@ -571,35 +661,32 @@ def paid_not_ticketed(booking: Booking) -> Email:
                    + _steps([("Full refund:", f"we return {_e(paid)} to the way you paid."),
                              ("New booking:", "we find you seats on the same or another flight; any fare difference is agreed with you first.")]),
                    bg=TEAL_SOFT, line="#BFE6E9")
-            + _summary(booking, "Paid, not ticketed", "urgent", total_label="Total paid")
-            + _p("", margin="0 0 10px")
+            + _summary(booking, total_label="Total paid")
             + _p("Reply to this email or message us on WhatsApp with your choice. A Travelian agent will also call you.", size=14)
-            + _button("Message us on WhatsApp", f"{contact().whatsapp_url}?text={_e('Booking ' + booking.reference + ': refund or rebook')}", TEAL)
-            + _p(f'<a href="{_e(_manage(booking))}" style="color:{BLUE};">View my booking</a>', size=14, margin="-10px 0 18px"))
+            + _view(booking, links=(("Message us on WhatsApp", f"{contact().whatsapp_url}?text={quote('Booking ' + booking.reference + ': refund or rebook')}"),)))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"We received your payment of {paid}, but the airline released the seats before we could issue the ticket.",
                           "Your money is safe. Choose what happens next:", f"1. Full refund: we return {paid} to the way you paid.",
                           "2. New booking: we find you seats; any fare difference is agreed with you first.", ""]
-                 + _text_summary(booking, "Paid, not ticketed") + ["", f"Reply to this email or WhatsApp {contact().whatsapp} with your choice.",
-                                                                 f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+                 + _text_summary(booking) + ["", f"Reply to this email or WhatsApp {contact().whatsapp} with your choice.",
+                                                                 f"View booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Booking {booking.reference}: choose a refund or a new booking", _layout(
         reference=booking.reference, status=status, tone="urgent", preheader=preheader, body=body), text, preheader)
 
 
 def hold_expired(booking: Booking) -> Email:
     """An unpaid hold ended (gateway#52): the seats are released; nothing was charged; search again or ask us."""
-    status = "Hold ended: seats released"
+    status = "Hold ended"
     preheader = f"The hold on booking {booking.reference} has ended and the seats are released. Nothing was charged."
     body = (_heading("Your hold has ended")
             + _p(_e(_greeting(booking)))
             + _p("The time to pay for this booking has passed, so the airline has released the seats. <strong>Nothing was charged.</strong> "
                  "Fares change often: search again for the latest price, or message us and we'll help you book.")
-            + _summary(booking, "Hold ended, seats released", "info", total_label="Fare when held")
-            + _p("", margin="0 0 10px")
-            + _button("Search flights again", f"{_site()}/flights-search")
-            + _p(f'<a href="{_e(_whatsapp(booking.reference))}" style="color:{BLUE};">Ask us on WhatsApp</a>', size=14, margin="-10px 0 18px"))
+            + _summary(booking, total_label="Fare when held")
+            + _button("Search flights again", f"{_site()}/flights-search",
+                      links=(("View booking", _manage(booking)), ("Ask us on WhatsApp", _whatsapp(booking.reference)))))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", "The time to pay for this booking has passed, so the airline has released the seats.",
                           "Nothing was charged. Search again for the latest price, or message us and we'll help you book.", ""]
-                 + _text_summary(booking, "Hold ended, seats released") + ["", f"Search flights again: {_site()}/flights-search",
+                 + _text_summary(booking) + ["", f"Search flights again: {_site()}/flights-search",
                                                                          f"Ask us on WhatsApp: {_whatsapp(booking.reference)}"])
     return Email(f"Booking {booking.reference}: your hold has ended", _layout(
         reference=booking.reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
@@ -615,20 +702,19 @@ def booking_cancelled(booking: Booking) -> Email:
     body = (_heading("Your booking is cancelled")
             + _p(_e(_greeting(booking)))
             + _p(f"Booking <strong>{_e(booking.reference)}</strong> is cancelled. {refund_note}")
-            + _summary(booking, "Cancelled", "info")
-            + _p("", margin="0 0 10px")
+            + _summary(booking)
             + _p("Didn't ask for this, or have a question? Reply to this email or message us on WhatsApp.", size=14)
-            + _button("Message us on WhatsApp", _whatsapp(booking.reference), TEAL))
+            + _view(booking, links=(("Message us on WhatsApp", _whatsapp(booking.reference)),)))
     refund_text = f"You paid {money(paid, booking.currency)}. Our team will contact you about the refund." if paid else "Nothing was charged."
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Booking {booking.reference} is cancelled. {refund_text}", ""]
-                 + _text_summary(booking, "Cancelled") + ["", "Didn't ask for this, or have a question? Reply to this email or WhatsApp us."])
+                 + _text_summary(booking) + ["", "Didn't ask for this, or have a question? Reply to this email or WhatsApp us."])
     return Email(f"Booking {booking.reference} is cancelled", _layout(
         reference=booking.reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
 
 
 # ---------- hotel customer templates ----------
 
-def _hotel_rows(booking: Booking, status: str, tone: str | None) -> list[tuple[str, str]]:
+def _hotel_rows(booking: Booking) -> list[tuple[str, str]]:
     stay = booking.hotel
     rows: list[tuple[str, str]] = [("Booking reference", booking.reference)]
     if stay is not None:
@@ -641,7 +727,6 @@ def _hotel_rows(booking: Booking, status: str, tone: str | None) -> list[tuple[s
         if stay.board:
             rows.append(("Meals", stay.board))
     rows.append(("Guests" if len(booking.passengers) > 1 else "Guest", "\n".join(booking.passengers) or "—"))
-    rows.append(("Status", status))
     if booking.paid_minor is not None:
         rows.append(("Paid", money(booking.paid_minor, booking.currency)))
     if booking.card_fee_minor:
@@ -649,16 +734,13 @@ def _hotel_rows(booking: Booking, status: str, tone: str | None) -> list[tuple[s
     return rows
 
 
-def _hotel_summary(booking: Booking, status: str, tone: str, *, total_label: str = "Total") -> str:
-    rows = [(label, _badge(value, tone) if label == "Status" else "<br>".join(_e(part) for part in value.split("\n")))
-            for label, value in _hotel_rows(booking, status, tone)]
-    rows[0] = ("Booking reference", f"<strong>{_e(booking.reference)}</strong>")
-    return _section_title("Booking summary") + _rows(rows, total=(total_label, _e(money(booking.amount_minor, booking.currency))),
-                                                     mono={"Booking reference"})
+def _hotel_summary(booking: Booking, *, total_label: str = "Total") -> str:
+    rows = [(label, "<br>".join(_e(part) for part in value.split("\n"))) for label, value in _hotel_rows(booking)]
+    return _rows(rows, total=(total_label, _e(money(booking.amount_minor, booking.currency))), mono={"Booking reference"})
 
 
-def _hotel_text_summary(booking: Booking, status: str, *, total_label: str = "Total") -> list[str]:
-    return (["BOOKING SUMMARY"] + [f"{label}: {value.replace(chr(10), ', ')}" for label, value in _hotel_rows(booking, status, None)]
+def _hotel_text_summary(booking: Booking, *, total_label: str = "Total") -> list[str]:
+    return (["BOOKING SUMMARY"] + [f"{label}: {value.replace(chr(10), ', ')}" for label, value in _hotel_rows(booking)]
             + [f"{total_label}: {money(booking.amount_minor, booking.currency)}"])
 
 
@@ -674,13 +756,12 @@ def hotel_request_received(booking: Booking) -> Email:
             + _p(_e(_greeting(booking)))
             + _p(f"Thank you for choosing Travelian. We've received your request for <strong>{_e(_hotel_name(booking))}</strong>. "
                  "<strong>Nothing is booked or charged yet.</strong> Our team will check the room and contact you to confirm it and arrange payment.")
-            + _hotel_summary(booking, "Request received", "info", total_label="Price quoted")
-            + _p("", margin="0 0 10px")
-            + _button("View my request", _manage(booking)) + _fallback(booking))
+            + _hotel_summary(booking, total_label="Price quoted")
+            + _view(booking))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Thank you for choosing Travelian. We've received your request for {_hotel_name(booking)}.",
                           "Nothing is booked or charged yet. Our team will check the room and contact you to confirm it and arrange payment.", ""]
-                 + _hotel_text_summary(booking, "Request received", total_label="Price quoted")
-                 + ["", f"View my request: {_manage(booking)}", _fallback_text(booking)])
+                 + _hotel_text_summary(booking, total_label="Price quoted")
+                 + ["", f"View booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Hotel request received: {booking.reference}", _layout(
         reference=booking.reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
 
@@ -694,53 +775,49 @@ def hotel_payment_received(booking: Booking, method: str = "card") -> Email:
             + _p(_e(_greeting(booking)))
             + _p(f"We've received <strong>{_e(paid)}</strong> by {_e(method)} for booking <strong>{_e(booking.reference)}</strong>. "
                  "We're confirming your room with the hotel now; you'll get the confirmation in a separate email.")
-            + _hotel_summary(booking, "Paid, room being confirmed", "done")
-            + _p("", margin="0 0 10px")
-            + _button("View my booking", _manage(booking)) + _fallback(booking))
+            + _hotel_summary(booking)
+            + _view(booking))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"We've received {paid} by {method} for booking {booking.reference}.",
                           "We're confirming your room with the hotel now; you'll get the confirmation in a separate email.", ""]
-                 + _hotel_text_summary(booking, "Paid, room being confirmed") + ["", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+                 + _hotel_text_summary(booking) + ["", f"View booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Payment received for booking {booking.reference}", _layout(
         reference=booking.reference, status=status, tone="done", preheader=preheader, body=body), text, preheader)
 
 
 def hotel_confirmed(booking: Booking) -> Email:
     """The hotel confirmed the stay: the voucher is on the booking."""
-    status = "Hotel booking confirmed"
+    status = "Confirmed"
     preheader = f"Your stay at {_hotel_name(booking)} is confirmed. Booking {booking.reference}."
     body = (_heading("Your hotel booking is confirmed")
             + _p(_e(_greeting(booking)))
             + _p(f"Your room at <strong>{_e(_hotel_name(booking))}</strong> is booked. Your hotel voucher is on your booking: "
                  "show it with your ID (passport or CNIC) at check-in.")
-            + _hotel_summary(booking, "Confirmed", "done", total_label="Total paid")
-            + _p("", margin="0 0 10px")
-            + _button("View booking and voucher", _manage(booking)) + _fallback(booking))
+            + _hotel_summary(booking, total_label="Total paid")
+            + _view(booking))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"Your room at {_hotel_name(booking)} is booked.",
                           "Your hotel voucher is on your booking: show it with your ID (passport or CNIC) at check-in.", ""]
-                 + _hotel_text_summary(booking, "Confirmed", total_label="Total paid")
-                 + ["", f"View booking and voucher: {_manage(booking)}", _fallback_text(booking)])
+                 + _hotel_text_summary(booking, total_label="Total paid")
+                 + ["", f"View booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Hotel booking confirmed: {booking.reference}, {_hotel_name(booking)}", _layout(
         reference=booking.reference, status=status, tone="done", preheader=preheader, body=body), text, preheader)
 
 
 def hotel_not_confirmed(booking: Booking) -> Email:
     """Paid, but the hotel couldn't confirm the room: the team contacts the customer to rebook or refund."""
-    status = "Action needed: we couldn't confirm your room"
+    status = "Action needed"
     paid = money(booking.paid_minor if booking.paid_minor is not None else booking.amount_minor, booking.currency)
     preheader = f"Your payment of {paid} for {booking.reference} is safe. Our team will contact you to rebook or refund."
     body = (_heading("We couldn't confirm your room")
             + _p(_e(_greeting(booking)))
             + _p(f"We received your payment of <strong>{_e(paid)}</strong>, but the hotel couldn't confirm the room. We're sorry for the "
                  "trouble. <strong>Your money is safe</strong>, and our team will contact you to rebook the stay or refund you.")
-            + _hotel_summary(booking, "Paid, not confirmed", "urgent", total_label="Total paid")
-            + _p("", margin="0 0 10px")
+            + _hotel_summary(booking, total_label="Total paid")
             + _p("You can also reply to this email or message us on WhatsApp.", size=14)
-            + _button("Message us on WhatsApp", _whatsapp(booking.reference), TEAL)
-            + _p(f'<a href="{_e(_manage(booking))}" style="color:{BLUE};">View my booking</a>', size=14, margin="-10px 0 18px"))
+            + _view(booking, links=(("Message us on WhatsApp", _whatsapp(booking.reference)),)))
     text = _text(status, reference=booking.reference, lines=[_greeting(booking), "", f"We received your payment of {paid}, but the hotel couldn't confirm the room.",
                           "Your money is safe. Our team will contact you to rebook the stay or refund you.", ""]
-                 + _hotel_text_summary(booking, "Paid, not confirmed", total_label="Total paid")
-                 + ["", f"Reply to this email or WhatsApp {contact().whatsapp}.", f"View my booking: {_manage(booking)}", _fallback_text(booking)])
+                 + _hotel_text_summary(booking, total_label="Total paid")
+                 + ["", f"Reply to this email or WhatsApp {contact().whatsapp}.", f"View booking: {_manage(booking)}", _fallback_text(booking)])
     return Email(f"Booking {booking.reference}: we couldn't confirm your room", _layout(
         reference=booking.reference, status=status, tone="urgent", preheader=preheader, body=body), text, preheader)
 
@@ -824,26 +901,47 @@ def _admin_link(reference: str) -> str:
     return f"{admin}/bookings/{reference}/payments" if admin else f"{_site()}/admin/bookings/{reference}/payments"
 
 
-def _staff_rows(alert: StaffAlert) -> list[tuple[str, str]]:
-    pairs = [("Booking reference", alert.reference), ("Amount received", alert.amount), ("PayFast transaction ID", alert.payfast_transaction_id),
-             ("Supplier", alert.supplier), ("PNR", alert.pnr), ("Hold status", alert.hold_status),
-             ("Hold expires", f"{pkt(alert.hold_expires_at)} · {utc(alert.hold_expires_at)}" if alert.hold_expires_at else None),
-             ("Passengers", alert.passenger), ("Route", alert.route), ("Travel date", alert.travel_date), ("Fare", alert.fare),
-             ("Reason", alert.reason)]
+def _staff_rows(alert: StaffAlert, *, urgent: bool = False) -> list[tuple[str, str]]:
+    """The urgent alert keeps the travel date on its own row; the normal one shows it beside the route."""
+    route = [("Route", alert.route), ("Travel date", alert.travel_date)] if urgent else [
+        ("Route", " · ".join(part for part in (alert.route, alert.travel_date) if part))]
+    pairs = [("Amount received", alert.amount), ("PayFast transaction ID", alert.payfast_transaction_id),
+             *route, ("Flight", alert.flight), ("PNR", alert.pnr),
+             ("Hold status", alert.hold_status), ("Passengers" if ", " in (alert.passenger or "") else "Passenger", alert.passenger), ("Booked by", alert.booked_by),
+             ("Provider", alert.provider), ("Supplier", alert.supplier), ("Reason", alert.reason)]
     return [(label, value) for label, value in pairs if value]
+
+
+def _staff_detail(alert: StaffAlert, *, reference_row: bool) -> tuple[str, list[str]]:
+    """The staff emails' detail list (HTML and text); the total fare is its last, larger row."""
+    fields = _staff_rows(alert, urgent=reference_row)
+    rows = ([("Booking reference", alert.reference)] if reference_row else []) + fields
+    html = _rows([(label, _e(value)) for label, value in rows], total=("Total fare", _e(alert.fare)) if alert.fare else None,
+                 mono={"Booking reference", "PNR", "PayFast transaction ID"})
+    lines = [f"Booking reference: {alert.reference}", *(f"{label}: {value}" for label, value in fields)]
+    if alert.fare:
+        lines.append(f"Total fare: {alert.fare}")
+    if alert.hold_expires_at:
+        lines.append(f"Hold expires: {pkt(alert.hold_expires_at)}")
+    return html, lines
 
 
 def staff_alert(alert: StaffAlert) -> Email:
     """A normal staff notification (hold created, request, bank transfer hold, Book Only hold, issued...)."""
     preheader = f"{alert.title}: {alert.reference}" + (f", {alert.passenger}" if alert.passenger else "")
-    body = (_heading(alert.title)
-            + _rows([(label, _e(value)) for label, value in _staff_rows(alert)], mono={"Booking reference", "PNR", "PayFast transaction ID"})
-            + (_box(_p(_e(alert.note), size=14, margin="0")) if alert.note else _p("", margin="0 0 12px"))
+    heading = alert.heading or f"{alert.title}: {alert.reference}"
+    detail, lines = _staff_detail(alert, reference_row=False)
+    body = (_heading(heading, 26)
+            + (_p(_e(alert.intro), color=BODY, margin="0 0 20px") if alert.intro else "")
+            + (_deadline(alert.hold_expires_at, label="HOLD EXPIRES") if alert.hold_expires_at else "")
+            + detail
+            + (_box(_p(_e(alert.note), size=14, margin="0")) if alert.note else "")
             + _button("Open in admin", _admin_link(alert.reference)))
-    text = _text(alert.title, reference=alert.reference, lines=[f"{label}: {value}" for label, value in _staff_rows(alert)] + ([""] + [alert.note] if alert.note else [])
+    text = _text(alert.title, lines=([alert.intro, ""] if alert.intro else []) + lines + ([""] + [alert.note] if alert.note else [])
                  + ["", f"Open in admin: {_admin_link(alert.reference)}"], audience="staff")
     return Email(f"Travelian: {alert.title}: {alert.reference}", _layout(
-        reference=alert.reference, status=alert.title, tone="info", preheader=preheader, body=body, audience="staff"), text, preheader)
+        reference=alert.reference, status=alert.badge or "Alert", tone="waiting" if alert.hold_expires_at else "info",
+        preheader=preheader, body=body, audience="staff"), text, preheader)
 
 
 def staff_red_alert(alert: StaffAlert) -> Email:
@@ -854,14 +952,15 @@ def staff_red_alert(alert: StaffAlert) -> Email:
               f'<td style="background:{RED};border-radius:10px;padding:16px 20px;font-family:{FONT};color:#FFFFFF;">'
               f'<p style="margin:0 0 2px;font-size:12px;letter-spacing:0.08em;font-weight:700;">URGENT</p>'
               f'<p style="margin:0;font-family:{DISPLAY};font-size:19px;font-weight:700;line-height:1.35;">Payment received, ticket NOT issued</p>'
-              + (f'<p style="margin:6px 0 0;font-size:14px;">Hold ends {_e(pkt(alert.hold_expires_at))} ({_e(utc(alert.hold_expires_at))})</p>' if alert.hold_expires_at else "")
+              + (f'<p style="margin:6px 0 0;font-size:14px;">Hold ends {_e(pkt(alert.hold_expires_at))}</p>' if alert.hold_expires_at else "")
               + '</td></tr></table>')
+    detail, lines = _staff_detail(alert, reference_row=True)
     body = (banner
-            + _rows([(label, _e(value)) for label, value in _staff_rows(alert)], mono={"Booking reference", "PNR", "PayFast transaction ID"})
+            + detail
             + (_box(_section_title("What to do", RED_INK) + _p(_e(alert.action), size=14, margin="0"), bg=RED_SOFT, line="#F5B5B5") if alert.action
-               else _p("", margin="0 0 12px"))
-            + _button("Open booking in admin", _admin_link(alert.reference), RED))
-    text = _text(subject, reference=alert.reference, lines=["URGENT: PAYMENT RECEIVED, TICKET NOT ISSUED", ""] + [f"{label}: {value}" for label, value in _staff_rows(alert)]
+               else "")
+            + _button("Open in admin", _admin_link(alert.reference), RED))
+    text = _text(subject, lines=["URGENT: PAYMENT RECEIVED, TICKET NOT ISSUED", ""] + lines
                  + ([""] + ["WHAT TO DO", alert.action] if alert.action else []) + ["", f"Open in admin: {_admin_link(alert.reference)}"], audience="staff")
-    return Email(subject, _layout(reference=alert.reference, status="Urgent staff alert", tone="urgent",
+    return Email(subject, _layout(reference=alert.reference, status="Urgent", tone="urgent",
                                   preheader=preheader, body=body, audience="staff"), text, preheader)
