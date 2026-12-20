@@ -28,7 +28,7 @@ def _rows() -> SupplierList:
         group = supplier.product == "groups"
         rows.append(SupplierRow(
             code=supplier.code, name=supplier.name, product=supplier.product,  # type: ignore[arg-type]
-            configured=configured, enabled=mine.get("enabled", True), priority=service.rank(supplier.code, stored),
+            configured=configured, enabled=mine.get("enabled", service.default_enabled(supplier.code)), priority=service.rank(supplier.code, stored),
             environment=mine.get("environment") or service.default_environment(supplier),
             status=mine.get("status") or service.default_status(supplier.code),
             health=service.health_state(configured, last),  # type: ignore[arg-type]

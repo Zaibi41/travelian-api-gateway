@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 #: listed here. Left out on purpose: supplier and provider data, cost, audit trail, payment rows and receiving accounts, payment
 #: slips and shortfall notes, reseller channel, email problems, hotel supplier state, and every can_* action flag.
 AGENCY_DETAIL_FIELDS = (
-    "fare_terms", "source", "sample", "sample_label", "booking_id", "pnr", "product", "customer_or_agency", "statuses", "amount",
+    "test", "fare_terms", "source", "sample", "sample_label", "booking_id", "pnr", "product", "customer_or_agency", "statuses", "amount",
     "deadline", "created_at", "updated_at", "fare", "customer", "passengers", "itinerary", "amount_paid", "amount_due",
     "sections_not_available", "final_pnr", "group_ticketing_status", "itinerary_available",
 )
@@ -68,13 +68,13 @@ async def list_agency_bookings(
         product=product, period=period, date_type=date_type, q=_clean(q), booking_status=booking_status,
         payment_status=payment_status, issuance_status=issuance_status, provider=None, agency=None, card=card, limit=limit, offset=offset,
     )
-    bookings = await run_in_threadpool(_read_bookings, viewer)
+    bookings = await run_in_threadpool(_read_bookings, viewer, True)
     return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, NONE)
 
 
 @router.get("/{booking_id}", response_model=AgencyBookingDetail, response_model_exclude_none=True, responses={404: {"description": "No such booking in this agency."}})
 async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
-    bookings = await run_in_threadpool(_read_bookings, viewer)
+    bookings = await run_in_threadpool(_read_bookings, viewer, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, NONE):
         raise HTTPException(404, "Booking not found.")
@@ -98,7 +98,7 @@ async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_l
     rules as the admin one: never a supplier name, cost or profit."""
     from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
 
-    bookings = await run_in_threadpool(_read_bookings, viewer)
+    bookings = await run_in_threadpool(_read_bookings, viewer, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, NONE):
         raise HTTPException(404, "Booking not found.")
@@ -132,7 +132,7 @@ async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_l
 async def agency_invoice(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
     """The agency's sale invoice for a booking: the agency's name and logo, the customer, the travelers with the fare, Total, Paid
     and Due. Never a supplier name, cost or profit. No tax lines (they wait for the accountant, spec item 9)."""
-    bookings = await run_in_threadpool(_read_bookings, viewer)
+    bookings = await run_in_threadpool(_read_bookings, viewer, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, NONE):
         raise HTTPException(404, "Booking not found.")

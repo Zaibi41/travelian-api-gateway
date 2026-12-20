@@ -22,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routes.admin_dashboard import Viewer, _now, _read_bookings
 from app.core.config import settings
+from app.core.test_provider import is_test_reference
 from app.core.field_visibility import ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser, require_super_admin
 from app.db import booking_corrections, booking_notes, booking_payments, booking_people, booking_pricing
 from app.db import issuance as issuance_store
@@ -39,7 +40,7 @@ from app.schemas.admin_bookings import (
 from app.schemas.admin_dashboard import Period
 from app.services import admin_bookings as service
 from app.services import itinerary_pdf as itinerary_pdf_service
-from app.services import sooperfare_bookings
+from app.services import sooperfare_bookings, travelian_test
 
 router = APIRouter(
     prefix="/admin/bookings",
@@ -82,7 +83,7 @@ async def list_bookings(
         agency=agency.strip() if agency and agency.strip() else None, card=card, limit=limit, offset=offset,
     )
     # issue 368: with the viewer, so the list holds the Ticket Sale Entries the dashboard counts (same rows, same viewers).
-    bookings = await run_in_threadpool(_read_bookings, viewer)
+    bookings = await run_in_threadpool(_read_bookings, viewer, True)
     return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility)
 
 
@@ -91,7 +92,7 @@ async def list_bookings(
     responses={404: {"description": "No such booking."}},
 )
 async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility):
         raise HTTPException(404, "Booking not found.")
@@ -104,7 +105,8 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
                                   can_issue_tickets=viewer.can(ISSUE_TICKETS))
     detail.can_correct = viewer.role == "super_admin"
     try:
-        supplier = await run_in_threadpool(sooperfare_bookings.view, booking.booking_id, viewer.visibility.supplier_names)
+        supplier_view = travelian_test.view if is_test_reference(booking.booking_id) else sooperfare_bookings.view
+        supplier = await run_in_threadpool(supplier_view, booking.booking_id, viewer.visibility.supplier_names)
     except Exception:  # noqa: BLE001 - the SooperFare block is information only; the booking still shows
         logger.warning("SooperFare booking block not read")
         supplier = None
@@ -142,7 +144,7 @@ async def _hotel_stay(reference: str, viewer):
 
 
 async def _hotel_booking(viewer, booking_id: str):
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility) or booking.product != "hotel":
         raise HTTPException(404, "Hotel booking not found.")
@@ -185,14 +187,16 @@ async def hotel_check(viewer: Viewer, booking_id: Annotated[str, Path(max_length
 async def cancel_at_supplier(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
     """Cancel a held SooperFare booking at SooperFare (staff confirm first in the admin). The booking is marked Cancelled
     only when SooperFare's own record says so; otherwise it shows "Cancel requested". Logged in the audit trail."""
-    return await _supplier_action(viewer, booking_id, sooperfare_bookings.cancel)
+    return await _supplier_action(viewer, booking_id,
+                                  travelian_test.cancel if is_test_reference(booking_id) else sooperfare_bookings.cancel)
 
 
 @router.post("/{booking_id}/supplier-check", response_model=SupplierBookingView,
              responses={404: {"description": "No SooperFare reservation."}, 502: {"description": "SooperFare couldn't be read."}})
 async def check_at_supplier(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
     """Read-only: what SooperFare shows for this booking now; marks it Cancelled once SooperFare confirms a requested cancel."""
-    return await _supplier_action(viewer, booking_id, sooperfare_bookings.check)
+    return await _supplier_action(viewer, booking_id,
+                                  travelian_test.check if is_test_reference(booking_id) else sooperfare_bookings.check)
 
 
 @router.post("/{booking_id}/supplier-rehold", response_model=ReholdResult,
@@ -239,7 +243,7 @@ async def _supplier_action(viewer, booking_id: str, action) -> SupplierBookingVi
         from fastapi.responses import JSONResponse
 
         return JSONResponse({"detail": error.message, "code": error.code}, status_code=error.status)  # type: ignore[return-value]
-    view = await run_in_threadpool(sooperfare_bookings.view, booking_id, True)
+    view = await run_in_threadpool(travelian_test.view if is_test_reference(booking_id) else sooperfare_bookings.view, booking_id, True)
     return SupplierBookingView(**{**view, "can_cancel": view["can_cancel"] and viewer.can(ISSUE_TICKETS),
                                   "can_rehold": view["can_rehold"] and viewer.can(ISSUE_TICKETS)})  # type: ignore[arg-type]
 
@@ -258,7 +262,7 @@ async def itinerary_pdf(viewer: Viewer, booking_id: Annotated[str, Path(max_leng
     outbound then return. Never a supplier name, group id, cost or profit; full passport numbers. A group booking prints
     only once Ticketed, with the airline's final PNR (409 before).
     format=png: the finished PDF rendered at about 150 DPI, pages stacked into one image (same rules)."""
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility):
         raise HTTPException(404, "Booking not found.")
@@ -367,7 +371,7 @@ async def resend_email(viewer: Viewer, booking_id: Annotated[str, Path(max_lengt
     on the booking with who resent it. Sending can still fail; the answer says why in plain words."""
     from app.services import customer_emails
 
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility):
         raise HTTPException(404, "Booking not found.")
@@ -386,7 +390,7 @@ async def change_customer_email(viewer: Viewer, request: CustomerEmailChange, bo
     Later emails go to the new address; Resend sends the bounced ones again."""
     from app.services import customer_emails
 
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility):
         raise HTTPException(404, "Booking not found.")
@@ -404,7 +408,7 @@ async def change_customer_contact(viewer: Viewer, request: CustomerContactChange
     payment is recorded. No re-hold: the airline hold and the price stay. Back office; logged (masked)."""
     from app.services import booking_contact
 
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility):
         raise HTTPException(404, "Booking not found.")
@@ -593,7 +597,7 @@ def _note_view(note: booking_notes.Note) -> BookingNote:
 
 
 async def _visible_booking(viewer, booking_id: str):
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility):
         raise HTTPException(404, "Booking not found.")

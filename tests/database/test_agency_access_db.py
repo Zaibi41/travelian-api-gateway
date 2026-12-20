@@ -129,4 +129,6 @@ def test_the_migrations_provider_list_matches_the_code():
     spec = util.spec_from_file_location("m0065", "migrations/versions/0065_agency_provider_access.py")
     module = util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert dict(module.PROVIDERS) == {s.code: suppliers.default_status(s.code) for s in suppliers.SUPPLIERS if s.product != "payments"}
+    later = {"travelian_test"}  # added after 0065: it starts Testing, so no agency had it to keep
+    assert dict(module.PROVIDERS) == {s.code: suppliers.default_status(s.code) for s in suppliers.SUPPLIERS
+                                      if s.product != "payments" and s.code not in later}

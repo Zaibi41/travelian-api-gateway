@@ -98,13 +98,13 @@ def test_group_label_and_category_only_on_group_suppliers(admin):
 
 def test_order_is_saved_and_a_stale_order_is_refused(admin):
     http, connection = admin
-    old, new = ["southair", "sooperfare", "kyte", "hitit"], ["kyte", "southair", "sooperfare", "hitit"]
+    old, new = ["southair", "sooperfare", "kyte", "hitit", "travelian_test"], ["kyte", "southair", "sooperfare", "hitit", "travelian_test"]
     http.patch(f"{URL}/kyte", json={"enabled": False})
     answer = http.put(f"{URL}/order", json={"product": "flights", "codes": new, "expected": old})
-    assert [c for c in by_code(answer)][:4] == new
+    assert [c for c in by_code(answer)][:5] == new
     assert by_code(answer)["kyte"]["enabled"] is False  # reordering keeps the switch
     assert http.put(f"{URL}/order", json={"product": "flights", "codes": old, "expected": old}).status_code == 409
-    for codes in (["kyte"], old + ["skypass"], ["kyte", "kyte", "southair", "hitit"]):
+    for codes in (["kyte"], old + ["skypass"], ["kyte", "kyte", "southair", "hitit", "travelian_test"]):
         assert http.put(f"{URL}/order", json={"product": "flights", "codes": codes, "expected": new}).status_code == 422
     assert actions(connection)[-1] == ("supplier_order_changed", "flights")
 
@@ -223,7 +223,7 @@ def test_only_super_admin_changes_the_status(admin, role):
 
 def test_reordering_keeps_the_status_of_a_supplier_without_a_row(admin):
     http, _ = admin
-    old, new = ["southair", "sooperfare", "kyte", "hitit"], ["kyte", "southair", "sooperfare", "hitit"]
+    old, new = ["southair", "sooperfare", "kyte", "hitit", "travelian_test"], ["kyte", "southair", "sooperfare", "hitit", "travelian_test"]
     answer = http.put(f"{URL}/order", json={"product": "flights", "codes": new, "expected": old})
     assert (by_code(answer)["kyte"]["status"], by_code(answer)["southair"]["status"]) == ("testing", "live")
 

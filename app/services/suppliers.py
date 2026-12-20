@@ -21,7 +21,9 @@ from typing import Callable
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.test_provider import TEST_PROVIDER
 from app.core.field_visibility import BACK_OFFICE_ROLES, FULL_VISIBILITY_ROLES, SEARCH_ROLES
+from app.db import test_ledger
 from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
@@ -62,6 +64,8 @@ SUPPLIERS: tuple[Supplier, ...] = (
     Supplier("sooperfare", "SooperFare", "flights", sooperfare.configured, lambda: settings.sooperfare_base_url, "SOOPERFARE_USERNAME, SOOPERFARE_PASSWORD"),
     Supplier("kyte", "Kyte", "flights", kyte.configured, lambda: settings.kyte_base_url, "flights/kyte/api-key"),
     Supplier("hitit", "Hitit (PIA)", "flights", hitit.configured, lambda: settings.hitit_base_url, "HITIT_USERNAME, HITIT_PASSWORD"),
+    # travelian#380: made-up flights to test the booking flow. No address and no credentials: it calls nothing.
+    Supplier(TEST_PROVIDER, "Travelian Test", "flights", test_ledger.ready, lambda: None, "none"),
     Supplier("dhillu_sahi", "Dhillu & Sahi", "groups", dhillu_sahi_configured, lambda: settings.dhillu_sahi_base_url, "group-ticketing/dhillu-sahi/password"),
     Supplier("skypass", "Skypass", "groups", skypass_configured, lambda: settings.skypass_endpoint, "group-ticketing/skypass/client-secret"),
     Supplier("al_haider", "Al Haider", "groups", al_haider_configured, lambda: settings.al_haider_base_url, "AL_HAIDER_ACCESS_TOKEN"),
@@ -114,13 +118,21 @@ async def current() -> dict[str, dict]:
     return _settings
 
 
+#: Suppliers that stay off until a Super Admin turns them on (no supplier_settings row = off).
+DEFAULT_OFF = frozenset({TEST_PROVIDER})
+
+
+def default_enabled(code: str) -> bool:
+    return code not in DEFAULT_OFF
+
+
 async def enabled(code: str) -> bool:
-    return (await current()).get(code, {}).get("enabled", True)
+    return (await current()).get(code, {}).get("enabled", default_enabled(code))
 
 
 def on_now(code: str) -> bool:
     """As last read, without asking the database (for plain functions; the paying step itself asks)."""
-    return _settings.get(code, {}).get("enabled", True)
+    return _settings.get(code, {}).get("enabled", default_enabled(code))
 
 
 def stored_now(code: str) -> dict:
@@ -137,7 +149,7 @@ def group_labels(code: str | None) -> dict[str, str | None]:
 # ---------- Testing / Live (issue 377) ----------
 
 #: Providers that start as Testing until a Super Admin switches them to Live (supplier_settings.status; no row = this list).
-DEFAULT_TESTING = frozenset({"kyte", "hitit", "al_ayyan"})
+DEFAULT_TESTING = frozenset({"kyte", "hitit", "al_ayyan", TEST_PROVIDER})
 #: Who may be served a Testing provider (searched, shown, priced, held): Super Admin and Admin only. Plain staff never.
 TESTING_ROLES = FULL_VISIBILITY_ROLES
 #: Agencies and the public site see PKR fares only.
@@ -180,7 +192,9 @@ def agency_may_use(code: str | None, viewer) -> bool:
 def visible_to(code: str | None, viewer) -> bool:
     """The one place both provider rules live: a Testing provider is for Super Admin and Admin only, and an agency gets only
     the providers turned on for it. `viewer` is a user (or a role name). Uses the settings as last read: await current()
-    first on a search path."""
+    first on a search path. The test provider is never for the website or a customer, whatever its status."""
+    if code == TEST_PROVIDER and _role_of(viewer) not in SEARCH_ROLES:
+        return False
     return (not is_testing(code) or _role_of(viewer) in TESTING_ROLES) and agency_may_use(code, viewer)
 
 

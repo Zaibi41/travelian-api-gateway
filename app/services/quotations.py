@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
+from app.core.test_provider import TEST_PROVIDER, is_test_reference
 from app.core.agency_user import agency_id_of
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
@@ -168,6 +169,8 @@ async def _fare(viewer: BackOfficeUser, body: QuotationCreate) -> tuple[object, 
     key = (viewer.user_id, body.search_id, *body.fare_ids)
     try:
         refs = live_flights._selected_refs(session, body.fare_ids)
+        if any(ref.provider == TEST_PROVIDER for ref in refs):  # travelian#380: a made-up fare is never quoted to a customer
+            raise QuotationError(422, "A test fare can't be quoted.", "test_fare")
         known = _PREVIEWED.get(key)
         if known and known[0] > time.monotonic():
             return session, _flights(refs), known[1], known[2]
@@ -341,6 +344,8 @@ async def link_booking(quotation: Quotation, viewer: BackOfficeUser, reference: 
     if quotation.booking_id:
         raise QuotationError(409, f"This quotation already became booking {quotation.booking_reference}.", "already_converted",
                              booking_id=quotation.booking_reference)
+    if is_test_reference(reference):  # travelian#380
+        raise QuotationError(422, "A test booking can't be linked to a quotation.", "test_booking")
     booking = await run_in_threadpool(store.find_booking, reference.strip())
     if booking is None or not await run_in_threadpool(_booking_in_scope, booking, viewer):  # another scope's: the same answer as none
         raise QuotationError(404, "No such booking.", "booking_not_found")

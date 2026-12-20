@@ -16,6 +16,8 @@ from datetime import datetime
 
 from sqlalchemy import text
 
+from app.core.test_provider import TEST_PROVIDER
+from app.db import test_ledger
 from app.db import agencies
 from app.db.supplier_bookings import _event
 
@@ -48,11 +50,13 @@ def expire_due(now: datetime) -> list[FlightExpired]:
     expired: list[FlightExpired] = []
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(
-            text("SELECT b.id, b.reference, b.pnr, b.currency, b.hold_expires_at, b.total_minor,"
+            text("SELECT b.id, b.reference, b.pnr, b.currency, b.hold_expires_at, b.total_minor, b.provider_id,"
                  " (SELECT COALESCE(SUM(p.amount_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id) AS paid" + _DUE
                  + " ORDER BY b.hold_expires_at FOR UPDATE OF b SKIP LOCKED"), {"now": now},
         ).mappings().all()
         for row in rows:
+            if row["provider_id"] == TEST_PROVIDER:  # travelian#380: its money is in the test ledger
+                row = {**row, "paid": test_ledger.paid_minor(connection, row["id"])}
             status = "paid_not_ticketed" if row["paid"] else "expired"
             action = json.dumps({"reason": "hold_expired", "at": now.isoformat(), "amount_minor": int(row["paid"])}) if row["paid"] else None
             connection.execute(text(

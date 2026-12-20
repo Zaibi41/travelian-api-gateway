@@ -240,7 +240,9 @@ def build_list(
     # Cards follow every filter except the card itself, so picking a card doesn't zero the others.
     in_filters = _filtered(tab, query, now, visibility)
     card_rule = card_rules(now, window_hours).get(query.card) if query.card else None
-    rows = sorted([b for b in in_filters if card_rule is None or card_rule(b)], key=_sort_key)
+    # travelian#380: test bookings are listed, but no card counts them (and so a card's list doesn't show them).
+    counted = [b for b in in_filters if not b.is_test]
+    rows = sorted(in_filters if card_rule is None else [b for b in counted if card_rule(b)], key=_sort_key)
     page = rows[query.offset:query.offset + query.limit]
 
     agencies = sorted({(b.agency_id, b.agency_name or b.agency_id) for b in tab if b.agency_id}, key=lambda a: a[1].lower())
@@ -252,7 +254,7 @@ def build_list(
     items = []
     for b in page:
         item = BookingListItem(
-            booking_id=b.booking_id, pnr=visible_pnr(b, visibility), product=b.product, customer_or_agency=customer_or_agency(b),
+            booking_id=b.booking_id, pnr=visible_pnr(b, visibility), product=b.product, customer_or_agency=customer_or_agency(b), test=b.is_test or None,
             statuses=_statuses(b), amount=_money(b.total_minor, b.currency),
             created_at=b.created_at, expires_at=b.hold_expires_at, sample=is_sample(b), data_label=data_label(b),
             **airline_of(b.itinerary),
@@ -263,7 +265,7 @@ def build_list(
 
     return BookingList(
         contains_sample_data=any(is_sample(b) for b in bookings),
-        cards=build_cards(in_filters, query.product, now, window_hours),
+        cards=build_cards(counted, query.product, now, window_hours),
         filter_options=options, total=len(rows), limit=query.limit, offset=query.offset, items=items,
     )
 
@@ -330,7 +332,7 @@ def build_detail(booking: BookingRow, visibility: FieldVisibility, people: Peopl
     if booking.itinerary:
         missing.remove("itinerary")
     detail = BookingDetail(
-        sample=is_sample(booking), sample_label=data_label(booking),
+        sample=is_sample(booking), sample_label=data_label(booking), test=booking.is_test or None,
         booking_id=booking.booking_id, pnr=visible_pnr(booking, visibility), product=booking.product,
         customer_or_agency=customer_or_agency(booking), statuses=_statuses(booking), amount=billable,
         deadline=booking.hold_expires_at, created_at=booking.created_at, updated_at=booking.updated_at,
