@@ -290,3 +290,26 @@ def test_role_access_lists_roles_and_changes_are_super_admin_only_and_audited(ad
     app.dependency_overrides[require_authenticated_user] = lambda: admin_identity
     assert client.get("/v1/admin/roles/access").status_code == 200
     assert client.put("/v1/admin/roles/staff/access", json={"modules": staff}).status_code == 403
+
+
+def test_reset_authenticator_needs_the_right_actor_and_is_audited(administration, monkeypatch):
+    from app.core import cognito_admin
+    from app.core.config import settings
+
+    client, _, admin_id, customer_id, _, connection = administration
+    _, staff_user = _user(connection, "s-mfa1", 4, "mfa@travelian.pk", "Sana", "mfa-username")
+    sent = []
+    monkeypatch.setattr(cognito_admin, "reset_authenticator", sent.append)
+    url = f"/v1/admin/users/{staff_user}/reset-authenticator"
+    monkeypatch.setattr(settings, "mfa_enabled", False)
+    assert client.post(url, json={"reason": "Lost phone"}).status_code == 409
+    monkeypatch.setattr(settings, "mfa_enabled", True)
+    assert client.post(f"/v1/admin/users/{customer_id}/reset-authenticator", json={"reason": "x"}).status_code == 409
+    assert client.post(f"/v1/admin/users/{admin_id}/reset-authenticator", json={"reason": "x"}).status_code == 403
+    assert client.post(url, json={"reason": "Called and confirmed"}).status_code == 200 and sent == ["mfa-username"]
+    row = connection.execute(text(
+        "SELECT action, after, reason FROM finance_audit_log WHERE action='user_mfa_reset'")).mappings().one()
+    assert row["reason"] == "Called and confirmed" and row["after"] == {"email": "mfa@travelian.pk"}
+    # An Admin can't reset a Travelian user.
+    connection.execute(text("UPDATE users SET role_id=5 WHERE id=:id"), {"id": admin_id})
+    assert client.post(url, json={"reason": "x"}).status_code == 403 and len(sent) == 1

@@ -64,3 +64,19 @@ def test_finance_sees_one_agencys_complete_ledger_and_others_are_refused(monkeyp
     assert (body["billed"]["amount_minor"], body["paid"]["amount_minor"], body["balance"]["amount_minor"], body["wallet_balance"]["amount_minor"]) == (100_000, 60_000, 40_000, 25_000)
     assert [e["kind"] for e in body["entries"]] == ["payment", "booking"]
     assert _client(monkeypatch, "agency_owner", {fv.FINANCE}).get("/v1/admin/finance/agency-wallets/ag-9/ledger").status_code == 403
+
+
+def test_wallet_payment_alert_goes_out_only_when_switched_on(monkeypatch):
+    from app.core.config import settings
+    from app.services import notifications
+
+    sent = []
+    monkeypatch.setattr(wallets, "pay_booking", lambda agency, ref, user: (1_000_000, 4_000_000, "paid"))
+    monkeypatch.setattr(notifications, "_agency_owner_emails", lambda agency_id: ["owner@agency.test"])
+    monkeypatch.setattr(notifications, "_send_to_one", lambda to, subject, body: sent.append((to, subject, body)) or True)
+    monkeypatch.setattr(settings, "agency_wallet_payment_alerts", False)
+    client().post("/v1/agency/bookings/TRV-1/pay-from-wallet")
+    assert sent == []
+    monkeypatch.setattr(settings, "agency_wallet_payment_alerts", True)
+    assert client().post("/v1/agency/bookings/TRV-1/pay-from-wallet").status_code == 200
+    assert [to for to, _, _ in sent] == ["owner@agency.test"] and "TRV-1" in sent[0][2]

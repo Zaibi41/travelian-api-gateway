@@ -8,13 +8,15 @@ import logging
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, BackgroundTasks, Path
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.api.routes.agency_dashboard import Viewer
+from app.core.config import settings
 from app.db import agency_wallets as wallets
+from app.services import notifications
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +60,16 @@ async def agency_wallet(viewer: Viewer):
 @router.post("/bookings/{booking_id}/pay-from-wallet", response_model=WalletPayment,
              responses={404: {"description": "No such booking in this agency."},
                         409: {"description": "Not enough in the wallet, hold expired, nothing due, or booking closed. Nothing was paid."}})
-async def pay_from_wallet(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+async def pay_from_wallet(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)], background: BackgroundTasks):
     """Pay everything still due on a held booking from the agency wallet."""
     try:
         paid, balance, status = await run_in_threadpool(wallets.pay_booking, viewer.agency_id, booking_id, viewer.user_id)
     except wallets.Refused as error:
         return JSONResponse({"detail": error.message, "code": error.code}, status_code=error.status)
     logger.info("Booking paid from agency wallet", extra={"agency_id": viewer.agency_id, "amount_minor": paid})
+    if settings.agency_wallet_payment_alerts:
+        background.add_task(notifications.agency_wallet_payment, agency_id=viewer.agency_id, reference=booking_id,
+                            amount_minor=paid, balance_minor=balance)
     return WalletPayment(amount_minor=paid, balance_minor=balance, payment_status=status)
 
 

@@ -273,7 +273,7 @@ def _send_to_one(to: str, subject: str, body: str) -> bool:
             Source=settings.notify_email_from, Destination={"ToAddresses": [to]}, Message=_message(subject, body, None))
         return True
     except Exception as error:  # noqa: BLE001 - email never changes a deposit
-        logger.warning("Agency deposit email not sent", extra={"error_type": type(error).__name__})
+        logger.warning("Agency email not sent", extra={"error_type": type(error).__name__})
         return False
 
 
@@ -290,3 +290,25 @@ async def agency_deposit_reviewed(*, to: str | None, approved: bool, amount_mino
         body = (f"Your deposit of {amount} (reference {reference}) was not approved.\n\nReason: {reason or '-'}\n\n"
                 "Nothing was added to your wallet. You can submit the deposit again with the right details.")
     return await run_in_threadpool(_send_to_one, to, subject, body)
+
+
+def _agency_owner_emails(agency_id: str) -> list[str]:
+    with agencies.application_engine().begin() as connection:
+        return list(connection.execute(
+            text("SELECT u.email FROM agency_cognito_assignments x JOIN users u ON u.id=x.user_id"
+                 " WHERE x.agency_id=:a AND u.role_id=2 AND u.active AND u.email IS NOT NULL"), {"a": agency_id}).scalars())
+
+
+async def agency_wallet_payment(*, agency_id: str, reference: str, amount_minor: int, balance_minor: int) -> None:
+    """travelian#383: tell the agency owner money left the wallet. Never raises: the payment is already made."""
+    try:
+        owners = await run_in_threadpool(_agency_owner_emails, agency_id)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Wallet payment alert not sent", extra={"agency_id": agency_id, "error_type": type(error).__name__})
+        return
+    amount = _money(amount_minor, "PKR")
+    body = "\n".join([f"{amount} was paid from your Travelian agency wallet.", "", f"Booking: {reference}",
+                      f"Balance now: {_money(balance_minor, 'PKR')}", "",
+                      "If nobody in your agency made this payment, contact Travelian now."])
+    for to in owners:
+        await run_in_threadpool(_send_to_one, to, f"Travelian: {amount} paid from your wallet", body)
