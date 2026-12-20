@@ -290,9 +290,15 @@ def _tickets(tickets: list[tuple[str, str]]) -> str:
 
 def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str, audience: str = "customer") -> str:
     strip_bg, strip_ink = TONES[tone]
-    footer_note = ("You're receiving this because you booked with Travelian. Please quote your booking reference in every message."
-                   if audience == "customer" else "Internal notification for Travelian staff. Don't forward it to customers.")
+    footer_note = {"customer": "You're receiving this because you booked with Travelian. Please quote your booking reference in every message.",
+                   "agency": "You're receiving this because you registered a Travel Partner account with Travelian.",
+                   }.get(audience, "Internal notification for Travelian staff. Don't forward it to customers.")
     socials = " &nbsp;·&nbsp; ".join(f'<a href="{_e(url)}" style="color:{BLUE};text-decoration:none;">{_e(name)}</a>' for name, url in SOCIAL)
+    reference_cell = "" if audience == "agency" else (
+        f'<td style="vertical-align:middle;text-align:right;font-family:{FONT};">'
+        f'<span style="display:block;font-size:11px;color:{MUTED};">Booking ref</span>'
+        f'<span style="display:block;font-family:{MONO};font-size:16px;font-weight:700;color:{NAVY};">{_e(reference)}</span></td>')
+    whatsapp_link = contact().whatsapp_url if audience == "agency" else _whatsapp(reference)
     return f"""<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -300,7 +306,7 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="x-apple-disable-message-reformatting">
 <meta name="color-scheme" content="light only">
-<title>{_e(status)}: {_e(reference)}</title>
+<title>{_e(status)}{": " + _e(reference) if reference else ""}</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=Plus+Jakarta+Sans:wght@700&amp;display=swap" rel="stylesheet">
 <style>
   @media only screen and (max-width: 620px) {{
@@ -320,10 +326,7 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
   <tr><td class="pad" style="padding:22px 32px;border-bottom:1px solid {LINE};">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
       <td style="vertical-align:middle;"><a href="{_site()}" style="text-decoration:none;"><img src="{_logo()}" width="148" height="42" alt="Travelian" style="display:block;width:148px;height:auto;border:0;"></a></td>
-      <td style="vertical-align:middle;text-align:right;font-family:{FONT};">
-        <span style="display:block;font-size:11px;color:{MUTED};">Booking ref</span>
-        <span style="display:block;font-family:{MONO};font-size:16px;font-weight:700;color:{NAVY};">{_e(reference)}</span>
-      </td>
+      {reference_cell}
     </tr></table>
   </td></tr>
   <tr><td class="pad" style="padding:12px 32px;background:{strip_bg};font-family:{FONT};font-size:14px;font-weight:700;color:{strip_ink};">{_e(status)}</td></tr>
@@ -331,7 +334,7 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
   <tr><td class="pad" style="padding:20px 32px 24px;background:#F8FAFC;border-top:1px solid {LINE};font-family:{FONT};font-size:13px;line-height:1.6;color:{MUTED};">
     <p style="margin:0 0 6px;font-family:{DISPLAY};font-size:14px;font-weight:700;color:{NAVY};">Travelian</p>
     <p style="margin:0;">Call <a href="tel:{_e(contact().tel)}" style="color:{BLUE};text-decoration:none;">{contact().phone}</a> &nbsp;·&nbsp;
-      WhatsApp <a href="{_e(_whatsapp(reference))}" style="color:{BLUE};text-decoration:none;">{_e(contact().whatsapp)}</a></p>
+      WhatsApp <a href="{_e(whatsapp_link)}" style="color:{BLUE};text-decoration:none;">{_e(contact().whatsapp)}</a></p>
     <p style="margin:0;"><a href="mailto:{contact().email}" style="color:{BLUE};text-decoration:none;">{contact().email}</a> &nbsp;·&nbsp; <a href="{_site()}" style="color:{BLUE};text-decoration:none;">www.travelian.pk</a></p>
     <p style="margin:0 0 10px;">{ADDRESS}</p>
     <p style="margin:0 0 10px;">{socials}</p>
@@ -349,7 +352,8 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
 def _text(status: str, lines: list[str], *, audience: str = "customer", reference: str | None = None) -> str:
     footer = [
         "", "--", "Travelian", f"Call {contact().phone}" + (f" · WhatsApp {_whatsapp(reference)}" if reference else f" or WhatsApp {contact().whatsapp}"), f"{contact().email} · www.travelian.pk", ADDRESS,
-        "Please quote your booking reference in every message." if audience == "customer" else "Internal notification for Travelian staff.",
+        {"customer": "Please quote your booking reference in every message.",
+         "agency": "You're receiving this because you registered a Travel Partner account with Travelian."}.get(audience, "Internal notification for Travelian staff."),
     ]
     return "\n".join([status.upper(), "", *lines, *footer]) + "\n"
 
@@ -769,6 +773,41 @@ def journey_reminder(reference: str, message: str) -> Email:
     text = _text(status, reference=reference, lines=message.split("\n"))
     return Email(f"Safe journey: booking {reference}", _layout(
         reference=reference, status=status, tone="info", preheader=preheader, body=body), text, preheader)
+
+
+# ---------- agency templates ----------
+
+def agency_welcome(contact_name: str | None, agency_name: str, sign_in_email: str, products: list[str]) -> Email:
+    """travelian#413: the agency was approved. `products` are the ones it can really search and book now (its turned-on,
+    Live providers); with none, nothing is promised about bookings. No password or other secret is ever included."""
+    url = f"{settings.b2b_site_url.rstrip('/')}/signin"
+    greeting = f"Hello {contact_name}," if contact_name else "Hello,"
+    status = "Account approved"
+    preheader = f"Your Travel Partner account for {agency_name} has been approved."
+    if products:
+        listed = products[0] if len(products) == 1 else f"{', '.join(products[:-1])} and {products[-1]}"
+        access = f"You can now sign in to the Travelian partner portal and search and book {listed}."
+        start = "To get started: top up your wallet, search, and book."
+    else:
+        access = ("You can now sign in to the Travelian partner portal. Our team is still setting up your booking access "
+                  "and will tell you when searching is ready.")
+        start = None
+    how = f"Sign in with {sign_in_email} and the password you registered with."
+    help_line = f"If you need help, WhatsApp us at {contact().whatsapp} or email {contact().email}."
+    body = (_heading("Welcome to Travelian")
+            + _p(_e(greeting))
+            + _p(f"Good news: your Travel Partner account for <strong>{_e(agency_name)}</strong> has been approved.")
+            + _p(_e(access))
+            + _button("Sign in to Travelian", url)
+            + _p(_e(how), size=14)
+            + (_p(_e(start)) if start else "")
+            + _p(_e(help_line))
+            + _p("Welcome aboard,<br>Team Travelian"))
+    lines = [greeting, "", preheader.replace("Your", "Good news: your", 1), "", access, "", f"Sign in: {url}", how, "",
+             *([start, ""] if start else []), help_line, "", "Welcome aboard,", "Team Travelian"]
+    return Email("Welcome to Travelian: your agency account is approved",
+                 _layout(reference="", status=status, tone="done", preheader=preheader, body=body, audience="agency"),
+                 _text(status, lines, audience="agency"), preheader)
 
 
 # ---------- staff templates ----------
