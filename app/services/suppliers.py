@@ -4,7 +4,8 @@
   supplier_settings (migration 0046): on/off, priority, environment, and a group supplier's public label and category.
 - Off takes the supplier out of every new search (or the payment gateway out of checkout). Bookings already made keep
   working: holds, payments already started, ticketing and refunds never look at this switch.
-- Health is the supplier's last answer in real use (supplier_health). No extra supplier calls are made.
+- Health is the supplier's last answer in real use (supplier_health). The one extra call: a failing group supplier's
+  inventory is read again until it answers (app.services.supplier_health_check).
 - Nothing here may break a search: without the database every supplier counts as on, in the built-in order.
 """
 
@@ -230,6 +231,12 @@ def record(code: str, ok: bool, error_code: str | None = None) -> None:
     task.add_done_callback(_writes.discard)
 
 
+def record_now(code: str, ok: bool, error_code: str | None = None) -> None:
+    """record() for a background job: written (and any alert emailed) before it returns. Blocking; never raises."""
+    _last_write[code] = (ok, monotonic())
+    _write(code, ok, error_code)
+
+
 def _write(code: str, ok: bool, error_code: str | None) -> None:
     from app.db import suppliers as store
 
@@ -240,8 +247,12 @@ def _write(code: str, ok: bool, error_code: str | None) -> None:
     except Exception as error:  # noqa: BLE001 - health is a by-product
         logger.info("Supplier health not saved", extra={"exception_type": type(error).__name__})
         return
-    if change is not None:
-        _email(code, change)
+    if change is None or _email(code, change):
+        return
+    try:
+        store.alert_not_sent(code, change)  # so the next answer sends it again
+    except Exception as error:  # noqa: BLE001
+        logger.info("Supplier alert not reset", extra={"exception_type": type(error).__name__})
 
 
 PRODUCT_LABEL = {"flights": "Flights", "groups": "Group fares", "hotels": "Hotels", "payments": "Payments"}
@@ -253,8 +264,9 @@ def _when(moment: datetime) -> str:
     return moment.astimezone(ZoneInfo("Asia/Karachi")).strftime("%d %b %Y, %H:%M PKT")
 
 
-def _email(code: str, change) -> None:
-    """The API failing / working again email to the team (NOTIFY_EMAILS). Never raises; a skipped email is logged."""
+def _email(code: str, change) -> bool:
+    """The API failing / working again email to the team (NOTIFY_EMAILS). Never raises; a skipped email is logged.
+    Returns whether it was sent."""
     from app.services import notifications
 
     supplier = BY_CODE[code]
@@ -275,6 +287,7 @@ def _email(code: str, change) -> None:
         sent, why = False, type(error).__name__
     if not sent:
         logger.warning(f"Supplier API email not sent ({why})", extra={"supplier": code, "outcome": change.kind})
+    return sent
 
 
 def health_state(configured: bool, row: dict | None, now: datetime | None = None) -> str:

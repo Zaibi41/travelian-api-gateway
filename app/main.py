@@ -46,12 +46,16 @@ async def lifespan(app: FastAPI):
     from app.services import ticket_deadlines
 
     deadlines = asyncio.create_task(ticket_deadlines.run_forever(stop))
+    # A failing group supplier is asked again, so its API failing / working again emails don't wait for a search (travelian#388).
+    from app.services import supplier_health_check
+
+    group_health = asyncio.create_task(supplier_health_check.run_forever(stop))
     try:
         yield
     finally:
         app.state.ready = False
         stop.set()
-        for task in (job, recovery, balances, reminders, alfalah_recheck, deadlines):
+        for task in (job, recovery, balances, reminders, alfalah_recheck, deadlines, group_health):
             task.cancel()
             try:
                 await task

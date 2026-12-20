@@ -159,6 +159,18 @@ def test_failing_api_is_emailed_once_after_the_wait_and_again_when_it_answers(ad
     assert store.save_health("kyte", True, None, start + timedelta(minutes=13), wait) is None
 
 
+def test_an_alert_that_was_not_sent_is_raised_again_by_the_next_answer(admin):
+    start, wait = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc), timedelta(minutes=5)
+    store.save_health("al_ayyan", False, "timeout", start, wait)
+    failing = store.save_health("al_ayyan", False, "timeout", start + timedelta(minutes=5), wait)
+    store.alert_not_sent("al_ayyan", failing)
+    assert store.save_health("al_ayyan", False, "timeout", start + timedelta(minutes=6), wait) == failing
+    recovered = store.save_health("al_ayyan", True, None, start + timedelta(minutes=8), wait)
+    store.alert_not_sent("al_ayyan", recovered)
+    again = store.save_health("al_ayyan", True, None, start + timedelta(minutes=9), wait)
+    assert (again.kind, again.failing_since) == ("recovered", start)
+
+
 def test_a_blip_that_answers_again_is_never_emailed(admin):
     start, wait = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc), timedelta(minutes=5)
     assert store.save_health("hitit", False, "timeout", start, wait) is None
