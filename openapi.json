@@ -188,6 +188,17 @@
             "title": "Active",
             "type": "boolean"
           },
+          "agency_deposits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Approved agency deposits paid into it."
+          },
           "bank_name": {
             "anyOf": [
               {

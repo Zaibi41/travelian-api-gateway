@@ -897,6 +897,7 @@ class AccountView(BaseModel):
     top_ups_paid: BookingMoney = Field(description="Supplier top-ups paid from it.")
     supplier_payments: BookingMoney | None = Field(None, description="Ticket Sale Entry supplier costs paid from it by bank transfer.")
     expenses: BookingMoney | None = Field(None, description="Finance > Expenses paid from it (not voided).")
+    agency_deposits: BookingMoney | None = Field(None, description="Approved agency deposits paid into it.")
     current_balance: BookingMoney
 
 
@@ -912,6 +913,7 @@ def _account_view(a: ops.AccountBalance) -> AccountView:
                        iban=a.iban, ownership=a.ownership, active=a.active, opening_balance=money(a.opening_minor),  # type: ignore[arg-type]
                        sales_received=money(a.sales_received_minor), top_ups_paid=money(a.top_ups_paid_minor),  # type: ignore[arg-type]
                        supplier_payments=money(a.supplier_payments_minor), expenses=money(a.expenses_minor),  # type: ignore[arg-type]
+                       agency_deposits=money(a.agency_deposits_minor),  # type: ignore[arg-type]
                        current_balance=money(a.current_minor))  # type: ignore[arg-type]
 
 

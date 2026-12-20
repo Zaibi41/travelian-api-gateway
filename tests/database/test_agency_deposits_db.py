@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
-from app.db import agency_deposits as deposits, agency_wallets as wallets, finance, payment_accounts
+from app.db import agency_deposits as deposits, agency_wallets as wallets, finance, finance_ops, payment_accounts
 from app.main import app
 from app.services import deposit_receipt, notifications
 
@@ -212,6 +212,18 @@ def test_approve_credits_exactly_the_amount_once_as_a_deposit_entry(world):
     assert sent[-1][0] == "agency" and sent[-1][1]["approved"] is True and sent[-1][1]["to"] == "owner1@x.pk"
     mine = as_user(world, "owner1").get("/v1/agency/deposits").json()["items"][0]
     assert mine["status"] == "approved"
+
+
+def test_only_an_approved_deposit_enters_the_bank_book(world):
+    _, _, _, account, *_ = world
+    deposit = submit(world).json()["deposit"]
+
+    def book():
+        return next(a for a in finance_ops.account_balances() if a.id == account.id)
+
+    assert (book().agency_deposits_minor, book().current_minor) == (0, 0)
+    assert as_user(world, "fin").post(f"/v1/admin/finance/deposits/{deposit['id']}/approve").status_code == 200
+    assert (book().agency_deposits_minor, book().current_minor) == (500_000, 500_000)
 
 
 def test_a_failed_credit_leaves_the_deposit_pending(world, monkeypatch):
