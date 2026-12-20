@@ -30,7 +30,9 @@ from app.db import booking_people, group_holds as store, payment_tests, public_b
 from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupHoldRequest
 from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
-from app.services import flight_pricing_rules as pricing_rules, group_holds, notifications, suppliers
+from app.core.agency_user import pricing_agency_of
+from app.services import agency_pricing, group_holds, notifications, suppliers
+from app.services import flight_pricing_rules as pricing_rules
 from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_customers
 from app.services.group_ticketing_view import Party, inventory_view
 from app.services import customer_emails
@@ -284,7 +286,9 @@ def calendar_scope(viewer, provider: str | None = None) -> tuple:
         scope = (*scope, "testing")
     # Issue 378: agencies with different providers never share remembered fares, and a change applies at once.
     mine = tuple(sorted(getattr(viewer, "providers", ()))) if suppliers.is_agency(viewer) else ()
-    return (*scope, mine) if mine else scope
+    scope = (*scope, mine) if mine else scope
+    agency = pricing_agency_of(viewer)  # issue 379: an agency with its own rules has its own remembered fares
+    return (*scope, ("agency", agency, agency_pricing.today())) if agency_pricing.has_rules(agency, "flights") else scope
 
 
 def remember_admin_search(request, view, viewer) -> None:

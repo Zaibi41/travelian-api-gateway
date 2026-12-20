@@ -31,7 +31,7 @@ class GroupCalendar(BaseModel):
 
 
 def build(groups: list[GroupInventory], origin: str, destination: str, adults: int, today: date, days: int = 60,
-          channel: str = "b2c") -> GroupCalendar:
+          channel: str = "b2c", agency_id: str | None = None) -> GroupCalendar:
     matches = filter_group_inventory(groups, origin=origin, destination=destination, adults=adults)
     by_day: dict[date, list[GroupMoney]] = {}
     for group in matches:
@@ -40,7 +40,7 @@ def build(groups: list[GroupInventory], origin: str, destination: str, adults: i
                 day = date.fromisoformat(str(ticket.departure_date)[:10])
             except ValueError:
                 continue
-            price = selling_price(supplier_cost(ticket), ticket, channel)
+            price = selling_price(supplier_cost(ticket), ticket, channel, agency_id)
             if price is not None:
                 by_day.setdefault(day, []).append(price)
     last_offered = max(by_day, default=today)

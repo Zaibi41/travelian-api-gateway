@@ -23,6 +23,7 @@ from app.services.group_ticketing import (
 )
 from app.schemas.flights import VendorIssue, VendorResult
 from app.services.flight_pricing_rules import channel_for
+from app.core.agency_user import pricing_agency_of
 from app.services.vendor_fanout import gather_vendor_calls
 from app.vendors.group_ticketing.dhillu_sahi.auth import DhilluSahiAuthClient, DhilluSahiAuthError
 
@@ -269,6 +270,11 @@ async def request_group_quote(request: GroupQuoteRequest) -> GroupQuoteAcknowled
     )
 
 
+def _priced_for(viewer) -> str | None:
+    """The agency whose own pricing rules apply (issue 379); inventory_for and search_for may get no viewer."""
+    return None if viewer is None else pricing_agency_of(viewer)
+
+
 def _searching(viewer) -> dict:
     """An agency's search calls only the agency's providers (issue 378)."""
     return {"viewer": viewer} if suppliers.is_agency(viewer) else {}
@@ -281,7 +287,7 @@ async def inventory_for(visibility: FieldVisibility, channel: str = "b2c", viewe
     except GroupInventoryUnavailable as exc:
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
     await suppliers.current()
-    return inventory_view(for_viewer(groups, viewer), visibility, channel)
+    return inventory_view(for_viewer(groups, viewer), visibility, channel, agency_id=_priced_for(viewer))
 
 
 async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility, channel: str = "b2c", viewer=None) -> GroupInventoryView:
@@ -295,7 +301,8 @@ async def search_for(request: "GroupSearchRequest", visibility: FieldVisibility,
         for_viewer(groups, viewer), origin=request.origin, destination=request.destination, departure_date=request.departure_date,
         adults=request.adults, children=request.children, infants=request.infants,
     )
-    return inventory_view(matches, visibility, channel, Party(adults=request.adults, children=request.children, infants=request.infants))
+    return inventory_view(matches, visibility, channel, Party(adults=request.adults, children=request.children, infants=request.infants),
+                          _priced_for(viewer))
 
 
 @router.get("/inventory", response_model=GroupInventoryView, response_model_exclude_none=True)
@@ -321,7 +328,7 @@ async def fetch_group_ticket(ticket_id: UUID, viewer: Viewer) -> GroupTicketView
     await suppliers.current()
     if ticket_hidden_for(ticket, viewer):
         raise HTTPException(status_code=404, detail="Ticket is not available in current inventory")
-    return ticket_view(ticket, viewer.visibility, channel_for(viewer.role))
+    return ticket_view(ticket, viewer.visibility, channel_for(viewer.role), agency_id=_priced_for(viewer))
 
 
 @router.post("/check-availability", response_model=GroupAvailabilityResponse, response_model_exclude_unset=True)
@@ -485,4 +492,5 @@ async def group_fare_calendar(viewer: Viewer, origin: str, destination: str, adu
         raise HTTPException(status_code=503, detail="Group inventory is temporarily unavailable") from exc
     await suppliers.current()
     groups = for_viewer(groups, viewer)
-    return group_calendar.build(groups, origin, destination, adults, date.today(), channel=channel_for(viewer.role)).model_dump(mode="json", exclude_none=True)
+    return group_calendar.build(groups, origin, destination, adults, date.today(), channel=channel_for(viewer.role),
+                                agency_id=_priced_for(viewer)).model_dump(mode="json", exclude_none=True)

@@ -32,6 +32,11 @@ def agency_id_of(viewer: BackOfficeUser) -> str | None:
     return getattr(viewer, "agency_id", None)
 
 
+def pricing_agency_of(viewer: BackOfficeUser) -> str | None:
+    """The agency whose own pricing rules apply to this viewer (issue 379); None for Travelian's staff and the website."""
+    return getattr(viewer, "agency_id", None) or getattr(viewer, "pricing_agency_id", None)
+
+
 def resolve_agency_viewer(identity: AuthenticatedUser, actions: frozenset[str] = frozenset()) -> BackOfficeUser:
     from sqlalchemy import text
 

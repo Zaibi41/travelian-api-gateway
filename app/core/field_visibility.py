@@ -100,6 +100,9 @@ class BackOfficeUser:
     actions: frozenset[str] = frozenset()
     #: Agency roles only (issue 378): the providers the agency may search and book. Empty = none.
     providers: frozenset[str] = field(default=frozenset(), kw_only=True)
+    #: Agency roles only (issue 379): the agency whose own pricing rules apply to what this viewer is quoted. The search
+    #: and price check routes use this class for agencies too (AgencyViewer carries agency_id for the others).
+    pricing_agency_id: str | None = field(default=None, kw_only=True)
 
     def can(self, action: str) -> bool:
         return action in self.actions
@@ -115,12 +118,15 @@ def _back_office_user(identity, allowed: set[str] = BACK_OFFICE_ROLES, denied: s
             raise HTTPException(403, denied)
         granted = granted_permissions(connection, profile.id, profile.role_id)
         providers: frozenset[str] = frozenset()
+        agency_id: str | None = None
         if profile.role in SEARCH_ROLES - BACK_OFFICE_ROLES:  # agency roles: read on every request, so a change applies at once
             from app.db import agency_access
 
             providers = agency_access.allowed_for_user(connection, profile.id)
+            agency_id = agency_access.agency_of_user(connection, profile.id)
     return BackOfficeUser(user_id=profile.id, role=profile.role, visibility=resolve_visibility(profile.role, granted),
-                          actions=resolve_actions(profile.role, granted), providers=providers)
+                          actions=resolve_actions(profile.role, granted), providers=providers,
+                          pricing_agency_id=agency_id)
 
 
 async def require_back_office(

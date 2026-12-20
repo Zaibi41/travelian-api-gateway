@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
-from app.core.agency_user import PartnerViewer
+from app.core.agency_user import PartnerViewer, pricing_agency_of
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
 from app.schemas.flights import FlightSearchRequest
@@ -26,7 +26,7 @@ from app.schemas.live_flights import (FareView, FlightMoney, PassengerPrice, Fli
                                       ItineraryView, JourneyView, ProviderStatus, SegmentView)
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairClient, SouthairError, SouthairNotConfigured, configured_client
-from app.services import baggage, restricted_airlines, suppliers
+from app.services import agency_pricing, baggage, restricted_airlines, suppliers
 from app.services import flight_pricing_rules as pricing_rules
 from app.vendors.flights.sooperfare import client as sooperfare
 from app.vendors.flights.sooperfare import normalize as sf_normalize
@@ -61,6 +61,8 @@ class FareRef:
     ht: "HtRef | None" = None
     #: Who it is sold to (b2c or b2b), for the pricing rules: set by the search, the same at reprice and hold.
     channel: str = "b2c"
+    #: The agency it is sold to (its own pricing rules, issue 379); None for Travelian and the website.
+    agency_id: str | None = None
     #: Multi-city: which searched flight this fare is for (1, 2, ...); 0 for one-way and round trip.
     leg: int = 0
     #: The supplier's base fare per adult at the search, in minor units, for a pricing rule on the base fare (SooperFare
@@ -109,6 +111,7 @@ class SearchSession:
     expires_at: float
     fares: dict[str, FareRef] = field(default_factory=dict)
     channel: str = "b2c"
+    agency_id: str | None = None
 
 
 _sessions: OrderedDict[str, SearchSession] = OrderedDict()
@@ -182,7 +185,10 @@ def sell(cost_minor: int, adjust_minor: "int | pricing_rules.Adjust" = 0, base_m
     percent = max(settings.flight_markup_percent, Decimal(0))
     fixed = max(settings.flight_markup_fixed_minor, 0)
     raw = Decimal(cost_minor) * (1 + percent / 100) + fixed + rule_minor(adjust_minor, cost_minor, base_minor)
-    return max(_whole_rupees_up(raw), RUPEE_MINOR)
+    price = max(_whole_rupees_up(raw), RUPEE_MINOR)
+    if isinstance(adjust_minor, pricing_rules.Adjust):  # then the agency's own rule, never below the cost (issue 379)
+        price = agency_pricing.apply(price, cost_minor, adjust_minor.agency, base_minor)
+    return price
 
 
 RUPEE_MINOR = 100
@@ -280,7 +286,8 @@ def _set_saving(view: "FareView | ItineraryFareView", counts: list[tuple[str, in
         return
     if sum(number * rule_minor(adjust_minor, cost_each[kind], (base_each or {}).get(kind)) for kind, number in counts) >= 0:
         return
-    rows = selling_by_type(counts, cost_each, adult_extra, 0, base_each)
+    own = adjust_minor.agency if isinstance(adjust_minor, pricing_rules.Adjust) else ()
+    rows = selling_by_type(counts, cost_each, adult_extra, pricing_rules.Adjust(agency=own), base_each)  # without the global rule only
     if not rows:
         return
     original = sum(number * each for _, number, each in rows)
@@ -598,7 +605,7 @@ def _add_sooperfare(session: SearchSession, results: list[sf_normalize.Result], 
                         normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                         _sf_segment(direction, flight, fare), provider=SOOPERFARE,
                         sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel,
-                        adult_base_minor=fare.adult_base_each_minor,
+                        agency_id=session.agency_id, adult_base_minor=fare.adult_base_each_minor,
                     )
                     fare_views.append(_sf_fare_view(fare_id, fare, viewer, session.request.adults, passenger_counts(session.request),
                                                     session.fares[fare_id]))
@@ -752,7 +759,7 @@ def _sf_itineraries(session: SearchSession, results: list[sf_normalize.Result], 
                         direction, f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
                         normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                         _sf_segment(direction, flight, fare, leg=leg), provider=SOOPERFARE,
-                        sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel, leg=leg,
+                        sf=SfRef(result.provider, flight.signature, fare.signature), channel=session.channel, leg=leg, agency_id=session.agency_id,
                         adult_base_minor=fare.adult_base_each_minor,
                     )
                     refs.append(session.fares[fare_id])
@@ -848,7 +855,7 @@ def _add_kyte(session: SearchSession, flights: list[ky_normalize.Flight], transa
                 normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                 _ky_segment(flight, fare), provider=KYTE,
                 ky=KyRef(fare.offer_id, transaction_id, fare.currency, tuple(sorted(fare.each.items())), fare.total_minor, fare.passengers),
-                channel=session.channel,
+                channel=session.channel, agency_id=session.agency_id,
             )
             fare_views.append(_ky_fare_view(fare_id, fare, viewer, counts, session.fares[fare_id]))
         flights_by_direction[flight.direction].append((flight.departure_local or "", FlightView(
@@ -938,6 +945,7 @@ def _add_hitit(session: SearchSession, flights: list[ht_normalize.Flight], respo
                 flight.direction, f"{flight.origin}{flight.destination}", flight.signature, fare.name, "",
                 normalize.Amount(Decimal(each) / 100, fare.currency) if each is not None else None,
                 _ht_segment(flight, fare), provider=HITIT, ht=_ht_ref(flight, fare, response_id), channel=session.channel,
+                agency_id=session.agency_id,
             )
             fare_views.append(_ht_fare_view(fare_id, fare, viewer, counts, session.fares[fare_id]))
         flights_by_direction[flight.direction].append((flight.departure_local or "", FlightView(
@@ -979,7 +987,7 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     """Southair and SooperFare in parallel (D24): results merged by direction; a provider that fails doesn't hide the
     other's results ("Some results may be missing" then). SooperFare is searched only when configured."""
     session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=0,
-                            channel=pricing_rules.channel_for(viewer.role))
+                            channel=pricing_rules.channel_for(viewer.role), agency_id=pricing_agency_of(viewer))
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
     # Issue 377: a Testing provider (Kyte, Hitit by default) is searched for Super Admin and Admin only.
     on = {code: stored.get(code, {}).get("enabled", True) and suppliers.visible_to(code, viewer) for code in ("southair", "sooperfare", KYTE, HITIT)}
@@ -1041,7 +1049,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
                 for fare in flight.fares:
                     fare_id = secrets.token_urlsafe(12)
                     session.fares[fare_id] = FareRef(direction, leg.route_key, flight.key, fare.code, fare.fare_hash, fare.adult_total,
-                                                     segment(direction, leg, flight, fare), channel=session.channel)
+                                                     segment(direction, leg, flight, fare), channel=session.channel,
+                                                     agency_id=session.agency_id)
                     fare_views.append(_fare_view(fare_id, fare, viewer, currency, passenger_counts(request), session.fares[fare_id]))
                 flights_by_direction[direction].append((flight.departure_local or "", FlightView(
                     id=secrets.token_urlsafe(9), airline_code=flight.airline_code, airline_name=flight.airline_name,
@@ -1374,7 +1383,8 @@ async def price_selection(request: FlightSearchRequest, wanted: list[FareRef], c
         if fare is None:
             raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
         fresh.append(FareRef(ref.direction, ref.route_key, ref.flight_key, fare.code, fare.fare_hash, fare.adult_total,
-                             segment(ref.direction, leg, flight, fare), channel=ref.channel))
+                             segment(ref.direction, leg, flight, fare), channel=ref.channel,
+                             agency_id=ref.agency_id))
 
     fallback = await account_currency(client)
     counts = [("ADT", request.adults), ("CHD", request.children), ("INF", request.infants)]

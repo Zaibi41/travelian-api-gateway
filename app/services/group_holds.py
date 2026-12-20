@@ -222,7 +222,7 @@ async def _mark_failed(booking_id: str, viewer: BackOfficeUser, reason_code: str
 
 async def _research(ticket_id: str | None, adults: int, old_cost: GroupMoney | None,
                     fetch: Callable[[], Awaitable[list[GroupInventory]]] | None, nothing: str,
-                    channel: str = "b2c") -> GroupHoldError | None:
+                    channel: str = "b2c", agency_id: str | None = None) -> GroupHoldError | None:
     """Search again after the supplier refused or said the price or seats changed, and answer with the same messages
     as before a hold: gone, not enough seats, or the new price. None when none of them applies."""
     if not ticket_id:
@@ -233,7 +233,7 @@ async def _research(ticket_id: str | None, adults: int, old_cost: GroupMoney | N
         return None if error.status == 503 else GroupHoldError(409, f"This group fare is no longer available. Search again. {nothing}", "fare_gone")
     if fresh.remaining is not None and fresh.remaining < adults:
         return GroupHoldError(409, f"Only {fresh.remaining} seat{'s' if fresh.remaining != 1 else ''} left on this fare. {nothing}", "not_enough_seats")
-    old, new = selling_price(old_cost, fresh, channel), selling_price(supplier_cost(fresh), fresh, channel)
+    old, new = selling_price(old_cost, fresh, channel, agency_id), selling_price(supplier_cost(fresh), fresh, channel, agency_id)
     if new is not None and old is not None and new != old:
         return GroupHoldError(409, f"The price has changed to {money_text(new.amount_minor, new.currency)} per adult. {nothing} "
                                    "Search again to hold at the new price.", "price_changed",
@@ -244,9 +244,10 @@ async def _research(ticket_id: str | None, adults: int, old_cost: GroupMoney | N
 
 
 async def _after_refusal(request: GroupHoldRequest, ticket: GroupTicket,
-                         fetch: Callable[[], Awaitable[list[GroupInventory]]] | None, channel: str) -> GroupHoldError:
+                         fetch: Callable[[], Awaitable[list[GroupInventory]]] | None, channel: str,
+                         agency_id: str | None = None) -> GroupHoldError:
     """The supplier refused (e.g. the ticket changed since the listing, or sold out): search again."""
-    return await _research(str(request.ticket_id), request.adults, supplier_cost(ticket), fetch, "Nothing was held.", channel) \
+    return await _research(str(request.ticket_id), request.adults, supplier_cost(ticket), fetch, "Nothing was held.", channel, agency_id) \
         or GroupHoldError(409, "The supplier didn't hold the seats. Nothing was held.", "not_held")
 
 
@@ -704,7 +705,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     # The selling price per adult: the staff's (whole rupees, not below the supplier cost) or the default
     # (supplier price + the group markup; markup 0 when unset). Shared rule: app.services.pricing.
     listing_cost = supplier_cost(ticket)
-    listing_selling = selling_price(listing_cost, ticket, channel_for(viewer.role))
+    listing_selling = selling_price(listing_cost, ticket, channel_for(viewer.role), agency_id_of(viewer))
     if listing_cost is None or listing_selling is None:
         raise GroupHoldError(409, "The provider sent no price for this fare. Nothing was held.", "no_price")
     selling_each = _selling_each(request, listing_cost, listing_selling, viewer)
@@ -714,7 +715,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     type_cost = {"ADT": listing_cost, **{kind: cost for kind, cost in (("CHD", type_costs(ticket).get("child")), ("INF", type_costs(ticket).get("infant")))
                                        if cost is not None and (request.children if kind == "CHD" else request.infants)}}
     type_selling = {"ADT": selling_each, **{kind: price.amount_minor for kind, cost in type_cost.items() if kind != "ADT"
-                                            for price in [selling_price(cost, ticket, channel_for(viewer.role))] if price is not None}}
+                                            for price in [selling_price(cost, ticket, channel_for(viewer.role), agency_id_of(viewer))] if price is not None}}
     unpriced = [word for kind, word, n in (("CHD", "child", request.children), ("INF", "infant", request.infants)) if n and kind not in type_selling]
     selling_total = sum(type_selling.get(p.type, 0) for p in request.passengers)
     supplier_total = sum(type_cost[p.type].amount_minor for p in request.passengers if p.type in type_cost)
@@ -764,7 +765,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         held = await provider.hold(ticket, resolved.passengers, resolved.contact)
     except SupplierRefused:
         await _mark_failed(booking_id, viewer, "refused")
-        raise await _after_refusal(request, ticket, fetch, channel_for(viewer.role)) from None
+        raise await _after_refusal(request, ticket, fetch, channel_for(viewer.role), agency_id_of(viewer)) from None
     except Exception:  # noqa: BLE001 - unclear outcome, never retried
         logger.warning("Group hold failed", extra={"vendor": ticket.vendor, "reference": reference})
         await _mark_failed(booking_id, viewer, "not_confirmed")

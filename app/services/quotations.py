@@ -108,7 +108,7 @@ async def _group_ticket(ticket_id: str, viewer: BackOfficeUser, party: Party):
         raise QuotationError(404, gone, "fare_gone")
     if ticket.remaining is not None and ticket.remaining < party.adults + party.children + party.infants:
         raise QuotationError(409, "There aren't enough seats left on this group fare.", "not_enough_seats")
-    view = ticket_view(ticket, viewer.visibility, channel_for(viewer.role), party)
+    view = ticket_view(ticket, viewer.visibility, channel_for(viewer.role), party, agency_id_of(viewer))
     if view.party_total is None:
         raise QuotationError(422, "This group fare has no price for every traveler type quoted. Quote adults only, or choose another fare.",
                              "not_quotable")

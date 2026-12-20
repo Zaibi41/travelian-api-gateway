@@ -134,6 +134,7 @@ def agency_has_every_provider_by_default(request, monkeypatch):
     monkeypatch.setattr(agency_access, "allowed", lambda connection, agency_id: frozenset())
     monkeypatch.setattr(agency_access, "allowed_for_user", lambda connection, user_id: frozenset())
     monkeypatch.setattr(agency_access, "allowed_for_agency", lambda agency_id: frozenset())
+    monkeypatch.setattr(agency_access, "agency_of_user", lambda connection, user_id: None)
 
 
 def pytest_configure(config):

@@ -29,14 +29,14 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException
 
-from app.core.agency_user import PartnerViewer
+from app.core.agency_user import PartnerViewer, pricing_agency_of
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
 from app.schemas.hotels import (
     DestinationSuggestView, DestinationView, HotelMoney, HotelProviderStatus, HotelRateView, HotelSearchRequest,
     HotelSearchView, HotelView,
 )
-from app.services import hotelbeds_hotels, suppliers
+from app.services import agency_pricing, hotelbeds_hotels, suppliers
 from app.vendors.hotels.hotelbeds import normalize as hotelbeds_normalize
 from app.vendors.hotels.hotelbeds.client import HotelbedsError, HotelbedsNotConfigured
 from app.vendors.hotels.hotelbeds.client import configured_client as hotelbeds_client
@@ -129,20 +129,28 @@ class Price:
     cost_minor: int  # the supplier price in `currency` (converted when sold in Rs)
 
 
-def price(amount: Decimal, currency: str, usd_to_pkr: Decimal | None, min_selling: Decimal | None = None) -> Price:
+def price(amount: Decimal, currency: str, usd_to_pkr: Decimal | None, min_selling: Decimal | None = None,
+          agency_id: str | None = None, supplier: str | None = None) -> Price:
     """The selling price of a supplier amount: in Rs (whole rupees, rounded up) when the supplier prices in PKR or the USD
     rate is set; otherwise in the supplier's currency. `min_selling` (same currency as `amount`): the lowest price the hotel
-    allows (Hotelbeds' hotelMandatory sellingRate); the selling price is never below it."""
+    allows (Hotelbeds' hotelMandatory sellingRate); the selling price is never below it.
+    `agency_id` and `supplier`: then the agency's own rule on the whole stay (app.services.agency_pricing), never below the
+    supplier price or `min_selling`."""
     percent = settings.hotel_markup_percent or Decimal("0")
     selling = amount * (1 + percent / 100)
     if min_selling is not None and min_selling > selling:
         selling = min_selling
-    if currency == "USD" and usd_to_pkr:
+    converted = currency == "USD" and bool(usd_to_pkr)
+    if converted:
         amount, selling, currency = amount * usd_to_pkr, selling * usd_to_pkr, "PKR"
     if currency != "PKR":
         return Price(currency, int((selling * 100).quantize(Decimal("1"), ROUND_CEILING)), to_minor(amount))
-    rupees = selling.quantize(Decimal("1"), ROUND_CEILING)
-    return Price("PKR", int(rupees) * 100, to_minor(amount))
+    rupees = int(selling.quantize(Decimal("1"), ROUND_CEILING)) * 100
+    rules = agency_pricing.parts(agency_id, "hotels", supplier, None, currency)
+    if rules:  # `amount` is in Rs by now; the hotel's minimum may still be in the supplier's currency
+        minimum = None if min_selling is None else to_minor(min_selling * usd_to_pkr if converted else min_selling)
+        rupees = agency_pricing.apply(rupees, to_minor(amount), rules, floor_minor=minimum)
+    return Price("PKR", rupees, to_minor(amount))
 
 
 async def exchange_rate() -> Decimal | None:
@@ -241,7 +249,8 @@ async def _hotel_content(hids: list[int], client: RateHawkClient) -> tuple[dict[
 
 def _rate_view(rate_id: str, ref: RateRef, viewer: BackOfficeUser) -> HotelRateView:
     rate = ref.rate
-    priced = price(rate.amount, rate.currency, ref.usd_to_pkr, ref.extra.min_selling if ref.extra else None)
+    priced = price(rate.amount, rate.currency, ref.usd_to_pkr, ref.extra.min_selling if ref.extra else None,
+                   pricing_agency_of(viewer), ref.supplier)
     total = priced.selling_minor
     view = HotelRateView(
         id=rate_id, room_type=rate.room_name, board=rate.board, nights=rate.nights,
