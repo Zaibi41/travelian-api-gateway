@@ -11307,6 +11307,36 @@
         "title": "GroupSearchRequest",
         "type": "object"
       },
+      "GroupSearchView": {
+        "description": "The website's and staff/agency search answer. Partner and inventory answers stay GroupInventoryView.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/GroupView"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "description": "Seconds left until expires_at when this answer was sent. Count down from this: it does not depend on the device's clock.",
+            "readOnly": true,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "expires_at",
+          "expires_in_seconds"
+        ],
+        "title": "GroupSearchView",
+        "type": "object"
+      },
       "GroupSource": {
         "description": "Which supplier fare this is. Only for viewers with the supplier names permission.",
         "properties": {
@@ -12952,6 +12982,12 @@
             "title": "Expires At",
             "type": "string"
           },
+          "expires_in_seconds": {
+            "description": "Seconds left until expires_at when this answer was sent. Count down from this: it does not depend on the device's clock.",
+            "readOnly": true,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
           "hotels": {
             "items": {
               "$ref": "#/components/schemas/HotelView"
@@ -13004,7 +13040,8 @@
           "expires_at",
           "status",
           "destination",
-          "hotels"
+          "hotels",
+          "expires_in_seconds"
         ],
         "title": "HotelSearchView",
         "type": "object"
@@ -47515,7 +47552,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GroupInventoryView"
+                  "$ref": "#/components/schemas/GroupSearchView"
                 }
               }
             },
@@ -47809,7 +47846,7 @@
     },
     "/v1/hotels/search": {
       "post": {
-        "description": "Hotels with their rates, cheapest first. Rate IDs stay valid for 15 minutes, for the user who searched.",
+        "description": "Hotels with their rates, cheapest first. Rate IDs stay valid until expires_at, for the user who searched.",
         "operationId": "search_hotels_v1_hotels_search_post",
         "requestBody": {
           "content": {
@@ -49995,7 +50032,7 @@
     },
     "/v1/public/hotels/search": {
       "post": {
-        "description": "Hotels with their rooms in Rs, cheapest first. Never the supplier's name, cost or IDs. Room IDs stay valid for\n15 minutes (search again after).",
+        "description": "Hotels with their rooms in Rs, cheapest first. Never the supplier's name, cost or IDs. Room IDs stay valid until\nexpires_at (search again after).",
         "operationId": "search_hotels_v1_public_hotels_search_post",
         "requestBody": {
           "content": {

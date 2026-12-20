@@ -228,3 +228,22 @@ def test_supplier_console_write_switch_and_unknown_outcome(monkeypatch):
     assert (response.status_code, response.json()["code"]) == (504, "outcome_unknown")
     response = http.post("/v1/admin/suppliers/ratehawk/operations/overview", json={})
     assert (response.status_code, response.json()["code"]) == (503, "not_configured")
+
+
+def test_hotel_search_and_hotel_page_last_as_long_as_a_flight_search(monkeypatch):
+    """Issue #395: FLIGHT_SEARCH_VALID_MINUTES, the one setting, also times hotel results and their rate IDs."""
+    from app.api.routes import public
+
+    monkeypatch.setattr(public.service, "check_rate", lambda *args: None)
+    monkeypatch.setattr(public, "_ip", lambda request: "test")
+    monkeypatch.setattr(hotel_search.suppliers, "currency_allowed", lambda *args: True)  # no USD rate set: keep USD rates
+    with patch.object(settings, "flight_search_valid_minutes", 7):
+        view = run_search(public.service.WEBSITE_SEARCH_VIEWER, fake_client())
+    assert 418 <= view.expires_in_seconds <= 420
+    session = hotel_search.get_session(view.search_id, public.service.WEBSITE_SEARCH_VIEWER.user_id)
+    assert session.expires_at == pytest.approx(view.expires_at.timestamp(), abs=0.001)
+    hotel = view.hotels[0]
+    for rate in hotel.rates:
+        rate.bookable = True
+    answer = asyncio.run(public.hotel_rooms(public.PublicHotelLookup(search_id=view.search_id, hotel_id=hotel.id), request=None))
+    assert 418 <= answer["expires_in_seconds"] <= 420

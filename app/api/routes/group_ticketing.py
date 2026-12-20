@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.booking_security import require_booking_authorization
 from app.services import suppliers
 from app.core.field_visibility import BackOfficeUser, FieldVisibility, require_search_viewer
-from app.services.group_ticketing_view import GroupInventoryView, GroupTicketView, Party, inventory_view, supplier_cost, ticket_view
+from app.services.group_ticketing_view import GroupInventoryView, GroupSearchView, GroupTicketView, Party, SearchValidity, inventory_view, supplier_cost, ticket_view
 from app.core.config import settings
 from app.services.group_ticketing import (
     GroupInventoryUnavailable,
@@ -304,10 +304,11 @@ async def fetch_group_inventory(viewer: Viewer) -> GroupInventoryView:
     return await inventory_for(viewer.visibility, channel_for(viewer.role), viewer)
 
 
-@router.post("/search", response_model=GroupInventoryView, response_model_exclude_none=True)
-async def search_group_inventory(request: GroupSearchRequest, viewer: Viewer) -> GroupInventoryView:
+@router.post("/search", response_model=GroupSearchView, response_model_exclude_none=True)
+async def search_group_inventory(request: GroupSearchRequest, viewer: Viewer) -> GroupSearchView:
     """Search combined one-way inventory; adult count defaults to one."""
-    return await search_for(request, viewer.visibility, channel_for(viewer.role), viewer)
+    view = await search_for(request, viewer.visibility, channel_for(viewer.role), viewer)
+    return GroupSearchView(data=view.data, expires_at=SearchValidity.starting_now().expires_at)
 
 
 @router.get("/tickets/{ticket_id}", response_model=GroupTicketView, response_model_exclude_none=True)

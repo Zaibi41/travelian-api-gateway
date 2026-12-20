@@ -9,7 +9,8 @@
 - Selling price = supplier price + HOTEL_MARKUP_PERCENT (unset = 0). Rates arrive in USD until RateHawk's production key
   prices in PKR: with the USD -> PKR rate set in Settings (gateway#97) they are converted and sold in Rs, rounded up to a
   whole rupee; without it they stay in the supplier's currency (rounded up to a whole cent) and can't be booked.
-- Callers get opaque hotel and rate IDs bound to them for SEARCH_TTL; supplier hashes stay here.
+- Callers get opaque hotel and rate IDs bound to them for FLIGHT_SEARCH_VALID_MINUTES (issue 395);
+  supplier hashes stay here.
   Provider name only with "see supplier names", supplier cost only with "see cost and margin".
 - Hotel Inventory (manual hotels) isn't served by the gateway yet (docs/backend-todo.md); D25 merges
   it into this list when it is.
@@ -44,7 +45,6 @@ from app.vendors.hotels.ratehawk.client import RateHawkClient, RateHawkError, Ra
 
 logger = logging.getLogger(__name__)
 
-SEARCH_TTL_SECONDS = 15 * 60
 MAX_SESSIONS = 500
 #: Searches kept per partner client (for its rate listing), so partners can't push out other people's searches.
 PARTNER_SESSIONS = 20
@@ -334,7 +334,7 @@ async def _none(value):
 
 async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_factory=None, hotelbeds_factory=None) -> HotelSearchView:
     session = HotelSearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request,
-                                 expires_at=_now() + SEARCH_TTL_SECONDS)
+                                 expires_at=_now() + settings.flight_search_valid_minutes * 60)
     expires_at = datetime.fromtimestamp(session.expires_at, timezone.utc)
     usd_to_pkr = await exchange_rate()
     await suppliers.current()  # issue 377: a Testing supplier is searched for Super Admin and Admin only
