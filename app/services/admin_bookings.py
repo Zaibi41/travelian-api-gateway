@@ -17,7 +17,7 @@ from app.core.field_visibility import FieldVisibility
 from app.db.booking_people import People
 from app.db.bookings import BookingRow
 from app.services.admin_dashboard import (
-    CLOSED, DASHBOARD_PRODUCTS, OPEN_HOLD, attention_kind, is_expiring_hold, is_unknown_issuance, is_payment_pending, is_pending_issuance, period_range,
+    CLOSED, DASHBOARD_PRODUCTS, OPEN_HOLD, attention_kind, expires_within, is_unknown_issuance, period_range,
 )
 from app.services import baggage, group_terms
 from app.services.group_ticketing_status import ticketing_status
@@ -198,9 +198,7 @@ def card_rules(now: datetime, window_hours: int):
         "on_hold": lambda b: _open_hold(b, now),
         "cancelled": lambda b: b.status in CLOSED,  # cancelled or expired
         "unpaid": lambda b: payment_status(b) != "paid" and b.status not in CLOSED,  # part-paid still owes money
-        "expiring_soon": lambda b: (
-            b.status in OPEN_HOLD and b.hold_expires_at is not None and now < b.hold_expires_at <= now + window
-        ),
+        "expiring_soon": lambda b: expires_within(b, now, window),
         # The dashboard's needs-action cards open these: the same classification, so the numbers agree.
         "awaiting_issuance": lambda b: attention_kind(b, now, window) == "pending_issuance",
         "hold_deadlines": lambda b: _open_hold(b, now),
@@ -211,9 +209,6 @@ def card_rules(now: datetime, window_hours: int):
     }
 
 
-FLIGHT_ONLY_CARDS = {"awaiting_issuance", "hold_deadlines", "payment_pending", "paid_not_issued", "unknown_issuance"}
-
-
 def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int) -> BookingListCards:
     """Counts over the rows in the current filters (spec 7: "total records in the filter")."""
     rules = card_rules(now, window_hours)
@@ -221,13 +216,13 @@ def build_cards(rows: list[BookingRow], product: str | None, now: datetime, wind
     cards = BookingListCards(
         all_bookings=len(rows), confirmed=count("confirmed"), on_hold=count("on_hold"), cancelled=count("cancelled"),
         unpaid=count("unpaid"), expiring_soon=count("expiring_soon"), expiring_window_hours=window_hours,
+        payment_pending=count("payment_pending"),  # every tab: the dashboard counts every product (travelian#368)
     )
     if product in ("flight", "group"):
         cards.hold_deadlines = count("hold_deadlines")
     if product == "flight":
-        # The dashboard's issuance and payment rules cover flights only; a group tab would show a false 0.
+        # The dashboard's issuance rules cover flights only; a group tab would show a false 0.
         cards.awaiting_issuance = count("awaiting_issuance")
-        cards.payment_pending = count("payment_pending")
         cards.paid_not_issued = count("paid_not_issued")
         cards.unknown_issuance = count("unknown_issuance")
     return cards

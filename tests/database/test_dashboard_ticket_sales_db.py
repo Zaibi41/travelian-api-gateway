@@ -90,13 +90,15 @@ def test_bookings_list_holds_the_same_entries_as_the_dashboard_card(database):
     dashboard = summary(_read_bookings(FINANCE_VIEWER)).needs_action.payment_pending
     assert dashboard == 2  # the Flights entry and the Group entry
     flights = listing(FINANCE_VIEWER, product="flight")
-    assert flights.cards.payment_pending == 1  # the chip is a Flights-tab card, as for bookings
+    assert flights.cards.payment_pending == 1
     pending = listing(FINANCE_VIEWER, product="flight", card="payment_pending")
     assert [i.booking_id for i in pending.items] == [f"TSE-{flight.number}"] and pending.total == 1
     assert {i.booking_id for i in flights.items} == {f"TSE-{flight.number}", f"TSE-{flight.number - 1}"}
-    # The Group tab lists its entry; it has no Payment pending chip (a Group tab shows none, as before).
+    # The Group tab counts and lists its own entry; All Bookings, which the card opens, has both (travelian#368).
     group_tab = listing(FINANCE_VIEWER, product="group")
-    assert [i.booking_id for i in group_tab.items] == [f"TSE-{grp.number}"] and group_tab.cards.payment_pending is None
+    assert [i.booking_id for i in group_tab.items] == [f"TSE-{grp.number}"] and group_tab.cards.payment_pending == 1
+    everything = listing(FINANCE_VIEWER, card="payment_pending")
+    assert everything.total == everything.cards.payment_pending == dashboard
     assert flights.items[0].amount is not None and not hasattr(flights.items[0], "supplier_cost")
     # Staff without Finance: only their own entries, as on the dashboard.
     own = listing(OTHER_STAFF, product="flight")
