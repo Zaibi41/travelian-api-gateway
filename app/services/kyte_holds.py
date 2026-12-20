@@ -1,5 +1,5 @@
-"""Kyte booking (Book Flights) for back-office staff. On Kyte's sandbox it is a test booking with no real seat; with the
-live address and KYTE_LIVE_BOOKING_ENABLED it is a real one (the same steps).
+"""Kyte booking (Book Flights). On Kyte's sandbox it is a test booking with no real seat, for back-office staff only; with
+the live address and KYTE_LIVE_BOOKING_ENABLED it is a real one (the same steps), for back-office and agency users.
 
 1. Fresh price check (Offer Details): the offer totals must still be exactly the priced ones, and the selling total the
    one the user confirmed.

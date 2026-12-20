@@ -814,7 +814,7 @@ def _ky_segment(flight: ky_normalize.Flight, fare: ky_normalize.Fare) -> dict:
 
 def _ky_fare_view(fare_id: str, fare: ky_normalize.Fare, viewer: BackOfficeUser, counts: list[tuple[str, int]],
                   ref: "FareRef | None" = None) -> FareView:
-    # Kyte fares are requests (staff confirm and book) unless Kyte booking is on, which is for back-office staff only.
+    # Kyte fares are requests (staff confirm and book) unless this viewer can hold them (can_book).
     view = FareView(id=fare_id, name=fare.name, baggage=fare.baggage.short(), baggage_detail=fare.baggage.detail(),
                     booking_mode="hold" if can_book(viewer, KYTE) else "request")
     each = fare.adult_each_minor
@@ -1439,9 +1439,12 @@ def booking_enabled(provider: str) -> bool:
 
 
 def can_book(viewer: BackOfficeUser, provider: str = "southair") -> bool:
-    from app.core.field_visibility import BACK_OFFICE_ROLES
+    """Whether this signed-in user may hold this provider's fare: back office and agency users alike (travelian#375),
+    never the website. A Kyte sandbox booking holds no real seat, so it stays back office only."""
+    from app.core.field_visibility import BACK_OFFICE_ROLES, SEARCH_ROLES
 
-    return booking_enabled(provider) and viewer.role in BACK_OFFICE_ROLES
+    roles = BACK_OFFICE_ROLES if provider == KYTE and kyte.sandbox() else SEARCH_ROLES
+    return booking_enabled(provider) and viewer.role in roles
 
 
 _DOCUMENTS: dict[tuple[str, tuple[str, ...]], tuple[float, list[dict] | RepriceError]] = {}

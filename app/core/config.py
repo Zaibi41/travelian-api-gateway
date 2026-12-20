@@ -121,7 +121,8 @@ class Settings(BaseSettings):
     kyte_timeout_seconds: float = Field(25.0, gt=0, le=60)
     # Website searches include Kyte only with this on (default: back-office searches only, e.g. while on the sandbox).
     kyte_public_enabled: bool = False
-    # Staff can book Kyte fares. Sandbox (KYTE_BASE_URL above): test bookings, paid with Kyte's test cards; no real seat.
+    # Kyte booking. Sandbox (KYTE_BASE_URL above): test bookings for back-office staff, paid with Kyte's test cards; no real
+    # seat. Live: real bookings for back-office and agency users.
     # Going live: KYTE_BASE_URL and KYTE_API_KEY from Kyte, KYTE_LIVE_BOOKING_ENABLED=true and KYTE_PAYMENT_METHOD, the method
     # Kyte set up for Travelian (agencyWallet: a wallet at the airline; agencyCash: BSP). No card is ever sent on live.
     kyte_live_booking_enabled: bool = False

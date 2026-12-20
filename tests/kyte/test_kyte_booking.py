@@ -1,4 +1,4 @@
-"""Kyte booking (Book Flights): back-office staff on the sandbox only, unpaid and without a PNR. Fake transport only."""
+"""Kyte booking (Book Flights): unpaid and without a PNR; agencies only on live, never on the sandbox. Fake transport only."""
 
 import asyncio
 from contextlib import contextmanager
@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.core.agency_user import AgencyViewer
 from app.core.config import settings
 from app.core.field_visibility import NONE, BackOfficeUser
 from app.schemas.live_flights import HoldRequest
@@ -150,3 +151,27 @@ def test_live_bookings_are_real_ones():
     saved = save.call_args.kwargs
     assert saved["is_test"] is False and saved["supplier_response"]["sandbox"] is False and event.await_count == 1
     assert kyte_holds.TEST_BOOKING not in view.warnings and kyte_holds.NO_PNR_YET in view.warnings
+
+
+@pytest.mark.parametrize("role", ["agency_owner", "agency_staff"])
+def test_agencies_book_live_fares_like_back_office(role):
+    """travelian#375: with a real seat to hold, an agency gets Book, not Request to book, and the hold is its own."""
+    from app.db import bookings as booking_store
+
+    agency = AgencyViewer("a1", role, NONE, providers=frozenset({"kyte"}), agency_id="agency-1")
+    with patch.object(settings, "kyte_live_booking_enabled", True), patch.object(settings, "kyte_payment_method", "agencyWallet"), \
+         patch.object(settings, "kyte_base_url", "https://api.gokyte.com"), patch.dict(suppliers._settings, {"kyte": {"status": "live"}}), \
+         patch.object(suppliers, "pkr_only", return_value=False):  # the recorded fares are in EUR
+        client = fake()
+        fare, priced = quote(client, agency)
+        assert fare.booking_mode == "hold" and priced.booking_mode == "hold" and priced.booking_enabled is True
+        request = HoldRequest(quote_id=priced.quote_id, confirmed_total=priced.selling_total.model_dump(), passengers=[ADULT],
+                              contact={"first_name": "Test", "last_name": "Customer", "email": "ops@example.invalid", "phone_code": "92", "phone": "3001234567"})
+        save, stamp = MagicMock(return_value="TRV-KY3"), MagicMock()
+        with patch.object(flight_holds.supplier_bookings, "save_hold", save), patch.object(flight_holds, "_save_people", MagicMock(return_value=[])), \
+             patch.object(booking_store, "stamp_agency", stamp), patch.object(flight_holds.notifications, "booking_event", AsyncMock()):
+            view = asyncio.run(flight_holds.hold(request, agency, kyte_factory=lambda: client))
+        assert live_flights.can_book(BackOfficeUser("w", "website", NONE), "kyte") is False
+    assert view.booking_id == "TRV-KY3" and view.supplier_cost is None and view.profit is None
+    stamp.assert_called_once_with("TRV-KY3", "agency-1")
+    assert client.book.await_count == 1
