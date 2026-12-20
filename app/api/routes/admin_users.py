@@ -76,6 +76,13 @@ async def reset_password(user_id: UUID, body: PasswordReset, user: Admin):
     return await run_in_threadpool(store.reset_password, user, user_id, body.reason.strip())
 
 
+@router.post("/users/{user_id}/reset-authenticator", response_model=UserRecord)
+async def reset_authenticator(user_id: UUID, body: PasswordReset, user: Admin):
+    """Lost phone: turns the user's authenticator app off; they set it up again at their next sign-in. The reason says
+    how the person was checked. Audited."""
+    return await run_in_threadpool(store.reset_authenticator, user, user_id, body.reason.strip())
+
+
 @router.get("/users/{user_id}/history", response_model=list[UserAdminEvent])
 async def user_history(user_id: UUID, limit: Limit = 20, offset: Offset = 0):
     return await run_in_threadpool(store.history, user_id, limit, offset)

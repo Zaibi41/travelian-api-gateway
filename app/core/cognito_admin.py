@@ -54,6 +54,31 @@ def reset_password(username: str) -> None:
         raise HTTPException(503, "Password reset isn't set up on the server yet.") from None
 
 
+def reset_authenticator(username: str) -> None:
+    """Turns the person's authenticator app off (lost phone); they set it up again. Needs IAM permission
+    `cognito-idp:AdminSetUserMFAPreference` on the pool."""
+    region, pool_id = pool()
+    try:
+        admin_client(region).admin_set_user_mfa_preference(
+            UserPoolId=pool_id, Username=username, SoftwareTokenMfaSettings={"Enabled": False, "PreferredMfa": False})
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        if code in ("AccessDeniedException", "UnrecognizedClientException", "InvalidClientTokenId"):
+            logger.warning("Cognito authenticator reset refused by AWS (%s): IAM permission missing", code)
+            raise HTTPException(503, "Authenticator reset isn't set up on the server yet.") from None
+        if code == "UserNotFoundException":
+            raise HTTPException(404, "This user isn't in the sign-in system any more.") from None
+        if code in ("NotAuthorizedException", "InvalidParameterException"):
+            raise HTTPException(409, "Cognito can't reset this user's authenticator.") from None
+        if code in ("LimitExceededException", "TooManyRequestsException"):
+            raise HTTPException(429, "Too many resets. Try again in a few minutes.") from None
+        logger.warning("Cognito authenticator reset failed: %s", code)
+        raise HTTPException(502, "The sign-in system didn't answer. Try again.") from None
+    except BotoCoreError:
+        logger.warning("Cognito authenticator reset failed: no answer or no AWS credentials")
+        raise HTTPException(503, "Authenticator reset isn't set up on the server yet.") from None
+
+
 def invite_user(email: str, name: str) -> tuple[str, str]:
     """Creates the person in the user pool; Cognito emails them a temporary password, and they choose their own at
     their first sign-in. The email is marked verified (Travelian staff typed it for them). Returns (username, sub).

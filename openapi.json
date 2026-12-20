@@ -4462,7 +4462,7 @@
                 "type": "null"
               }
             ],
-            "description": "Flights tab only: open holds not fully paid and not past their deadline (the dashboard's Payment pending).",
+            "description": "The dashboard's Payment pending, on every tab: open holds not fully paid and not past their deadline, and Ticket Sale Entries sold with money still to collect.",
             "title": "Payment Pending"
           },
           "unknown_issuance": {
@@ -6434,9 +6434,30 @@
             "title": "Client Id",
             "type": "string"
           },
+          "idle_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Timeout Minutes"
+          },
           "issuer": {
             "title": "Issuer",
             "type": "string"
+          },
+          "mfa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MfaState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "modules": {
             "additionalProperties": {
@@ -14726,6 +14747,36 @@
           "card_fees"
         ],
         "title": "MethodRow",
+        "type": "object"
+      },
+      "MfaState": {
+        "properties": {
+          "enforced": {
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "enrolled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enrolled"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enrolled",
+          "required",
+          "enforced"
+        ],
+        "title": "MfaState",
         "type": "object"
       },
       "MismatchList": {
@@ -44843,6 +44894,65 @@
           }
         ],
         "summary": "User History",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}/reset-authenticator": {
+      "post": {
+        "description": "Lost phone: turns the user's authenticator app off; they set it up again at their next sign-in. The reason says\nhow the person was checked. Audited.",
+        "operationId": "reset_authenticator_v1_admin_users__user_id__reset_authenticator_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Authenticator",
         "tags": [
           "user administration"
         ]

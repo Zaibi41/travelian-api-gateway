@@ -269,6 +269,16 @@ class Settings(BaseSettings):
     alfalah_recheck_min_age_seconds: float = Field(600, ge=60, le=86_400)
     alfalah_recheck_max_age_seconds: float = Field(172_800, ge=3600, le=1_209_600)
     alfalah_recheck_batch: int = Field(50, ge=1, le=500)
+    # travelian#383: authenticator-app sign-in. All off by default. Turn MFA_ENABLED on only after the Cognito user pool
+    # allows software-token MFA (docs/api/authenticator.md), or nobody can finish setting it up. With it on, Travelian
+    # staff are only asked and logged (report only); MFA_STAFF_ENFORCE=true then refuses staff without an authenticator.
+    # It is optional for agency users and never asked of customers.
+    mfa_enabled: bool = False
+    mfa_staff_enforce: bool = False
+    # Sign out of the portal after this many minutes without activity. 0 (default): never.
+    session_idle_minutes: int = Field(0, ge=0, le=1440)
+    # Email the agency owner for each payment from the agency wallet (needs NOTIFY_EMAIL_ENABLED).
+    agency_wallet_payment_alerts: bool = False
     model_config = SettingsConfigDict(
         env_file=ENV_FILE, env_file_encoding="utf-8", extra="ignore"
     )

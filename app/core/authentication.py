@@ -182,10 +182,15 @@ async def require_authenticated_user(
     if credentials is None or len(request.headers.getlist("authorization")) != 1:
         raise unauthorized()
     # JWKS retrieval and RSA verification must not block the ASGI event loop.
-    return await asyncio.to_thread(
+    user = await asyncio.to_thread(
         get_verifier(issuer, client_id, settings.cognito_agency_claim).verify,
         credentials.credentials,
     )
+    if settings.mfa_enabled and settings.mfa_staff_enforce:
+        from app.core import mfa
+
+        await asyncio.to_thread(mfa.require_for_staff, user, credentials.credentials, request.scope["path"])
+    return user
 
 
 class IdTokenProfile(BaseModel):

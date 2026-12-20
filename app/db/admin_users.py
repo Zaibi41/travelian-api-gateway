@@ -263,6 +263,39 @@ def reset_password(identity, user_id, reason: str):
         return detail(connection, user_id)
 
 
+def reset_authenticator(identity, user_id, reason: str):
+    """Lost phone (travelian#383): turns the person's authenticator off so they set it up again. A Super Admin resets
+    Travelian staff; a Super Admin or Admin resets agency users, after checking who is asking (the reason). Audited."""
+    from app.core import mfa
+    from app.core.config import settings
+
+    if not settings.mfa_enabled:
+        raise HTTPException(409, "Authenticator sign-in isn't switched on.")
+    with transaction() as connection:
+        actor = ensure_user(connection, identity)
+        _require_administrator(actor)
+        target = connection.execute(
+            text("SELECT id, role_id, cognito_sub, cognito_username, email FROM users WHERE id=:id"), {"id": str(user_id)}
+        ).mappings().one_or_none()
+        if target is None:
+            raise HTTPException(404, "User not found.")
+        if actor.id == str(user_id):
+            raise HTTPException(403, "Another Super Admin has to reset your authenticator.")
+        if target["role_id"] in AUDIENCES["staff"]:
+            if actor.role != "super_admin":
+                raise HTTPException(403, "Only a Super Admin can reset a Travelian user's authenticator.")
+        elif target["role_id"] not in AGENCY_ROLE_IDS:
+            raise HTTPException(409, "Only Travelian and agency users have an authenticator.")
+        if not target["cognito_username"]:
+            raise HTTPException(409, "This user hasn't signed in since names were added, so their sign-in account isn't known yet. Ask them to sign in once.")
+    cognito_admin.reset_authenticator(target["cognito_username"])
+    mfa.forget(target["cognito_sub"])
+    with transaction() as connection:
+        audit(connection, Actor(actor.id, actor.role), "user_mfa_reset", "user", str(user_id),
+              after={"email": target["email"]}, reason=reason)
+        return detail(connection, user_id)
+
+
 def _role_access(connection, role: str) -> dict:
     if role == "super_admin":
         return {"role": role, "label": ROLE_LABELS[role], "locked": True, "updated_at": None,
