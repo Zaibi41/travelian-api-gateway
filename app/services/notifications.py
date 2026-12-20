@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 KINDS = {"hold_created", "booking_requested", "restricted_request", "bank_transfer_hold", "paid_issuance_pending", "auto_issued",
          "auto_issue_failed", "paid_not_ticketed", "book_only_hold", *("paid_not_issued", "paid_not_issued_30m", "paid_hold_lost"),
-         "contact_message", "ticket_deadline", "agency_application", "agency_deposit"}
+         "contact_message", "ticket_deadline", "agency_application", "agency_deposit", "supplier_booking_unconfirmed"}
 
 #: Red alerts: a customer paid by card and has no ticket. Shown as urgent in the admin (Notifications > Booking alerts).
 URGENT_KINDS = frozenset({"paid_not_issued", "paid_not_issued_30m", "paid_hold_lost", "low_supplier_balance"})
@@ -111,6 +111,7 @@ async def booking_event(kind: str, *, reference: str, passenger: str | None, rou
         "payment_slip_uploaded": "Payment slip uploaded: check and confirm",
         "possible_double_booking": "Possible double booking: check before taking payment",
         "supplier_price_higher": "Booked at a higher supplier price: check the cost",
+        "supplier_booking_unconfirmed": "Supplier booking not confirmed: check with the supplier",
     }
     title = f"{titles.get(kind, 'Booking')}: {reference}"
     details = {"reference": reference, "passenger": passenger, "route": route, "fare": _money(fare_minor, currency),

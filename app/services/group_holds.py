@@ -2,7 +2,8 @@
 price re-checked -> issue tickets; or release; or the hold expires.
 
 Each group source plugs in as a GroupHoldProvider (docs/api/group-holds.md). Skypass holds and
-releases seats (no issuing: its submit-booking is not built). Dhillu & Sahi holds through add-booking
+releases seats (with SKYPASS_SUBMIT_BOOKING_ENABLED it also books on hold at Skypass; no issuing).
+Dhillu & Sahi holds through add-booking
 (GROUP_DHILLU_SAHI_HOLD_ENABLED); it has no release call, so nothing is released at our expiry (the
 supplier cancels the hold by itself). State-changing supplier calls are never retried here; the expiry
 job (group_hold_expiry) retries only releases.
@@ -12,8 +13,9 @@ completed ('held'). A supplier failure marks it 'hold_failed' (nothing pending).
 but the record can't be completed, the supplier PNR is kept on a 'hold_unrecorded' record and the
 seats are released where the provider can.
 
-The hold time is Travelian's own: expiry = creation + GROUP_HOLD_MINUTES, kept on the booking.
-No supplier expiry is used. After it, payments and issuing are refused even if the supplier still
+The hold time is Travelian's own: expiry = creation + GROUP_HOLD_MINUTES, kept on the booking, unless the
+supplier gives a usable one (Dhillu & Sahi cancel_at, Skypass time_left of the booking on hold).
+After it, payments and issuing are refused even if the supplier still
 holds the seats, and the job gives the seats back. The supplier price per adult from the listing
 becomes the selling price (group markup) and the booking total. Before issuing, the supplier cost is
 checked again. The selling price is never recalculated: when the cost moved, issuing stops with
@@ -140,7 +142,8 @@ NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider", "al_ayyan"}
 #: What each group source supports today (reported, not used for routing).
 SUPPORT = {
     "skypass": "Inventory; hold and release (hold-available-seats, release-seats; no hold id, expiry or price in the answer); "
-               "price re-check from the ticket detail. No issuing: submit-booking is not built.",
+               "with SKYPASS_SUBMIT_BOOKING_ENABLED (default off) a booking on hold (submit-booking, released with cancel-booking); "
+               "price re-check from the ticket detail. No issuing.",
     "dhillu_sahi": "Inventory; hold through add-booking (holds unpaid, cancelled by itself at the supplier; no cancel or "
                    "release call) behind GROUP_DHILLU_SAHI_HOLD_ENABLED; booking detail read after the hold. No price re-check, no issuing.",
     "al_haider": "Inventory; hold through create/booking behind GROUP_AL_HAIDER_HOLD_ENABLED (default off until Al Haider confirms "
@@ -259,6 +262,11 @@ NOT_RECORDED_RELEASING = "Supplier hold not recorded, the seats are being releas
 EXPIRY_UNCONFIRMED_SOURCES = {"al_haider", "al_ayyan"}
 
 
+#: Shown to viewers with supplier access on a hold whose booking at the supplier was sent but not identified, or not sent.
+BOOKING_UNCONFIRMED = "Supplier booking not confirmed: check the supplier's bookings and release manually"
+BOOKING_NOT_MADE = "Seats held only: no booking was made at the supplier"
+
+
 def _unreleasable_notice(vendor: str | None) -> str:
     return NOT_RELEASED if vendor in EXPIRY_UNCONFIRMED_SOURCES else NOT_RECORDED_EXPIRES
 
@@ -360,6 +368,11 @@ def supplier_notice(booking: store.GroupBooking, provider: GroupHoldProvider | N
         return NOT_RELEASED if booking.release_failed else _unreleasable_notice(booking.provider)
     if booking.supplier_cancelled:
         return SUPPLIER_CANCELLED
+    state = booking.supplier_booking.get("state")
+    if state in ("submitting", "unknown") and status in ("held", "expired", "paid_not_ticketed"):
+        return BOOKING_UNCONFIRMED
+    if state == "not_sent" and status in ("held", "expired"):
+        return BOOKING_NOT_MADE
     return getattr(provider, "supplier_hold_notice", None) if status in ("held", "expired") else None
 
 
@@ -693,6 +706,15 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
                              [(["passengers", index, field], "Enter the passport's issue date." if field == "document_issue_date"
                                else "A passport is needed for this fare.") for index, field in missing])
 
+    # Skypass with SKYPASS_SUBMIT_BOOKING_ENABLED: the seat hold is followed by a booking on hold in the signed-in user's
+    # name. A website guest has no portal user, so a website hold stays a seat hold.
+    submits = not website and not request_only and bool(getattr(provider, "submits_booking", False))
+    missing = provider.booking_check(resolved.passengers) if submits else []
+    if missing:
+        raise GroupHoldError(422, "This fare needs a passport for every traveler: number, expiry date and nationality.", "invalid_passengers",
+                             [(["passengers", index, field], "Enter the nationality." if field == "nationality"
+                               else "A passport is needed for this fare.") for index, field in missing])
+
     # Issue #17: no second booking for a passenger already booked on this route and date (flights or groups), checked
     # before our record is written and before any supplier call. The passengers stay claimed until the record exists.
     journeys = duplicate_bookings.itinerary_journeys(_itinerary(ticket))
@@ -808,6 +830,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         ))
     except Exception as error:  # noqa: BLE001 - the supplier holds seats we couldn't record: never lose the PNR
         raise await _unrecorded(booking_id, reference, held, provider, ticket.vendor, request.adults, viewer, error_reason(error)) from None
+    if submits:
+        expires_at = await _book_at_supplier(reference, held, provider, ticket, resolved.passengers, viewer, lead) or expires_at
     await notifications.booking_event("hold_created", reference=reference, passenger=lead, route=ticket.sector,
                                       fare_minor=selling.amount_minor * request.adults, currency=selling.currency, pnr=held.pnr,
                                       hold_expires_at=expires_at)
@@ -820,6 +844,66 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     view = await read(reference, viewer)
     view.saved_people = outcomes
     return view
+
+
+# ---------- the booking at the supplier (Skypass submit-booking) ----------
+
+async def _book_at_supplier(reference: str, held: HeldSeats, provider, ticket: GroupTicket, passengers: list[HoldPassenger],
+                            viewer: BackOfficeUser, lead: str) -> datetime | None:
+    """After the seats are held and recorded: one submit-booking, then the booking found in the supplier's list. Never
+    raises and never sends twice: the seat hold stands whatever happens. Returns the supplier's expiry when usable."""
+    from app.vendors.group_ticketing.skypass.booking import Agent
+    from app.vendors.group_ticketing.skypass.holds import booking_ref
+
+    sent = False
+    state: dict = {}
+    outcome = None
+
+    async def before_send() -> None:
+        nonlocal sent
+        await run_in_threadpool(lambda: store.save_supplier_booking(
+            reference, viewer.user_id, supplier_ref=booking_ref(held.supplier_ref, None),
+            state={"state": "submitting", "at": _now().isoformat()}))
+        sent = True
+
+    try:
+        name, email = await run_in_threadpool(store.agent_details, viewer.user_id)
+        if not email:
+            state = {"state": "not_sent", "reason": "no_agent_email"}
+        else:
+            outcome = await provider.submit(ticket.source_ticket_id, passengers, Agent(viewer.user_id, name or email, email), before_send)
+    except Exception as error:  # noqa: BLE001 - recorded below; never retried
+        code = getattr(error, "error_code", type(error).__name__)
+        state = {"state": "unknown" if sent else "not_sent", "reason": code}
+
+    supplier_ref, expires, found = held.supplier_ref, None, outcome.found if outcome else None
+    if found is not None:
+        supplier_ref, expires = booking_ref(held.supplier_ref, found.booking_id), found.expires_at
+        state = {"state": "booked", "booking_id": found.booking_id, "row_ids": found.row_ids, "on_hold_status": found.on_hold_status,
+                 "time_left": found.time_left, "on_hold_rule": found.on_hold_rule, "airline_pnr": found.airline_pnr}
+    elif outcome is not None:
+        state = {"state": "unknown", "reason": "not_one_match"}
+    if state["state"] == "unknown":
+        supplier_ref = booking_ref(held.supplier_ref, None)
+    if outcome is not None:
+        state |= {"submit_answer": outcome.answer, "sent_at": outcome.sent_at.isoformat()}
+    state["at"] = _now().isoformat()
+    logger.log(logging.INFO if found is not None else logging.WARNING, "Supplier booking after the seat hold",
+               extra={"reference": reference, "state": state["state"], "reason": state.get("reason"), "submit_answer": state.get("submit_answer"),
+                      "supplier_booking_id": state.get("booking_id"), "time_left": state.get("time_left"), "on_hold_rule": state.get("on_hold_rule")})
+    action = "supplier_booked" if found is not None else "supplier_booking_unconfirmed" if state["state"] == "unknown" else "supplier_booking_not_sent"
+    try:
+        await run_in_threadpool(lambda: store.save_supplier_booking(reference, viewer.user_id, supplier_ref=supplier_ref, state=state,
+                                                                    supplier_expiry=expires, action=action))
+    except Exception as error:  # noqa: BLE001 - the record keeps "submitting" (released by hand) or the seat hold
+        logger.critical("Supplier booking outcome not recorded: check the supplier's bookings",
+                        extra={"reference": reference, "supplier_booking_id": state.get("booking_id"), "error_type": error_reason(error)})
+        expires = None
+    if found is None:
+        await notifications.booking_event(
+            "supplier_booking_unconfirmed", reference=reference, passenger=lead, route=ticket.sector, fare_minor=None, currency=None,
+            pnr=held.pnr, hold_expires_at=None, note=BOOKING_UNCONFIRMED if state["state"] == "unknown" else BOOKING_NOT_MADE)
+    return expires
 
 
 # ---------- price check, release, issue ----------
@@ -916,8 +1000,9 @@ async def release(reference: str, viewer: BackOfficeUser) -> GroupHoldView:
     except Exception as error:  # noqa: BLE001 - the expiry job retries; the booking reads as expired meanwhile
         code = getattr(error, "error_code", type(error).__name__)
         logger.warning("Group release failed; the expiry job will retry", extra={"reference": reference, "error_code": code})
+        final = {"final": True} if getattr(error, "final", False) else {}
         try:
-            await run_in_threadpool(store.mark_release_failed_on_request, reference, viewer.user_id, code, _now())
+            await run_in_threadpool(lambda: store.mark_release_failed_on_request(reference, viewer.user_id, code, _now(), **final))
         except store.GroupHoldRefused as refused:
             raise _refused(refused) from None
         return await read(reference, viewer)
