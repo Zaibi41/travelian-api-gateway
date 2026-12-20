@@ -13320,6 +13320,18 @@
               }
             ],
             "title": "Star Rating"
+          },
+          "testing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this hotel's provider is still Testing. Only sent to Super Admin and Admin (who may see supplier names); never to agencies or the website.",
+            "title": "Testing"
           }
         },
         "required": [
@@ -18127,6 +18139,17 @@
             "title": "Accepted",
             "type": "boolean"
           },
+          "agency_contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotationAgencyContact"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present (possibly empty) only on an agency's quotation: the page shows these and none of Travelian's details. Absent on Travelian's own."
+          },
           "customer_name": {
             "anyOf": [
               {
@@ -18229,6 +18252,46 @@
           "revalidation"
         ],
         "title": "QuotationAccepted",
+        "type": "object"
+      },
+      "QuotationAgencyContact": {
+        "description": "The contact details the sending agency has filled in on its profile; one it has not filled in is left out.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "title": "QuotationAgencyContact",
         "type": "object"
       },
       "QuotationBooking": {

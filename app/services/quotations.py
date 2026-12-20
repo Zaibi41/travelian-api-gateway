@@ -25,7 +25,7 @@ from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
-from app.schemas.quotations import (PublicQuotationView, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationRevise, QuotationShare,
+from app.schemas.quotations import (PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationRevise, QuotationShare,
                                     QuotationView, Revalidation, Travelers, Trip)
 from app.services import group_terms, itinerary_pdf, live_flights
 from app.services.group_ticketing_view import Party
@@ -355,6 +355,8 @@ def public_view(quotation: Quotation) -> PublicQuotationView:
     return PublicQuotationView(
         product="group" if is_group(quotation) else "flight", logo_url=logo_url(quotation) if quotation.has_logo else None,
         quoted_by=quoted_by(quotation), customer_name=quotation.customer_name, trip=trip, travelers=travelers,
+        agency_contact=QuotationAgencyContact(phone=quotation.contact_phone or None, email=quotation.contact_email or None,
+                                              website=quotation.website or None) if quotation.agency_id else None,
         flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
         total=FlightMoney(amount_minor=quotation.total_minor, currency=quotation.currency), valid_until=quotation.valid_until,
         expired=quotation.status(at) == "expired", accepted=quotation.status(at) == "accepted")

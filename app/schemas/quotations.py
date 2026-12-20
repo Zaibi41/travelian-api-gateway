@@ -123,11 +123,20 @@ class QuotationList(BaseModel):
     items: list[QuotationView]
 
 
+class QuotationAgencyContact(BaseModel):
+    """The contact details the sending agency has filled in on its profile; one it has not filled in is left out."""
+    phone: str | None = None
+    email: str | None = None
+    website: str | None = None
+
+
 class PublicQuotationView(BaseModel):
     product: Product = "flight"
     logo_url: str | None = Field(None, description="The sending agency's logo (public link), only when the agency has set one. "
                                  "Quotes made by Travelian carry none: the page and PDF use the Travelian logo.")
     quoted_by: str
+    agency_contact: QuotationAgencyContact | None = Field(None, description="Present (possibly empty) only on an agency's quotation: "
+                                                          "the page shows these and none of Travelian's details. Absent on Travelian's own.")
     customer_name: str | None = None
     trip: Trip
     travelers: Travelers

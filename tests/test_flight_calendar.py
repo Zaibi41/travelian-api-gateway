@@ -75,7 +75,7 @@ def test_admin_calendar_uses_the_viewers_search_and_the_chosen_provider():
             for provider in (None, "Southair"):
                 await public_booking.flight_calendar("KHI", "LHE", 1, "economy", viewer=staff(), provider=provider)
                 # the all-providers search already recorded each provider's lowest: no second search is needed
-                await public_booking._refresh_jobs[("KHI", "LHE", "economy", 1, "b2c", provider)] if provider is None else None
+                await public_booking._refresh_jobs[("KHI", "LHE", "economy", 1, "b2c", provider, "testing")] if provider is None else None
             return (await public_booking.flight_calendar("KHI", "LHE", 1, "economy", viewer=staff(), provider=None),
                     await public_booking.flight_calendar("KHI", "LHE", 1, "economy", viewer=staff(), provider="Southair"),
                     await public_booking.flight_calendar("KHI", "LHE", 1, "economy"))  # the website's own: untouched
@@ -85,6 +85,19 @@ def test_admin_calendar_uses_the_viewers_search_and_the_chosen_provider():
     assert every.days[0].lowest_price.amount_minor == 6_500_000
     assert southair.days[0].lowest_price.amount_minor == 7_000_000
     assert website.days[0].lowest_price is None
+
+
+def test_plain_staff_never_see_a_price_remembered_from_an_admin_search():
+    reset()
+    request = SimpleNamespace(origin="KHI", destination="LHE", cabin="economy", adults=1, children=0, infants=0,
+                              return_date=None, legs=None, departure_date=date.today() + timedelta(days=3))
+    public_booking.remember_admin_search(request, view_by_supplier({"Kyte": [5_000_000]}), staff("super_admin"))
+    plain = staff("staff")  # may see supplier names, but never a Testing provider
+    assert public_booking.calendar_scope(plain) != public_booking.calendar_scope(staff("admin"))
+    assert public_booking.calendar_scope(staff("super_admin")) == public_booking.calendar_scope(staff("admin"))
+    for provider in (None, "Kyte"):
+        key = ("KHI", "LHE", "economy", 1, *public_booking.calendar_scope(plain, provider), request.departure_date)
+        assert key not in public_booking._fares_by_date
 
 
 def test_provider_is_ignored_without_the_supplier_names_permission():

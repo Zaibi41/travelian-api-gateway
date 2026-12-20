@@ -337,6 +337,24 @@ def test_agencies_and_the_website_see_hotel_rates_in_pkr_only():
     assert view.hotels and {rate.total.currency for hotel in view.hotels for rate in hotel.rates} == {"PKR"}  # converted rates stay
 
 
+def test_a_testing_hotel_provider_is_labelled_for_super_admin_and_admin_only():
+    from tests.ratehawk.test_search import BODY, fake_client
+    from app.services import hotel_search
+
+    def run(role):
+        with patch.object(hotel_search, "configured_client", lambda: fake_client()), \
+             patch.object(hotel_search, "exchange_rate", AsyncMock(return_value=Decimal("280"))):
+            return asyncio.run(hotel_search.search(hotel_search.HotelSearchRequest.model_validate(BODY), ROLES[role]))
+
+    assert all(hotel.testing is None for hotel in run("super_admin").hotels)  # RateHawk is Live by default
+    with patch.dict(suppliers._settings, {"ratehawk": {"status": "testing"}}):
+        for role in BACK_OFFICE_TESTING:
+            hotels = run(role).hotels
+            assert hotels and all(hotel.testing is True for hotel in hotels)
+        for role in NOT_TESTING:
+            assert all(hotel.testing is None for hotel in run(role).hotels)
+
+
 # ---------- website caches ----------
 
 def test_the_website_caches_are_still_cleared_when_a_status_changes():

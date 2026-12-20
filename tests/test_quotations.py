@@ -416,10 +416,21 @@ def test_the_public_view_has_only_what_the_customer_needs(api):
         answer = api.get("/v1/public/quotations/" + "T" * 32)
     assert answer.status_code == 200
     body = answer.json()
-    assert set(body) == {"product", "quoted_by", "customer_name", "trip", "travelers", "flights", "total", "valid_until", "expired", "accepted"}
+    assert set(body) == {"product", "quoted_by", "agency_contact", "customer_name", "trip", "travelers", "flights", "total", "valid_until", "expired", "accepted"}
     assert body["quoted_by"] == "Al Noor" and body["total"] == {"amount_minor": 9_500_000, "currency": "PKR"} and body["expired"] is False
     text = answer.text
     assert not [word for word in FORBIDDEN if word in text]
+
+
+def test_the_public_view_says_which_contact_details_an_agency_has_and_nothing_for_travelian(api):
+    link = "/v1/public/quotations/" + "T" * 32
+    agency = dict(agency_id="agency-a", agency_name="Al Noor")
+    with patch.object(store, "get_by_token", return_value=quotation(**agency, contact_phone="+923001234567", contact_email="", website=None)):
+        assert api.get(link).json()["agency_contact"] == {"phone": "+923001234567"}  # only what is filled in
+    with patch.object(store, "get_by_token", return_value=quotation(**agency)):
+        assert api.get(link).json()["agency_contact"] == {}  # still an agency's: nothing of Travelian's on its page
+    with patch.object(store, "get_by_token", return_value=quotation()):
+        assert "agency_contact" not in api.get(link).json()
 
 
 def test_the_public_pdf_is_a_pdf_without_internal_data_and_the_link_is_rate_limited(api):
