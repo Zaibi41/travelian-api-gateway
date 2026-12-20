@@ -5,6 +5,7 @@ A booking is opened with its reference plus the private token from the booking a
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from typing import Annotated, Literal
 
@@ -23,6 +24,7 @@ from app.core.config import settings
 from app.db import payment_tests
 from app.core.field_visibility import super_admin_or_none
 from app.services import public_booking as service
+from app.services.group_ticketing_view import SearchValidity
 
 router = APIRouter(prefix="/public", tags=["public website"])
 
@@ -66,8 +68,9 @@ async def search_groups(body: PublicGroupSearch, request: Request):
         service.check_rate(service.SEARCH_LIMIT, _ip(request))
         # PAYMENT_TEST_LISTING: a signed-in Super Admin also sees the Rs 10 test fare. Everyone else: unchanged.
         payment_test = settings.payment_test_listing and await super_admin_or_none(request) is not None
-        return await service.search(body.origin, body.destination, body.departure_date, body.adults, body.children, body.infants,
+        view = await service.search(body.origin, body.destination, body.departure_date, body.adults, body.children, body.infants,
                                     payment_test=payment_test)
+        return {**view, **SearchValidity.starting_now().model_dump(mode="json")}
     except service.PublicError as error:
         return _error(error)
 
@@ -498,8 +501,8 @@ async def hotel_destinations(body: DestinationSuggestRequest, request: Request):
 
 @router.post("/hotels/search", responses={429: {"description": "Too many searches."}})
 async def search_hotels(body: HotelSearchRequest, request: Request):
-    """Hotels with their rooms in Rs, cheapest first. Never the supplier's name, cost or IDs. Room IDs stay valid for
-    15 minutes (search again after)."""
+    """Hotels with their rooms in Rs, cheapest first. Never the supplier's name, cost or IDs. Room IDs stay valid until
+    expires_at (search again after)."""
     from fastapi import HTTPException
 
     from app.services import hotel_search
@@ -531,7 +534,8 @@ async def hotel_rooms(body: PublicHotelLookup, request: Request):
     return {**hotel.model_copy(update={"rates": rates}).model_dump(mode="json", exclude_none=True, exclude={"source"}),
             "check_in": session.request.check_in.isoformat(), "check_out": session.request.check_out.isoformat(),
             "rooms": [{"adults": r.adults, "children_ages": list(r.children_ages)} for r in session.request.rooms],
-            "expires_at": hotel_search.datetime.fromtimestamp(session.expires_at, hotel_search.timezone.utc).isoformat()}
+            "expires_at": hotel_search.datetime.fromtimestamp(session.expires_at, hotel_search.timezone.utc).isoformat(),
+            "expires_in_seconds": max(0, round(session.expires_at - time.time()))}
 
 
 @router.post("/hotels/price-check", responses={404: {"description": "Search expired."}, 409: {"description": "Room gone."}})

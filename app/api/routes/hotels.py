@@ -37,7 +37,7 @@ async def suggest_destinations(request: DestinationSuggestRequest, viewer: Viewe
     responses={422: {"description": "Invalid stay, or destination not found."}},
 )
 async def search_hotels(request: HotelSearchRequest, viewer: Viewer) -> HotelSearchView:
-    """Hotels with their rates, cheapest first. Rate IDs stay valid for 15 minutes, for the user who searched."""
+    """Hotels with their rates, cheapest first. Rate IDs stay valid until expires_at, for the user who searched."""
     return await hotel_search.search(request, viewer)
 
 

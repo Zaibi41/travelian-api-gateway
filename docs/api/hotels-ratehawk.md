@@ -25,7 +25,7 @@ Roles: internal and agency roles; customers 403 (same as flight search).
     (`free_until` with the supplier time, `non_refundable`, `charges_apply`).
   - D23: `source` and `providers` only with "see supplier names"; `supplier_cost` only with "see cost and margin". Agency roles never.
   - D24: a failed content batch drops those hotels and adds `notice: "Some results may be missing."`.
-  - Hotel and rate IDs are opaque, bound to the user, valid 15 minutes (`expires_at`). Supplier hashes stay in the gateway.
+  - Hotel and rate IDs are opaque, bound to the user, valid for `FLIGHT_SEARCH_VALID_MINUTES` (10), the same as a flight search (`expires_at`). Supplier hashes stay in the gateway.
 
 ## Supplier console (Super Admin only)
 

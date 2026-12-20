@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 MAX_NIGHTS = 30
 
@@ -104,3 +105,8 @@ class HotelSearchView(BaseModel):
     destination: str = Field(description="The destination searched, as resolved.")
     hotels: list[HotelView]
     providers: list[HotelProviderStatus] | None = Field(None, description="Only with the supplier names permission.")
+
+    @computed_field(description="Seconds left until expires_at when this answer was sent. Count down from this: it does not depend on the device's clock.")
+    @property
+    def expires_in_seconds(self) -> int:
+        return max(0, round(self.expires_at.timestamp() - time.time()))

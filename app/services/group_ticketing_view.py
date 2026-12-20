@@ -11,10 +11,12 @@ Only with "see cost and margin": supplier cost. Agency roles never get either.
 from __future__ import annotations
 
 import re
+import time
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from app.core.config import settings
 from app.core.field_visibility import FieldVisibility
@@ -119,6 +121,25 @@ class GroupView(BaseModel):
 
 class GroupInventoryView(BaseModel):
     data: list[GroupView]
+
+
+class SearchValidity(BaseModel):
+    """Issue 395: how long a group search's results are shown for, the same time as a flight search. Display only:
+    nothing is refused after it."""
+    expires_at: datetime
+
+    @computed_field(description="Seconds left until expires_at when this answer was sent. Count down from this: it does not depend on the device's clock.")
+    @property
+    def expires_in_seconds(self) -> int:
+        return max(0, round(self.expires_at.timestamp() - time.time()))
+
+    @classmethod
+    def starting_now(cls) -> "SearchValidity":
+        return cls(expires_at=datetime.now(timezone.utc) + timedelta(minutes=settings.flight_search_valid_minutes))
+
+
+class GroupSearchView(SearchValidity, GroupInventoryView):
+    """The website's and staff/agency search answer. Partner and inventory answers stay GroupInventoryView."""
 
 
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d")

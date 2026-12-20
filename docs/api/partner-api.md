@@ -116,7 +116,7 @@ POST /integrations/hotels/rates
 {"search_id": "<search-id>", "hotel_id": "<hotel-id>"}
 ```
 
-Returns `{"expires_at", "check_in", "check_out", "hotel": {...}}`. A search lasts up to 15 minutes; only your latest 20 are kept, and a service restart drops them. On 404, search again.
+Returns `{"expires_at", "check_in", "check_out", "hotel": {...}}`. A search lasts until its `expires_at` (10 minutes); only your latest 20 are kept, and a service restart drops them. On 404, search again.
 
 ### Group fares
 
