@@ -9,7 +9,8 @@ Every GROUP_HOLD_JOB_INTERVAL_SECONDS:
    supplier didn't confirm) gets one release call. Success: logged as supplier_released. Failure:
    logged, attempts + 1, tried again next run, 'failed' after GROUP_HOLD_RELEASE_ATTEMPTS. While a
    failed attempt stands, Admin and Super Admin see "Supplier release failed, release manually".
-Release is the only supplier call this job makes; sources without a release call (Dhillu & Sahi) get none:
+Release (Skypass: release-seats, or cancel-booking for a booking on hold) is the only supplier call this job makes;
+sources without a release call (Dhillu & Sahi) get none:
 the supplier cancels their holds by itself. Nothing here depends on a supplier expiry.
 """
 
@@ -64,7 +65,7 @@ async def run_once(now: datetime | None = None) -> dict[str, list[str]]:
     due = await run_in_threadpool(store.releases_due, settings.group_hold_release_attempts)
     for booking in due:
         provider = provider_for(booking.provider)
-        error = None
+        error, final = None, False
         if provider is None or not booking.supplier_ref:
             error = "no_provider"
         else:
@@ -72,8 +73,9 @@ async def run_once(now: datetime | None = None) -> dict[str, list[str]]:
                 await provider.release(HeldRef(booking.pnr, booking.supplier_ref, booking.adults))
             except Exception as exc:  # noqa: BLE001 - recorded and retried next run
                 error = getattr(exc, "error_code", type(exc).__name__)
+                final = getattr(exc, "final", False)  # it can't be released through the supplier: not tried again
         updated = await run_in_threadpool(store.mark_release_attempt, booking.reference, None, error is None, error, now,
-                                          settings.group_hold_release_attempts)
+                                          1 if final else settings.group_hold_release_attempts)
         if error is None:
             if booking.booking_status == store.HOLD_UNRECORDED:
                 await run_in_threadpool(store.mark_unrecorded_released, booking.reference, None)

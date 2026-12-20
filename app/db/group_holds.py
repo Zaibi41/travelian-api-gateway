@@ -68,6 +68,9 @@ class GroupBooking:
     hold_time: dict[str, Any] = field(default_factory=dict)
     #: The airline's final PNR, recorded by staff after payment (supplier_response -> 'final_pnr').
     final_pnr: str | None = None
+    #: The booking made at the supplier after the seat hold (Skypass submit-booking): state "submitting", "booked",
+    #: "unknown" or "not_sent", with what the supplier's list showed (supplier_response -> 'supplier_booking').
+    supplier_booking: dict[str, Any] = field(default_factory=dict)
 
     @property
     def price_change_pending(self) -> bool:
@@ -93,7 +96,8 @@ def _load(connection, reference: str, lock: bool) -> GroupBooking:
              " supplier_response -> 'release' AS release, supplier_response -> 'source' AS source,"
              " supplier_response -> 'unrecorded' AS unrecorded, supplier_response -> 'price_change' AS price_change,"
              " supplier_response -> 'supplier_amounts' AS supplier_amounts, supplier_response -> 'ticket' ->> 'id' AS ticket_id,"
-             " supplier_response -> 'hold_time' AS hold_time, supplier_response ->> 'final_pnr' AS final_pnr"
+             " supplier_response -> 'hold_time' AS hold_time, supplier_response ->> 'final_pnr' AS final_pnr,"
+             " supplier_response -> 'supplier_booking' AS supplier_booking"
              " FROM bookings WHERE reference = :r AND product = 'group'" + (" FOR UPDATE" if lock else "")),
         {"r": reference},
     ).mappings().one_or_none()
@@ -110,7 +114,8 @@ def _load(connection, reference: str, lock: bool) -> GroupBooking:
                         row["unrecorded"] if isinstance(row["unrecorded"], dict) else {},
                         row["price_change"] if isinstance(row["price_change"], dict) else {},
                         row["supplier_amounts"] if isinstance(row["supplier_amounts"], dict) else {}, row["ticket_id"],
-                        row["hold_time"] if isinstance(row["hold_time"], dict) else {}, row["final_pnr"] or None)
+                        row["hold_time"] if isinstance(row["hold_time"], dict) else {}, row["final_pnr"] or None,
+                        row["supplier_booking"] if isinstance(row["supplier_booking"], dict) else {})
 
 
 def load(reference: str) -> GroupBooking:
@@ -244,17 +249,47 @@ def mark_released(reference: str, actor: str, now: datetime) -> None:
         _event(connection, booking.id, actor, "hold_released", {"pnr": booking.pnr})
 
 
-def mark_release_failed_on_request(reference: str, actor: str, error: str | None, now: datetime) -> None:
+def mark_release_failed_on_request(reference: str, actor: str, error: str | None, now: datetime, final: bool = False) -> None:
     """Staff released the hold but the supplier didn't confirm: the booking reads as expired and the
-    expiry job keeps trying to release the seats."""
+    expiry job keeps trying to release the seats (final: it can't be released through the supplier; release by hand)."""
     with agencies.application_engine().begin() as connection:
         booking = _load(connection, reference, lock=True)
         if booking.booking_status != "held":
             raise GroupHoldRefused(409, "The booking changed meanwhile.", "changed")
         connection.execute(text("UPDATE bookings SET booking_status = 'expired', updated_at = now(), revision = revision + 1 WHERE id = :b"),
                            {"b": booking.id})
-        _set_release(connection, booking.id, {"status": RELEASE_PENDING, "attempts": 1, "last_error": error, "updated_at": now.isoformat()})
+        _set_release(connection, booking.id, {"status": RELEASE_FAILED if final else RELEASE_PENDING, "attempts": 1, "last_error": error,
+                                              "updated_at": now.isoformat()})
         _event(connection, booking.id, actor, "hold_released", {"pnr": booking.pnr, "supplier_error": error, "reason_code": "supplier_release_failed"})
+
+
+def agent_details(user_id: str) -> tuple[str | None, str | None]:
+    """(name, verified email) of the signed-in user, as sent to a supplier that asks for them."""
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(text("SELECT display_name, email FROM users WHERE id = :id"), {"id": user_id}).one_or_none()
+    return (row.display_name, row.email) if row else (None, None)
+
+
+def save_supplier_booking(reference: str, actor: str | None, *, supplier_ref: str, state: dict[str, Any],
+                          supplier_expiry: datetime | None = None, action: str | None = None) -> None:
+    """The booking at the supplier (submit-booking): its reference and state; supplier_expiry becomes the hold's expiry
+    (source 'supplier') while the booking is still held."""
+    with agencies.application_engine().begin() as connection:
+        booking = _load(connection, reference, lock=True)
+        connection.execute(
+            text("UPDATE bookings SET supplier_ref = :ref, supplier_response = COALESCE(supplier_response, '{}'::jsonb)"
+                 " || jsonb_build_object('supplier_booking', CAST(:s AS jsonb)), updated_at = now(), revision = revision + 1 WHERE id = :b"),
+            {"ref": supplier_ref, "s": json.dumps(state, default=str), "b": booking.id},
+        )
+        details: dict[str, Any] = {"pnr": booking.pnr}
+        if supplier_expiry is not None and booking.booking_status == "held":
+            connection.execute(
+                text("UPDATE bookings SET hold_expires_at = :e, supplier_response = supplier_response"
+                     " || jsonb_build_object('hold_time', CAST(:h AS jsonb)) WHERE id = :b"),
+                {"e": supplier_expiry, "h": json.dumps({"source": "supplier"}), "b": booking.id})
+            details["time_limit"] = supplier_expiry.isoformat()
+        if action:
+            _event(connection, booking.id, actor, action, details)
 
 
 def accept_cost(reference: str, actor: str, expected_cost_minor: int | None, supplier_cost_minor: int) -> GroupBooking:
