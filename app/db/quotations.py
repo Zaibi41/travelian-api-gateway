@@ -85,6 +85,28 @@ def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, se
     return _quotation(row)
 
 
+def sender(agency_id: str) -> dict:
+    """The agency's own name, contact details and whether it has a logo, as a quotation of theirs would print them."""
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(
+            text("SELECT a.name AS agency_name, a.contact_phone, a.contact_email, a.website,"
+                 " EXISTS (SELECT 1 FROM agency_logos al WHERE al.agency_id = a.id) AS has_logo FROM agencies a WHERE a.id = :id"),
+            {"id": agency_id}).mappings().one_or_none()
+    return dict(row) if row else {}
+
+
+def latest_markup(agency_id: str | None) -> tuple[int, int, float | None] | None:
+    """(fare_minor, markup_minor, markup_percent) of the newest flight quotation of this scope (None: Travelian's own)."""
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(
+            text("SELECT fare_minor, markup_minor, search_request->>'markup_percent' AS percent FROM quotations"
+                 " WHERE agency_id IS NOT DISTINCT FROM :agency AND search_request->>'product' IS DISTINCT FROM 'group'"
+                 " ORDER BY created_at DESC LIMIT 1"), {"agency": agency_id}).mappings().one_or_none()
+    if row is None:
+        return None
+    return int(row["fare_minor"]), int(row["markup_minor"]), float(row["percent"]) if row["percent"] is not None else None
+
+
 def get(quotation_id: str) -> Quotation | None:
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text(_SELECT + " WHERE q.id = :id"), {"id": quotation_id}).mappings().one_or_none()
@@ -174,9 +196,16 @@ def pending_count(*, agency_id: str | None, scoped: bool, now: datetime | None =
         return int(connection.scalar(text("SELECT count(*) FROM quotations q WHERE " + " AND ".join(where)), params) or 0)
 
 
+def logo_of_agency(agency_id: str | None):
+    """(media_type, bytes) of this agency's logo, or None."""
+    from app.db import agency_logos
+
+    return agency_logos.get(agency_id) if agency_id else None
+
+
 def logo_of(quotation_id: str):
     """(media_type, bytes) of the logo of the agency that made this quotation, or None (Travelian's own, or no logo set)."""
     from app.db import agency_logos
 
     quotation = get(quotation_id)
-    return agency_logos.get(quotation.agency_id) if quotation and quotation.agency_id else None
+    return logo_of_agency(quotation.agency_id) if quotation else None

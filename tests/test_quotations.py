@@ -1,6 +1,7 @@
 """Ticket quotations (gateway#101): what is kept and shown, scope by role, revalidation before accepting, the public view."""
 
 import asyncio
+import contextlib
 import functools
 import json
 from datetime import date, datetime, timedelta, timezone
@@ -18,7 +19,7 @@ from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.schemas.live_flights import (FareView, FlightMoney, FlightSearchView, FlightView, ItineraryFareView, ItineraryLegFare, ItineraryView,
                                       JourneyView)
-from app.schemas.quotations import QuotationCreate, QuotationRevise
+from app.schemas.quotations import QuotationCreate, QuotationPreview, QuotationRevise
 from app.services import live_flights, public_booking, quotations as service
 
 def async_test(function):
@@ -674,3 +675,109 @@ def test_an_unreadable_agency_logo_falls_back_to_travelians_in_the_pdf():
 def test_the_logo_route_is_public_like_the_rest_of_the_share_link(guarded):
     with patch.object(store, "get_by_token", return_value=quotation(agency_id="agency-a", has_logo=False)):
         assert guarded.get("/v1/public/quotations/" + "T" * 32 + "/logo").status_code == 404
+
+
+# ---------- the share preview and the PNG (travelian#376, #372) ----------
+
+def searched(refundable=None):
+    session = fake_session()
+    session.fares["fare-1"] = live_flights.replace(session.fares["fare-1"], refundable=refundable)
+    return session
+
+
+def patched(session, total=9_000_000, latest=None):
+    service._PREVIEWED.clear()
+    reprice = AsyncMock(return_value=priced(total))
+    return reprice, [patch.object(live_flights, "get_session", return_value=session),
+                     patch.object(live_flights, "_selected_refs", return_value=list(session.fares.values())),
+                     patch.object(live_flights, "reprice", new=reprice), patch.object(store, "latest_markup", return_value=latest),
+                     patch.object(store, "sender", return_value={"agency_name": "Al Noor", "contact_phone": "+92 300 1", "has_logo": False})]
+
+
+@contextlib.contextmanager
+def all_of(patches):
+    with contextlib.ExitStack() as stack:
+        for item in patches:
+            stack.enter_context(item)
+        yield
+
+
+def preview_body(**changes):
+    return QuotationPreview(search_id="search-123", fare_ids=["fare-1"], **changes)
+
+
+@pytest.mark.parametrize("latest, markup, percent", [
+    (None, 0, None), ((5_000_000, 70_000, None), 70_000, None), ((5_000_000, 250_000, 5.0), 450_000, 5.0),
+    ((5_000_000, 99_000, 5.0), 99_000, None),  # revised to an amount since: the amount is the usual one
+])
+@async_test
+async def test_the_preview_starts_at_the_latest_quotations_markup_and_saves_nothing(latest, markup, percent):
+    _, patches = patched(searched(), latest=latest)
+    with all_of(patches), patch.object(store, "insert") as insert:
+        quoted, shown = await service.preview(AGENCY_A, preview_body())
+    assert (quoted.markup_minor, shown, quoted.total_minor) == (markup, percent, 9_000_000 + markup)
+    assert quoted.agency_name == "Al Noor" and quoted.contact_phone == "+92 300 1"
+    insert.assert_not_called()
+
+
+@async_test
+async def test_a_typed_markup_wins_and_zero_is_zero():
+    _, patches = patched(searched(), latest=(1, 1, None))
+    with all_of(patches):
+        assert (await service.preview(BACK, preview_body(markup_minor=0)))[0].markup_minor == 0
+        assert (await service.preview(BACK, preview_body(markup_percent=2.5)))[0].markup_minor == 225_000
+
+
+@async_test
+async def test_the_saved_quotation_costs_what_the_preview_showed_without_pricing_again():
+    saved = {}
+    reprice, patches = patched(searched(refundable=False))
+    with all_of(patches), patch.object(store, "insert", side_effect=lambda **kw: saved.update(kw) or quotation()):
+        quoted, _ = await service.preview(BACK, preview_body(markup_percent=5))
+        await service.create(BACK, QuotationCreate(search_id="search-123", fare_ids=["fare-1"], markup_percent=5,
+                                                   expected_total_minor=quoted.total_minor, valid_until=quoted.valid_until))
+    assert reprice.await_count == 1
+    assert (saved["fare_minor"], saved["markup_minor"], saved["valid_until"]) == (9_000_000, 450_000, quoted.valid_until)
+    assert saved["search_request"]["markup_percent"] == 5 and saved["itinerary"][0]["refundable"] is False
+
+
+@async_test
+async def test_a_total_other_than_the_previewed_one_is_refused_and_nothing_saved():
+    _, patches = patched(searched())
+    with all_of(patches), patch.object(store, "insert") as insert, pytest.raises(service.QuotationError) as error:
+        await service.create(BACK, QuotationCreate(search_id="search-123", fare_ids=["fare-1"], expected_total_minor=1))
+    assert (error.value.status, error.value.code) == (409, "price_changed")
+    insert.assert_not_called()
+
+
+@pytest.mark.parametrize("flag, text, expected", [
+    (True, None, True), (False, "Refundable", False), (None, "Non-Refundable", False), (None, "Before departure refund: USD 50", True),
+    (None, "See fare rules", None), (None, None, None),
+])
+def test_refundability_is_read_only_from_the_fare_data(flag, text, expected):
+    assert live_flights.refund_status(flag, text) is expected
+
+
+def test_the_image_is_a_phone_width_png_and_an_agencys_carries_only_its_own_details():
+    from app.services import itinerary_pdf, quotation_image
+
+    mine = quotation(agency_id="agency-a", agency_name="Al Noor", contact_phone="+92 300 1234567")
+    data = quotation_image.render(mine, NOW)
+    assert data.startswith(b"\x89PNG") and int.from_bytes(data[16:20], "big") == 1080
+    import pymupdf
+    with pymupdf.open(stream=quotation_image._pdf(mine, NOW), filetype="pdf") as document:
+        words = document[0].get_text()
+    assert "+92 300 1234567" in words and "Rs 95,000" in words and "Al Noor" in words
+    for leaked in (itinerary_pdf.TRAVELIAN["phone"], itinerary_pdf.TRAVELIAN["email"], "AIRSIALAPI", "southair", "Rs 5,000", "Rs 90,000"):
+        assert leaked not in words
+
+
+def test_the_image_routes_serve_a_png_and_the_share_answer_has_the_short_message(api):
+    as_viewer(api, BACK)
+    with patch.object(store, "get", return_value=quotation()), patch.object(store, "get_by_token", return_value=quotation()):
+        for path in (f"/v1/quotations/{quotation().id}/image", f"/v1/public/quotations/{'T' * 32}/image"):
+            response = api.get(path)
+            assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+        shared = api.get(f"/v1/quotations/{quotation().id}/share").json()
+    assert "Total: Rs 95,000" in shared["image_text"] and "PDF" not in shared["image_text"]
+    assert shared["image_whatsapp_url"].startswith("https://wa.me/?text=")

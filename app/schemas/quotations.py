@@ -28,6 +28,9 @@ class QuotationCreate(BaseModel):
     customer_name: str | None = Field(None, max_length=120)
     markup_minor: int = Field(0, ge=0, le=100_000_000, description="The sender's own markup on the fare, for the whole quotation, in minor units.")
     valid_until: datetime | None = Field(None, description="Default: 24 hours from now. At most 30 days ahead.")
+    markup_percent: float | None = Field(None, ge=0, le=100, description="The markup as a percentage of the fare, instead of markup_minor.")
+    expected_total_minor: int | None = Field(None, ge=0, description="The total the sender saw in the preview: refused (409 price_changed) "
+                                             "when the quotation would cost something else.")
 
     @model_validator(mode="after")
     def one_source(self):
@@ -39,6 +42,21 @@ class QuotationCreate(BaseModel):
         if self.infants > self.adults:
             raise ValueError("at most one infant per adult")
         return self
+
+
+class QuotationPreview(QuotationCreate):
+    """Flight search fares only. Leave markup_minor and markup_percent out to start at the usual markup: the one of the latest
+    flight quotation of the caller's scope (an agency's own; back office: Travelian's)."""
+    markup_minor: int | None = Field(None, ge=0, le=100_000_000)  # type: ignore[assignment]
+
+
+class QuotationPreviewView(BaseModel):
+    image: str = Field(description="The image the customer would get, as a base64 PNG. Nothing is saved.")
+    fare: FlightMoney
+    markup: FlightMoney
+    markup_percent: float | None = Field(None, description="Set when the markup is a percentage of the fare.")
+    total: FlightMoney
+    valid_until: datetime = Field(description="Send it back to create the quotation exactly as previewed.")
 
 
 class QuotationRevise(BaseModel):
@@ -152,6 +170,8 @@ class QuotationShare(BaseModel):
     whatsapp_url: str = Field(description="https://wa.me/?text=... for the same text: opens WhatsApp to choose who gets it.")
     page_url: str = Field(description="Public link to the quotation page on the website (PUBLIC_SITE_URL + /quotation/<token>; no sign-in).")
     pdf_url: str = Field(description="Public link to the quotation PDF (no sign-in).")
+    image_text: str = Field(description="Short WhatsApp text to send with the quotation image.")
+    image_whatsapp_url: str = Field(description="https://wa.me/?text=... for image_text (a wa.me link can't attach the image).")
 
 
 class Revalidation(BaseModel):

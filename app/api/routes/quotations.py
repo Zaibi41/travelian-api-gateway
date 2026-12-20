@@ -5,6 +5,7 @@ The public routes (no sign-in) serve one quotation by its unguessable share toke
 supplier names, cost, margin, ids, or who made it beyond the agency's name.
 """
 
+import base64
 import logging
 from typing import Annotated
 
@@ -17,8 +18,9 @@ from app.api.routes.public import _ip
 from app.core.agency_user import BookingViewer
 from app.db import quotations as store
 from app.schemas.quotations import (PublicQuotationView, QuotationAccept, QuotationAccepted, QuotationBooking, QuotationCreate, QuotationList,
+                                    QuotationPreview, QuotationPreviewView,
                                     QuotationRevise, QuotationShare, QuotationSummary, QuotationView, StatusFilter)
-from app.services import public_booking, quotation_pdf, quotations as service
+from app.services import public_booking, quotation_image, quotation_pdf, quotations as service
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +71,21 @@ async def create_quotation(body: QuotationCreate, viewer: BookingViewer):
         return service.view(await service.create(viewer, body), viewer)
     except service.QuotationError as error:
         return _refused(error)
+
+
+@router.post("/preview", response_model=QuotationPreviewView, response_model_exclude_none=True,
+             responses={404: {"description": "Search expired."}, 409: {"description": "Fare gone or no selling price."},
+                        422: {"description": "Selection can't be priced, or a bad valid-until time."}, 502: {"description": "Supplier failed."}})
+async def preview_quotation(body: QuotationPreview, viewer: BookingViewer):
+    """The image and price the customer would get for these search fares and this markup. Nothing is saved."""
+    try:
+        quotation, percent = await service.preview(viewer, body)
+    except service.QuotationError as error:
+        return _refused(error)
+    image = await run_in_threadpool(quotation_image.render, quotation, service.now())
+    money = lambda minor: {"amount_minor": minor, "currency": quotation.currency}  # noqa: E731
+    return QuotationPreviewView(image=base64.b64encode(image).decode(), fare=money(quotation.fare_minor), markup=money(quotation.markup_minor),
+                                markup_percent=percent, total=money(quotation.total_minor), valid_until=quotation.valid_until)
 
 
 @router.get("", response_model=QuotationList, response_model_exclude_none=True)
@@ -168,6 +185,18 @@ async def quotation_pdf_file(quotation_id: QuotationId, viewer: BookingViewer):
     return await run_in_threadpool(_pdf, await _mine(quotation_id, viewer))
 
 
+def _image(quotation: store.Quotation) -> Response:
+    data = quotation_image.render(quotation, service.now())
+    return Response(data, media_type="image/png", headers={"Content-Disposition": 'inline; filename="fare-quotation.png"',
+                                                           "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"})
+
+
+@router.get("/{quotation_id}/image", response_class=Response, responses={200: {"content": {"image/png": {}}}})
+async def quotation_image_file(quotation_id: QuotationId, viewer: BookingViewer):
+    """The quotation as one portrait PNG, made to be read on a phone (the same content as the PDF)."""
+    return await run_in_threadpool(_image, await _mine(quotation_id, viewer))
+
+
 async def _shared(token: str, request: Request) -> store.Quotation:
     if not PUBLIC_LIMIT.allow(_ip(request)):
         raise HTTPException(429, "Too many requests. Try again in a minute.")
@@ -186,6 +215,11 @@ async def public_quotation(token: Token, request: Request):
 @public_router.get("/{token}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 async def public_quotation_pdf(token: Token, request: Request):
     return await run_in_threadpool(_pdf, await _shared(token, request))
+
+
+@public_router.get("/{token}/image", response_class=Response, responses={200: {"content": {"image/png": {}}}})
+async def public_quotation_image(token: Token, request: Request):
+    return await run_in_threadpool(_image, await _shared(token, request))
 
 
 @public_router.get("/{token}/logo", response_class=Response, responses={200: {"content": {"image/png": {}, "image/jpeg": {}}},

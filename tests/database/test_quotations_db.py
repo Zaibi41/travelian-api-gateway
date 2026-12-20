@@ -123,3 +123,16 @@ def test_the_database_refuses_bad_amounts_and_statuses(database):
     with pytest.raises(sa.exc.IntegrityError):
         with connection.begin_nested():
             connection.execute(sa.text("UPDATE quotations SET status = 'paid' WHERE id = :id"), {"id": quotation.id})
+
+
+def test_the_latest_markup_and_the_senders_details_are_per_scope(database):
+    connection, _, _ = database
+    connection.execute(sa.text("INSERT INTO agencies (id, name, contact_phone) VALUES ('ag-q9', 'Al Noor', '+923001234567')"))
+    assert store.latest_markup("ag-q9") is None
+    make(markup=111)
+    make(agency="ag-q9", fare=5_000_000, markup=250_000)
+    connection.execute(sa.text("UPDATE quotations SET search_request = search_request || '{\"markup_percent\": 5}' WHERE agency_id = 'ag-q9'"))
+    assert store.latest_markup("ag-q9") == (5_000_000, 250_000, 5.0)
+    assert store.latest_markup(None) == (9_000_000, 111, None)
+    sender = store.sender("ag-q9")
+    assert (sender["agency_name"], sender["contact_phone"], sender["has_logo"]) == ("Al Noor", "+923001234567", False)

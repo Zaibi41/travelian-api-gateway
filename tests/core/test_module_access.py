@@ -41,8 +41,8 @@ def test_reads_need_view_and_changes_need_edit():
     assert required_level("POST", "/v1/live-ticketing/flights/search") == "view"
     assert required_level("POST", "/v1/group-ticketing/check-availability") == "view"
     assert required_level("POST", "/v1/admin/bookings/TRV-1/notes") == "edit"
-    assert all(required_level("POST", f"/v1/quotations{tail}") == "edit" for tail in ("", "/q1/send", "/q1/revise", "/q1/accept"))
-    assert all(required_level("GET", f"/v1/quotations{tail}") == "view" for tail in ("", "/q1", "/q1/share", "/q1/pdf"))
+    assert all(required_level("POST", f"/v1/quotations{tail}") == "edit" for tail in ("", "/preview", "/q1/send", "/q1/revise", "/q1/accept"))
+    assert all(required_level("GET", f"/v1/quotations{tail}") == "view" for tail in ("", "/q1", "/q1/share", "/q1/pdf", "/q1/image"))
     assert required_level("DELETE", "/v1/admin/flight-pricing/rules/r1") == "edit"
     assert allows("edit", "edit") and allows("edit", "view") and allows("view", "view")
     assert not allows("view", "edit") and not allows(None, "view")

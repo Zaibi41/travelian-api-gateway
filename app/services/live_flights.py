@@ -66,6 +66,8 @@ class FareRef:
     #: The supplier's base fare per adult at the search, in minor units, for a pricing rule on the base fare (SooperFare
     #: sends one; None: unknown, the rule uses the total fare).
     adult_base_minor: int | None = None
+    #: Whether the fare is refundable, as the search showed it (the quotation image's refund tag); None: not known.
+    refundable: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -950,6 +952,28 @@ def _error_code(error: BaseException) -> str:
     return "timeout" if isinstance(error, TimeoutError) else str(getattr(error, "error_code", type(error).__name__))
 
 
+_NON_REFUNDABLE = re.compile(r"non[\s-]?refundable|not refundable|no refund", re.I)
+#: "Refundable", or a rule stating what a refund or cancellation costs (the website's src/lib/fare-refund.ts).
+_REFUNDABLE = re.compile(r"refundable|\brefund:\s*[A-Z]{3}\s*\d|\bcancellation\b[^;]*\bis (?:allowed|permitted)\b|\bhours before flight departure\.?: Rs \d", re.I)
+
+
+def refund_status(flag: bool | None, text: str | None) -> bool | None:
+    """Refundable or not, read only from what the fare data says; None when it doesn't say."""
+    if flag is False or _NON_REFUNDABLE.search(text or ""):
+        return False
+    return True if flag is True or _REFUNDABLE.search(text or "") else None
+
+
+def _keep_refundability(session: SearchSession, flights_by_direction: dict, itineraries: list) -> None:
+    """Note on each fare of the session whether the search showed it as refundable."""
+    shown = [(fare.id, fare) for items in flights_by_direction.values() for _, flight in items for fare in flight.fares]
+    shown += [(fare_id, leg) for itinerary in itineraries for fare in itinerary.fares for fare_id, leg in zip(fare.fare_ids, fare.legs)]
+    for fare_id, fare in shown:
+        ref, status = session.fares.get(fare_id), refund_status(fare.refundable, fare.refund)
+        if ref is not None and status is not None:
+            session.fares[fare_id] = replace(ref, refundable=status)
+
+
 async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None,
                  kyte_factory=None, hitit_factory=None) -> FlightSearchView:
     """Southair and SooperFare in parallel (D24): results merged by direction; a provider that fails doesn't hide the
@@ -1062,6 +1086,7 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
 
     if suppliers.pkr_only(viewer):
         _keep_pkr_only(session, flights_by_direction, itineraries)
+    _keep_refundability(session, flights_by_direction, itineraries)
     for _, flight_view in (item for items in flights_by_direction.values() for item in items):
         for fare_view in flight_view.fares:
             ref = session.fares.get(fare_view.id)
