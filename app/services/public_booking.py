@@ -279,6 +279,9 @@ def calendar_scope(viewer, provider: str | None = None) -> tuple:
     """Admin calendar prices are kept apart from the website's: the viewer's pricing channel (its rules) and, for staff
     who may see supplier names, the provider chosen. Others get the all-providers prices whatever they send."""
     scope = (pricing_rules.channel_for(viewer.role), provider if viewer.visibility.supplier_names and provider else None)
+    # Issue 377: only Super Admin and Admin search Testing providers, so their prices are never shown to anyone else.
+    if viewer.role in suppliers.TESTING_ROLES:
+        scope = (*scope, "testing")
     # Issue 378: agencies with different providers never share remembered fares, and a change applies at once.
     mine = tuple(sorted(getattr(viewer, "providers", ()))) if suppliers.is_agency(viewer) else ()
     return (*scope, mine) if mine else scope
@@ -298,7 +301,7 @@ def remember_admin_search(request, view, viewer) -> None:
         providers = {fare.supplier for journey in view.journeys if journey.direction == "outbound"
                      for flight in journey.flights for fare in flight.fares if getattr(fare, "supplier", None)}
         for name in providers:
-            _remember((*base, channel, name, request.departure_date), view, name)
+            _remember((*base, channel, name, *scope[2:], request.departure_date), view, name)
 
 
 class FlightCalendarDay(BaseModel):

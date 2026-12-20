@@ -380,6 +380,7 @@ async def search(request: HotelSearchRequest, viewer: BackOfficeUser, client_fac
                 id=hotel_id, name=info.name, star_rating=info.star_rating, city=info.city,
                 country_code=info.country_code, address=info.address, images=list(info.images), rates=rate_views,
                 source=LABELS[part.code] if viewer.visibility.supplier_names else None,
+                testing=suppliers.marked_testing(part.code, viewer) or None,
             )
             session.views[hotel_id] = hotel_view
             entries.append(hotel_view)
