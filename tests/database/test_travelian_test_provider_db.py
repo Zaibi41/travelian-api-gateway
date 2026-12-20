@@ -34,6 +34,9 @@ def ready(database, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "send", no_network)
     test_ledger.forget()
+    # These tests switch the other suppliers off. The settings cache keeps its last values when a later test has no database,
+    # so it gets its own empty one here and the original is put back afterwards.
+    monkeypatch.setattr(suppliers, "_settings", {})
     suppliers.forget()
     live_flights._sessions.clear()
     yield connection
