@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from app.core.test_provider import TEST_PROVIDER
 from app.core.agency_user import AgencyViewer, agency_id_of
 from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser
 from app.db import supplier_bookings
@@ -39,6 +40,8 @@ async def create(request: HoldRequest, viewer: BackOfficeUser, channel: str = "s
     await suppliers.current()
     if not live_flights._sellable_to(viewer, quote.provider, quote.currency):
         raise HoldError(409, live_flights.FARE_GONE + " Nothing was booked.", code="fare_gone")
+    if quote.provider == TEST_PROVIDER:  # travelian#380: test fares are held, never sent as a request
+        raise HoldError(409, "A test fare is booked, not requested. Nothing was saved.", code="test_fare")
     counts = {"ADT": quote.request.adults, "CHD": quote.request.children, "INF": quote.request.infants}
     if {kind: sum(p.type == kind for p in request.passengers) for kind in counts} != counts:
         raise HoldError(422, "The passengers must match the search (adults, children, infants).", code="passengers_mismatch")

@@ -19,7 +19,7 @@ _COLUMNS = "enabled, priority, environment, public_label, category, status"
 def _defaults(code: str) -> dict:
     from app.services import suppliers as service
 
-    return {"enabled": True, "priority": None, "environment": None, "public_label": None, "category": None,
+    return {"enabled": service.default_enabled(code), "priority": None, "environment": None, "public_label": None, "category": None,
             "status": service.default_status(code)}
 
 

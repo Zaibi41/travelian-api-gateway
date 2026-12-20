@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.test_provider import TEST_PROVIDER
 from app.core.agency_user import AgencyViewer, agency_id_of
 from app.core.field_visibility import BACK_OFFICE_ROLES, BackOfficeUser
 from app.core.pakistan_airports import is_domestic
@@ -26,7 +27,7 @@ from app.db import saved_people, supplier_bookings
 from app.schemas.customer_card import ContactError
 from app.schemas.live_flights import IDENTITY_FIELDS, FlightMoney, HoldContact, HoldPassenger, HoldRequest, HoldView
 from app.schemas.saved_people import SaveOutcomeView
-from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds, suppliers, ticket_names
+from app.services import duplicate_bookings, kyte_holds, live_flights, notifications, restricted_airlines, sooperfare_holds, suppliers, ticket_names, travelian_test
 from app.services.live_flights import RepriceError, get_quote, price_selection, sell
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairError, configured_client
@@ -372,7 +373,8 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, client_factory=None
 
 async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, sooperfare_factory, into: str | None, stack: ExitStack,
                 kyte_factory=None) -> HoldView:
-    if not (settings.southair_booking_enabled or settings.sooperfare_booking_enabled or live_flights.booking_enabled(live_flights.KYTE)):
+    if not (settings.southair_booking_enabled or settings.sooperfare_booking_enabled or live_flights.booking_enabled(live_flights.KYTE)
+            or travelian_test.is_test_quote(request.quote_id, viewer.user_id)):
         raise HoldError(409, "Booking is turned off. Nothing was booked.", code="booking_off")
     if viewer.role not in BACK_OFFICE_ROLES and viewer.role != WEBSITE_ROLE and not isinstance(viewer, AgencyViewer):
         raise HoldError(403, "Only back-office and agency users can place holds.", code="not_allowed")
@@ -382,7 +384,10 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
     await suppliers.current()
     if not live_flights._sellable_to(viewer, quote.provider, quote.currency):
         raise HoldError(409, live_flights.FARE_GONE + " Nothing was booked.", code="fare_gone")
-    if any(restricted_airlines.segment_restricted(ref.segment) for ref in quote.refs):
+    test = quote.provider == TEST_PROVIDER  # travelian#380
+    if test and (into or not await travelian_test.available(viewer)):
+        raise HoldError(409, live_flights.FARE_GONE + " Nothing was booked.", code="fare_gone")
+    if not test and any(restricted_airlines.segment_restricted(ref.segment) for ref in quote.refs):
         # D32: never an automated supplier hold for a restricted airline, however it is asked for.
         raise HoldError(409, "This airline is booked by Travelian's team only. Nothing was held: send a request to book, and our team "
                              "will confirm the fare and payment with the customer.", code="restricted_airline")
@@ -416,6 +421,8 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
     # Ages are taken on the last travel date (the return date of a round trip), as the airlines rule (issue #52).
     passengers = _supplier_passengers(request, quote.request.trip_legs()[-1].departure_date)
     warnings = passport_warnings(request, quote.request)
+    if test:  # no supplier call, no double-booking check, nothing saved to saved people and no message
+        return await travelian_test.hold(request, viewer, quote, warnings)
     flags = await no_double_booking(request, viewer, quote.request, stack, into)
     warnings = warnings + duplicate_bookings.warnings_for(flags, viewer)  # staff only; the website's answer never differs
 

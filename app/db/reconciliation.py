@@ -23,6 +23,7 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
+from app.core.test_provider import not_test_sql
 from app.db import agencies, finance
 from app.services.statement_csv import Line
 
@@ -223,7 +224,7 @@ def check_supplier_charges(actor: finance.Actor) -> int:
             "SELECT b.id, b.reference, b.supplier_cost_minor, b.cost_known, b.provider_id,"
             " (SELECT COALESCE(SUM(s.amount_minor), 0) FROM supplier_charges s WHERE s.booking_id = b.id)::bigint AS charged,"
             " EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id) AS has_charge"
-            " FROM bookings b WHERE b.booking_status = 'ticket_issued' AND b.import_source IS NULL")).mappings().all()
+            f" FROM bookings b WHERE b.booking_status = 'ticket_issued' AND b.import_source IS NULL AND {not_test_sql()}")).mappings().all()
         for row in rows:
             if not row["has_charge"]:
                 added += _mismatch(connection, "ticket_without_charge", row["id"],
@@ -247,7 +248,7 @@ def import_supplier(provider_id: str, file_name: str, content: bytes, column_map
             ref = (line.reference or "").strip()
             booking = connection.execute(text(
                 "SELECT b.id, b.reference, (SELECT COALESCE(SUM(s.amount_minor), 0) FROM supplier_charges s WHERE s.booking_id = b.id)::bigint AS charged"
-                " FROM bookings b WHERE upper(b.pnr) = upper(:r) OR upper(b.reference) = upper(:r) OR upper(b.supplier_response ->> 'final_pnr') = upper(:r)"
+                f" FROM bookings b WHERE (upper(b.pnr) = upper(:r) OR upper(b.reference) = upper(:r) OR upper(b.supplier_response ->> 'final_pnr') = upper(:r)) AND {not_test_sql()}"
                 " ORDER BY b.created_at DESC LIMIT 1"), {"r": ref}).mappings().one_or_none() if ref else None
             if booking is None:
                 line_id = _insert_line(connection, import_id, line, "unmatched")

@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
 from app.core.field_visibility import FINANCE, BackOfficeUser, _back_office_user, require_finance
+from app.db import test_ledger
 from app.db import finance as store
 from app.schemas.booking_common import BookingMoney
 from app.schemas.finance import (
@@ -416,6 +417,9 @@ async def refunds_due(viewer: Annotated[BackOfficeUser, Depends(require_finance)
     owed = await run_in_threadpool(finance_payments.refunds_due)
     requested, _ = await run_in_threadpool(lambda: store.list_refunds("requested", 500, 0))
     approved, _ = await run_in_threadpool(lambda: store.list_refunds("approved", 500, 0))
+    # travelian#380: test bookings are worked on here too (they show their TEST reference); no total or report reads them.
+    owed += await run_in_threadpool(test_ledger.refunds_owed)
+    requested += [store._refund(r) for r in await run_in_threadpool(test_ledger.open_refunds)]
     return RefundsDueView(
         owed=[RefundDue(booking_reference=r["booking_reference"], pnr=r["pnr"], product=r["product"], booking_status=r["booking_status"],
                         is_test=bool(r["is_test"]), customer_name=r["customer_name"], reason=r["reason"], paid=money(r["paid_minor"], r["currency"]),
@@ -561,7 +565,7 @@ def build_report(viewer: BackOfficeUser, date_from: date | None, date_to: date |
     from app.api.routes.admin_dashboard import ticket_sale_rows
 
     # issue 320: Ticket Sale Entries count like bookings (the same rows as the dashboard).
-    rows = [r for r in list_dashboard_bookings() if r.product != "tour" and r.product != "visa"] + ticket_sale_rows(viewer)
+    rows = [r for r in list_dashboard_bookings() if r.product != "tour" and r.product != "visa" and not r.is_test] + ticket_sale_rows(viewer)
     agencies_seen = {r.agency_id: r.agency_name or r.agency_id for r in rows if r.agency_id}
     rows = reports.for_channel(rows, channel, agency_id)
     only = {r.booking_id for r in rows} if channel or agency_id else None  # None: no filter, every record counts

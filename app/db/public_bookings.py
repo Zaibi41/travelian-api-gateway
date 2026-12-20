@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
+from app.core.test_provider import is_test_reference
 from app.db import agencies
 from app.db.booking_payments import payment_status
 from app.db import online_attempts
@@ -87,6 +88,8 @@ def create_attempt(reference: str, basket_id: str, amount_minor: int, currency: 
     """amount_minor is what the provider (PayFast, or Bank Alfalah) is charged: the amount due plus card_fee_minor
     (travelian#74). basket_id is the provider's order id for this attempt. test_money: made on a test system (the APG
     sandbox); its payment never starts or retries automatic issuing (flight_recovery, flight_payments)."""
+    if is_test_reference(reference):  # travelian#380: no real payment on a test booking
+        raise ValueError("A test booking can't be paid online.")
     with agencies.application_engine().begin() as connection:
         booking_id = connection.scalar(text("SELECT id FROM bookings WHERE reference = :r"), {"r": reference})
         attempt_id = str(uuid4())
