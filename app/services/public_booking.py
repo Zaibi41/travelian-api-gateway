@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.field_visibility import NONE, BackOfficeUser
 from app.db import booking_people, group_holds as store, payment_tests, public_bookings
+from app.schemas.customer_card import ContactError, split_phone, ten_digit_mobile
 from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupHoldRequest
 from app.schemas.group_ticketing import GroupInventory
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
@@ -392,6 +393,15 @@ class PublicGroupBookingRequest(BaseModel):
         "card", description="card: PayFast online. bank_transfer: held at the supplier, paid to Travelian's bank account, "
                             "recorded by staff (then issued). jazzcash: off until enabled.")
 
+    @model_validator(mode="after")
+    def mobile_number(self):
+        try:
+            code, number = split_phone(self.contact.phone or "")
+        except ContactError:
+            return self  # no phone, or unreadable: the hold names what is wrong, as before
+        ten_digit_mobile(code, number)
+        return self
+
 
 class PublicMoney(BaseModel):
     amount_minor: int
@@ -658,6 +668,7 @@ class PublicFlightRequest(BaseModel):
                                                ("email", self.contact.email)) if not value]
         if missing:
             raise ValueError(f"Enter the contact's {', '.join(missing)}.")
+        self.contact.phone = ten_digit_mobile(self.contact.phone_code, self.contact.phone)
         return self
 
 

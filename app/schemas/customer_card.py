@@ -19,6 +19,21 @@ class ContactError(ValueError):
         self.message = message
 
 
+MOBILE_MESSAGE = "Enter a 10-digit mobile number."
+
+
+def ten_digit_mobile(phone_code: str, number: str) -> str:
+    """travelian#424, for website contacts and Add Customer only (staff holds and saved records keep their rules): after
+    +92 a mobile number is 10 digits; leading zeros are dropped first. Other countries' numbers are returned unchanged
+    (their lengths differ). Raises ValueError."""
+    if phone_code.lstrip("+") != "92":
+        return number
+    number = number.lstrip("0")
+    if not re.fullmatch(r"\d{10}", number):
+        raise ValueError(MOBILE_MESSAGE)
+    return number
+
+
 def split_name(full_name: str) -> tuple[str, str]:
     """'Ali Raza' -> ('Ali', 'Raza'); the last word is the surname."""
     words = full_name.split()

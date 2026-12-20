@@ -28,6 +28,7 @@ from app.core.field_visibility import MANAGE_PEOPLE, MERGE_PEOPLE, NONE, BackOff
 from app.db import saved_people as store
 from app.db.bookings import BookingRow
 from app.services import admin_bookings as bookings_service
+from app.schemas.customer_card import MOBILE_MESSAGE
 from app.schemas.saved_people import (
     BookingPersonRole, DocumentInput, DuplicateChoice, MergeRequest, SavedDocument, SavedPersonBooking, SavedPersonCreate, SavedPersonCreated,
     SavedPersonDetail, SavedPersonEvent, SavedPersonSearch, SavedPersonSummary, SavedPersonUpdate,
@@ -197,6 +198,8 @@ async def create_person(viewer: Viewer, body: SavedPersonCreate, response: Respo
     if not viewer.can(MANAGE_PEOPLE):
         return refuse(403, "not_allowed", "Saving people requires the manage people permission.")
     values = body.model_dump(exclude={"document", "documents", "duplicate_choice"})
+    if body.phone and body.phone_code == "92" and (len(body.phone) != 10 or body.phone.startswith("0")):  # travelian#424
+        return refuse(422, "invalid_phone", MOBILE_MESSAGE)
     choice = body.duplicate_choice
     documents = [_document(d) for d in body.documents] if body.documents else ([_document(body.document)] if body.document else [])
     try:
