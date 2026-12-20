@@ -6,10 +6,11 @@ matching permission; routes serialize with response_model_exclude_none.
 """
 
 import re
+import time
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from app.schemas.customer_card import CustomerCard
 from app.schemas.saved_people import SaveOutcomeView
@@ -154,6 +155,11 @@ class FlightSearchView(BaseModel):
     journeys: list[JourneyView] = Field(description="One-way and round trip. Empty for a multi-city search.")
     itineraries: list[ItineraryView] | None = Field(None, description="Multi-city only: every bookable combination, cheapest first.")
     providers: list[ProviderStatus] | None = Field(None, description="Only with the supplier names permission.")
+
+    @computed_field(description="Seconds left until expires_at when this answer was sent. Count down from this: it does not depend on the device's clock.")
+    @property
+    def expires_in_seconds(self) -> int:
+        return max(0, round(self.expires_at.timestamp() - time.time()))
 
 
 class RepriceRequest(BaseModel):

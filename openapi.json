@@ -8936,6 +8936,12 @@
             "title": "Expires At",
             "type": "string"
           },
+          "expires_in_seconds": {
+            "description": "Seconds left until expires_at when this answer was sent. Count down from this: it does not depend on the device's clock.",
+            "readOnly": true,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
           "itineraries": {
             "anyOf": [
               {
@@ -9004,7 +9010,8 @@
           "search_id",
           "expires_at",
           "status",
-          "journeys"
+          "journeys",
+          "expires_in_seconds"
         ],
         "title": "FlightSearchView",
         "type": "object"
