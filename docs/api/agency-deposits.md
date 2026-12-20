@@ -23,10 +23,14 @@ Money is integer paisa (Rs). Wallets exist for B2B agencies only: B2C customers 
 
 Every submit, approve and reject writes a `finance_audit_log` row (`agency_deposit_submitted|approved|rejected`); the wallet credit also writes the existing `agency_wallet_deposit` row.
 
+## Bank and cash book
+
+An approved deposit counts into the balance of the account it was paid into on Accounts & Ledgers (`GET /v1/admin/finance/accounts`: `agency_deposits`, included in `current_balance`). Wallet deposits Finance records by hand are not counted there (unchanged).
+
 ## Notifications
 
 Staff are alerted on submit (a Notifications entry of kind `agency_deposit`, plus the team email when `NOTIFY_EMAIL_ENABLED` and the System > Settings switch are on). The submitter gets a plain email on approve or reject (needs `NOTIFY_EMAIL_ENABLED`). Both use Amazon SES with the existing settings; no new setting. There is no WhatsApp or in-app agency notification yet.
 
 ## Not built
 
-"Ask for correction", self top-up (phase 2), WhatsApp sending, the Finance menu count (the count endpoint exists), and bank/cash book (ledger) posting for an approved deposit: the existing wallet deposit path does not post to the ledger either (see the pull request).
+"Ask for correction", self top-up (phase 2), WhatsApp sending, the Finance menu count (the count endpoint exists), and double-entry ledger (journal) posting: the existing wallet deposit path does not post to it either.
