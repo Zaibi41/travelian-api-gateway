@@ -7,6 +7,7 @@ ever returned or logged: Cognito emails the user a code and they choose a new pa
 
 import logging
 import re
+import secrets
 from functools import lru_cache
 
 import boto3
@@ -79,16 +80,18 @@ def reset_authenticator(username: str) -> None:
         raise HTTPException(503, "Authenticator reset isn't set up on the server yet.") from None
 
 
-def invite_user(email: str, name: str) -> tuple[str, str]:
+def invite_user(email: str, name: str, temporary: str | None = None) -> tuple[str, str]:
     """Creates the person in the user pool; Cognito emails them a temporary password, and they choose their own at
     their first sign-in. The email is marked verified (Travelian staff typed it for them). Returns (username, sub).
-    Needs IAM permission `cognito-idp:AdminCreateUser` on the pool."""
+    Needs IAM permission `cognito-idp:AdminCreateUser` on the pool.
+    With `temporary` (travelian#426) that is the temporary password and Cognito sends nothing."""
+    delivery = ({"TemporaryPassword": temporary, "MessageAction": "SUPPRESS"} if temporary else {"DesiredDeliveryMediums": ["EMAIL"]})
     region, pool_id = pool()
     try:
         answer = admin_client(region).admin_create_user(
             UserPoolId=pool_id, Username=email,
             UserAttributes=[{"Name": "email", "Value": email}, {"Name": "email_verified", "Value": "true"}, {"Name": "name", "Value": name}],
-            DesiredDeliveryMediums=["EMAIL"],
+            **delivery,
         )
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code")
@@ -111,3 +114,43 @@ def invite_user(email: str, name: str) -> tuple[str, str]:
     if not sub or not user.get("Username"):
         raise HTTPException(502, "The sign-in system didn't return the new account. Try again.")
     return user["Username"], sub
+
+
+#: Marks a temporary password Travelian staff read out (travelian#426). The sign-in page offers "Update later" only for
+#: these, not for the invites Cognito emails itself.
+TEMPORARY_PREFIX = "Trv-"
+
+
+def temporary_password() -> str:
+    """A new random temporary password that meets the pool policy, without look-alike characters (it gets typed or
+    pasted from WhatsApp). The caller shows it once; it is never stored or logged."""
+    upper, lower, digits = "ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789"
+    chars = [secrets.choice(upper), secrets.choice(lower), secrets.choice(digits)]
+    chars += [secrets.choice(upper + lower + digits) for _ in range(9)]
+    secrets.SystemRandom().shuffle(chars)
+    return TEMPORARY_PREFIX + "".join(chars)
+
+
+def set_temporary_password(username: str, password: str) -> None:
+    """Replaces the person's password with a temporary one (they must choose their own; Cognito expires it after the
+    pool's TemporaryPasswordValidityDays). Needs IAM permission `cognito-idp:AdminSetUserPassword` on the pool."""
+    region, pool_id = pool()
+    missing = "Resetting isn't set up on the server yet (AWS permission AdminSetUserPassword)."
+    try:
+        admin_client(region).admin_set_user_password(UserPoolId=pool_id, Username=username, Password=password, Permanent=False)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        if code in ("AccessDeniedException", "UnrecognizedClientException", "InvalidClientTokenId"):
+            logger.warning("Cognito temporary password refused by AWS (%s): IAM permission missing", code)
+            raise HTTPException(503, missing) from None
+        if code == "UserNotFoundException":
+            raise HTTPException(404, "This user isn't in the sign-in system any more.") from None
+        if code in ("NotAuthorizedException", "InvalidParameterException", "InvalidPasswordException"):
+            raise HTTPException(409, "Cognito can't reset this user's password.") from None
+        if code in ("LimitExceededException", "TooManyRequestsException"):
+            raise HTTPException(429, "Too many password resets. Try again in a few minutes.") from None
+        logger.warning("Cognito temporary password failed: %s", code)
+        raise HTTPException(502, "The sign-in system didn't answer. Try again.") from None
+    except BotoCoreError:
+        logger.warning("Cognito temporary password failed: no answer or no AWS credentials")
+        raise HTTPException(503, missing) from None

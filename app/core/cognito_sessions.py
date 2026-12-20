@@ -148,6 +148,24 @@ def forgot_password(username):
     }
 
 
+def change_password(access_token, current_password, new_password):
+    """The signed-in person's own change; their access token is the authority, no AWS credentials."""
+    region, _ = configuration()
+    try:
+        public_client(region).change_password(AccessToken=access_token, PreviousPassword=current_password, ProposedPassword=new_password)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        if code in ("InvalidPasswordException", "PasswordHistoryPolicyViolationException", "InvalidParameterException"):
+            raise HTTPException(422, "Choose a stronger password: at least 8 characters, with upper- and lowercase letters and a number.") from None
+        if code in ("NotAuthorizedException", "UserNotFoundException", "PasswordResetRequiredException"):
+            raise HTTPException(422, "The current password wasn't accepted. Sign in again.") from None
+        if code in ("TooManyRequestsException", "LimitExceededException"):
+            raise HTTPException(429, "Too many authentication requests.", headers={"Retry-After": "5"}) from None
+        raise HTTPException(503, "Authentication service unavailable.") from None
+    except BotoCoreError:
+        raise HTTPException(503, "Authentication service unavailable.") from None
+
+
 def reset_password(username, confirmation_code, new_password):
     call(
         "confirm_forgot_password",
