@@ -31,7 +31,7 @@ def stored() -> dict[str, dict]:
 
 def health() -> dict[str, dict]:
     with agencies.application_engine().begin() as connection:
-        rows = connection.execute(text("SELECT code, checked_at, ok, error_code, last_ok_at, failing_since FROM supplier_health")).mappings().all()
+        rows = connection.execute(text("SELECT code, checked_at, ok, error_code, last_ok_at, failing_since, alerted_at FROM supplier_health")).mappings().all()
     return {row["code"]: dict(row) for row in rows}
 
 
@@ -67,6 +67,16 @@ def save_health(code: str, ok: bool, error_code: str | None, now: datetime, aler
             "UPDATE supplier_health SET alerted_at = :n WHERE code = :c AND alerted_at IS NULL AND failing_since <= :cut"
             " RETURNING failing_since, error_code"), {"c": code, "n": now, "cut": now - alert_after}).mappings().one_or_none()
         return HealthChange("failing", row["failing_since"], row["error_code"]) if row else None
+
+
+def alert_not_sent(code: str, change: HealthChange) -> None:
+    """The alert's email didn't go out: undo its mark, so the supplier's next answer sends it again."""
+    with agencies.application_engine().begin() as connection:
+        if change.kind == "failing":
+            connection.execute(text("UPDATE supplier_health SET alerted_at = NULL WHERE code = :c"), {"c": code})
+        else:
+            connection.execute(text("UPDATE supplier_health SET alerted_at = :at WHERE code = :c AND alerted_at IS NULL"),
+                               {"c": code, "at": change.failing_since})
 
 
 def _upsert(connection, viewer, code: str, values: dict) -> None:

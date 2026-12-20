@@ -86,6 +86,18 @@ async def _alfalah_recheck() -> str | None:
     return await public_booking.recheck_alfalah_orders()
 
 
+async def _supplier_health() -> str | None:
+    from app.services import supplier_health_check
+
+    return await supplier_health_check.run_once()
+
+
+def _every_supplier_health() -> float:
+    from app.services.supplier_health_check import INTERVAL_SECONDS
+
+    return INTERVAL_SECONDS
+
+
 def _every_recovery() -> float:
     from app.services.flight_payments import RECOVERY_INTERVAL_SECONDS
 
@@ -99,6 +111,7 @@ JOBS = {job.id: job for job in (
     Job("flight_issuance", "Paid flights not yet issued", _every_recovery, _recovery),
     Job("alfalah_recheck", "Bank Alfalah open payments", lambda: settings.alfalah_recheck_interval_seconds, _alfalah_recheck),
     Job("ticket_deadlines", "Ticketing deadline alerts", _every_ticket_deadlines, _ticket_deadlines),
+    Job("supplier_health", "Failing group supplier check", _every_supplier_health, _supplier_health),
 )}
 
 
