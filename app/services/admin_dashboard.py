@@ -89,10 +89,6 @@ def in_period(booking: BookingRow, period: Period, now: datetime) -> bool:
 
 # ---------- queue rules ----------
 
-def _overdue(booking: BookingRow, now: datetime) -> bool:
-    return booking.status in OPEN_HOLD and booking.hold_expires_at is not None and booking.hold_expires_at <= now
-
-
 def due_ahead(booking: BookingRow, now: datetime) -> bool:
     """The booking's due time (hold expiry) is still in the future. Needs-action cards and the Attention Queue only
     list these: a past due time is never listed, whatever the stored status (server time; aware datetimes compare in UTC)."""
@@ -109,17 +105,21 @@ def is_pending_issuance(booking: BookingRow, now: datetime) -> bool:
 
 
 def is_payment_pending(booking: BookingRow, now: datetime) -> bool:
-    return (
-        booking.product == "flight" and booking.status in OPEN_HOLD
-        and booking.payment_status != "paid" and due_ahead(booking, now)
-    )
+    """Money still to collect, on every product (travelian#368): a booking held or waiting for payment, not fully paid,
+    with its due time ahead; or a Ticket Sale Entry sold and not fully received (no due time: until it is paid)."""
+    if booking.is_ticket_sale:
+        return is_sale(booking) and (booking.total_minor or 0) > booking.ticket_sale_received_minor
+    return booking.status in OPEN_HOLD and booking.payment_status != "paid" and due_ahead(booking, now)
+
+
+def expires_within(booking: BookingRow, now: datetime, window: timedelta) -> bool:
+    """A hold whose deadline is ahead and inside the expiring window."""
+    return booking.status in OPEN_HOLD and due_ahead(booking, now) and booking.hold_expires_at <= now + window
 
 
 def is_expiring_hold(booking: BookingRow, now: datetime, window: timedelta) -> bool:
-    return (
-        booking.product == "flight" and booking.status in OPEN_HOLD and not _overdue(booking, now)
-        and booking.hold_expires_at is not None and booking.hold_expires_at <= now + window
-    )
+    """The dashboard's Expiring holds: flights only (the card opens Bookings > Flights)."""
+    return booking.product == "flight" and expires_within(booking, now, window)
 
 
 #: Most urgent first: each booking is listed once, under the first kind it matches.
@@ -134,12 +134,7 @@ def is_unknown_issuance(booking: BookingRow) -> bool:
 
 def attention_kind(booking: BookingRow, now: datetime, window: timedelta) -> str | None:
     """The one Attention Queue kind of a booking (None: not listed). The needs-action cards count exactly these, so a
-    card's number equals its rows in the queue."""
-    if booking.is_ticket_sale:
-        # issue 320: a Ticket Sale Entry sold with money still to collect (no due time: listed until it is paid).
-        return "payment_pending" if is_sale(booking) and (booking.total_minor or 0) > booking.ticket_sale_received_minor else None
-    if not due_ahead(booking, now):
-        return None
+    card's number equals its rows in the queue. The Bookings list filters by this same function."""
     if is_expiring_hold(booking, now, window):
         return "hold_expiring"
     if is_payment_pending(booking, now):

@@ -102,7 +102,7 @@ def test_cards_follow_the_filters_and_a_card_filters_the_list(monkeypatch):
     cards = api.get("/v1/admin/bookings").json()["cards"]
     assert cards == {
         "all_bookings": 8, "confirmed": 2, "on_hold": 2, "cancelled": 2, "unpaid": 3,
-        "expiring_soon": 1, "expiring_window_hours": 2,
+        "expiring_soon": 1, "expiring_window_hours": 2, "payment_pending": 1,
     }
     # Cards count the rows in the current filters (spec 7).
     held = api.get("/v1/admin/bookings", params={"booking_status": "held"}).json()["cards"]
@@ -124,7 +124,7 @@ def test_cards_follow_the_filters_and_a_card_filters_the_list(monkeypatch):
     assert flights["all_bookings"] == 7 and flights["awaiting_issuance"] == 1 and flights["hold_deadlines"] == 2
     assert ids("awaiting_issuance", product="flight") == ["TRV-4"]
     group = api.get("/v1/admin/bookings", params={"product": "group"}).json()["cards"]
-    assert group["hold_deadlines"] is not None and "awaiting_issuance" not in group and "payment_pending" not in group
+    assert group["hold_deadlines"] is not None and "awaiting_issuance" not in group
     hotels = api.get("/v1/admin/bookings", params={"product": "hotel"}).json()["cards"]
     assert hotels["all_bookings"] == 1 and "awaiting_issuance" not in hotels
 
@@ -145,7 +145,58 @@ def test_flights_cards_match_the_dashboard_needs_action_cards(monkeypatch):
                             ("unknown_issuance", "unknown_issuance")):
             picked = api.get("/v1/admin/bookings", params={"product": "flight", "card": card, **extra}).json()
             assert picked["total"] == needs[count]
-    assert "payment_pending" not in api.get("/v1/admin/bookings").json()["cards"]
+    assert api.get("/v1/admin/bookings").json()["cards"]["payment_pending"] == needs["payment_pending"]
+
+
+def _unpaid(n, product="flight", hours=5, **overrides):
+    return booking(n, product=product, status="held", payment_status="unpaid", ticket_status="not_issued",
+                   hold_expires_at=NOW + timedelta(hours=hours), **overrides)
+
+
+def _sale(n, product, **overrides):
+    """A Ticket Sale Entry row with money still to collect (app.db.finance_ops.dashboard_rows)."""
+    values = dict(booking_id=f"TSE-{n}", product=product, provider=None, status="ticket_issued", payment_status="unpaid",
+                  ticket_status="issued", ticket_sale_received_minor=0)
+    return booking(n, **{**values, **overrides})
+
+
+#: One Payment pending record of every type, by product.
+PENDING = {
+    "flight": [_unpaid(20), _sale(30, "flight")],
+    "group": [_unpaid(21, "group"), _unpaid(24, "group", hours=1), _sale(31, "group", payment_status="partly_paid", ticket_sale_received_minor=1)],
+    "hotel": [booking(22, product="hotel", status="pending_payment", payment_status="unpaid", ticket_status="not_issued",
+                      hold_expires_at=NOW + timedelta(hours=5))],
+    "umrah": [_unpaid(23, "umrah")],
+}
+
+
+@pytest.mark.parametrize("record", [row for rows in PENDING.values() for row in rows], ids=lambda r: f"{r.product}-{r.booking_id}")
+def test_payment_pending_counts_and_lists_each_record_type(monkeypatch, record):
+    """travelian#368: whatever the record is, the card counts it and both lists it opens show it."""
+    api = client(monkeypatch, rows=[record])
+    assert api.get("/v1/admin/dashboard/summary").json()["needs_action"]["payment_pending"] == 1
+    for params in ({}, {"product": record.product}):
+        body = api.get("/v1/admin/bookings", params={"card": "payment_pending", **params}).json()
+        assert body["cards"]["payment_pending"] == 1 and [i["booking_id"] for i in body["items"]] == [record.booking_id]
+
+
+def test_every_dashboard_card_equals_the_list_it_opens(monkeypatch):
+    """Card links (frontend src/lib/admin-dashboard/links.ts): Payment pending opens the Product filter's tab (All: All
+    Bookings); the other cards open Flights."""
+    holds = [_unpaid(40, hours=1), _unpaid(41, "group", hours=1),
+             # An on-hold Ticket Sale Entry near its ticketing deadline: an expiring hold on the card and in the list alike.
+             _sale(42, "flight", status="held", ticket_status="not_issued", hold_expires_at=NOW + timedelta(hours=1))]
+    api = client(monkeypatch, rows=ROWS + [row for rows in PENDING.values() for row in rows] + holds)
+    get = lambda path, **params: api.get(path, params=params).json()  # noqa: E731
+    for product, expected in ((None, 9), ("flight", 3), ("group", 4)):
+        filters = {"product": product} if product else {}
+        needs = get("/v1/admin/dashboard/summary", **filters)["needs_action"]
+        listed = get("/v1/admin/bookings", card="payment_pending", **filters)
+        assert needs["payment_pending"] == listed["total"] == listed["cards"]["payment_pending"] == expected
+    needs = get("/v1/admin/dashboard/summary")["needs_action"]
+    assert needs["expiring_holds"] == 3  # TRV-2, TRV-40 and TSE-42
+    for card, count in (("awaiting_issuance", "pending_issuance"), ("expiring_soon", "expiring_holds"), ("unknown_issuance", "unknown_issuance")):
+        assert get("/v1/admin/bookings", card=card, product="flight")["total"] == needs[count]
 
 
 def test_filters(monkeypatch):

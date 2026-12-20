@@ -48,7 +48,8 @@ class BookingListCards(BaseModel):
                                                           "or Paid, not ticketed).")
     hold_deadlines: int | None = Field(None, description="Flights and Group Ticketing tabs: open holds not yet expired.")
     payment_pending: int | None = Field(
-        None, description="Flights tab only: open holds not fully paid and not past their deadline (the dashboard's Payment pending).",
+        None, description="The dashboard's Payment pending, on every tab: open holds not fully paid and not past their deadline, "
+                          "and Ticket Sale Entries sold with money still to collect.",
     )
     unknown_issuance: int | None = Field(
         None, description="Flights tab only (gateway#85): issuing timed out or was unclear, so a ticket may or may not exist; check with the "
