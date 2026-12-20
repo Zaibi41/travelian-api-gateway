@@ -44,6 +44,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
+from app.core.agency_user import agency_id_of, pricing_agency_of
 from app.db import agency_wallets
 from app.db import hotel_bookings as store
 from app.db.supplier_bookings import CustomerRecord
@@ -196,11 +197,11 @@ async def price_check(request: HotelPriceCheckRequest, viewer: BackOfficeUser, c
     if checked is None or not book_hash:
         raise HotelBookingError(409, "This room is no longer available at this price. Search again.", "rate_gone")
     usd_to_pkr = await hotel_search.exchange_rate()
-    priced = hotel_search.price(checked.amount, checked.currency, usd_to_pkr)
+    priced = hotel_search.price(checked.amount, checked.currency, usd_to_pkr, agency_id=pricing_agency_of(viewer), supplier=ref.supplier)
     if priced.currency != "PKR":
         raise HotelBookingError(409, "Hotel prices aren't available in Rs yet. Set the USD to PKR rate in Settings."
                                 if viewer.user_id != "website" else "This hotel can't be booked online right now.", "no_rupee_price")
-    searched = hotel_search.price(ref.rate.amount, ref.rate.currency, ref.usd_to_pkr)
+    searched = hotel_search.price(ref.rate.amount, ref.rate.currency, ref.usd_to_pkr, agency_id=pricing_agency_of(viewer), supplier=ref.supplier)
     quote = Quote(id=secrets.token_urlsafe(16), user_id=viewer.user_id, expires_at=time.time() + QUOTE_TTL_SECONDS, hotel=ref.hotel,
                   rate=checked, book_hash=book_hash, check_in=search.check_in, check_out=search.check_out,
                   rooms=[{"adults": room.adults, "children_ages": list(room.children_ages)} for room in search.rooms],
@@ -240,11 +241,11 @@ async def _hotelbeds_price_check(session, ref, viewer: BackOfficeUser, client_fa
         raise HotelBookingError(502, "The hotel's price couldn't be checked. Try again.", "supplier_error") from None
     suppliers.record("hotelbeds", True)
     usd_to_pkr = await hotel_search.exchange_rate()
-    priced = hotel_search.price(rate.amount, rate.currency, usd_to_pkr, extra.min_selling)
+    priced = hotel_search.price(rate.amount, rate.currency, usd_to_pkr, extra.min_selling, pricing_agency_of(viewer), "hotelbeds")
     if priced.currency != "PKR":
         raise HotelBookingError(409, "Hotel prices aren't available in Rs yet. Set the USD to PKR rate in Settings."
                                 if viewer.user_id != "website" else "This hotel can't be booked online right now.", "no_rupee_price")
-    searched = hotel_search.price(ref.rate.amount, ref.rate.currency, ref.usd_to_pkr, ref.extra.min_selling)
+    searched = hotel_search.price(ref.rate.amount, ref.rate.currency, ref.usd_to_pkr, ref.extra.min_selling, pricing_agency_of(viewer), "hotelbeds")
     quote = Quote(id=secrets.token_urlsafe(16), user_id=viewer.user_id, expires_at=time.time() + QUOTE_TTL_SECONDS, hotel=ref.hotel,
                   rate=rate, book_hash=extra.rate_key, check_in=search.check_in, check_out=search.check_out,
                   rooms=[{"adults": room.adults, "children_ages": list(room.children_ages)} for room in search.rooms],
@@ -374,7 +375,6 @@ async def staff_book(request: HotelBookRequest, viewer: BackOfficeUser, client_f
 async def agency_book(request: HotelBookRequest, viewer, client_factory=None) -> HotelBookingView:
     """An agency books a quoted room: its wallet is charged first (the whole price, all or nothing), the booking is stamped with
     the agency, then it is booked at the supplier. If the supplier can't confirm it, the wallet gets the money back."""
-    from app.core.agency_user import agency_id_of
     from app.db import bookings as booking_store
 
     agency_id = agency_id_of(viewer)

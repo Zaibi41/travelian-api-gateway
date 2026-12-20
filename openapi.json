@@ -1937,6 +1937,361 @@
         "title": "AgencyLedgerView",
         "type": "object"
       },
+      "AgencyPricingProvider": {
+        "properties": {
+          "base_fare": {
+            "default": false,
+            "description": "Whether its fares come with a base fare.",
+            "title": "Base Fare",
+            "type": "boolean"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels"
+            ],
+            "title": "Product",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "product"
+        ],
+        "title": "AgencyPricingProvider",
+        "type": "object"
+      },
+      "AgencyPricingRule": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "airline_code": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IATA code; empty = any airline. Not for hotels.",
+            "title": "Airline Code"
+          },
+          "amount_minor": {
+            "default": 0,
+            "description": "kind fixed: paisa (whole rupees), per passenger (hotels: per stay).",
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "basis": {
+            "default": "total",
+            "description": "What a percentage is taken from: the supplier's base fare (flights; the total fare when the supplier sends no base fare) or its total fare.",
+            "enum": [
+              "base",
+              "total"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "direction": {
+            "enum": [
+              "discount",
+              "markup"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "ends_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last day; empty = no end.",
+            "title": "Ends On"
+          },
+          "floor_hit_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last time a real price was limited to Travelian's cost.",
+            "title": "Floor Hit At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "percent",
+              "fixed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "percent_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind percent: hundredths of a percent (100 = 1%), at most 5000.",
+            "title": "Percent Bp"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "starts_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day (Pakistan time) prices get the rule; empty = from now.",
+            "title": "Starts On"
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Provider code; empty = any provider.",
+            "title": "Supplier"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The discount is (or would be) limited to Travelian's cost.",
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "product",
+          "direction",
+          "kind",
+          "id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AgencyPricingRule",
+        "type": "object"
+      },
+      "AgencyPricingRuleInput": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "airline_code": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IATA code; empty = any airline. Not for hotels.",
+            "title": "Airline Code"
+          },
+          "amount_minor": {
+            "default": 0,
+            "description": "kind fixed: paisa (whole rupees), per passenger (hotels: per stay).",
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "basis": {
+            "default": "total",
+            "description": "What a percentage is taken from: the supplier's base fare (flights; the total fare when the supplier sends no base fare) or its total fare.",
+            "enum": [
+              "base",
+              "total"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "discount",
+              "markup"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "ends_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last day; empty = no end.",
+            "title": "Ends On"
+          },
+          "kind": {
+            "enum": [
+              "percent",
+              "fixed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "percent_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind percent: hundredths of a percent (100 = 1%), at most 5000.",
+            "title": "Percent Bp"
+          },
+          "product": {
+            "enum": [
+              "flights",
+              "groups",
+              "hotels"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "starts_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day (Pakistan time) prices get the rule; empty = from now.",
+            "title": "Starts On"
+          },
+          "supplier": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Provider code; empty = any provider.",
+            "title": "Supplier"
+          }
+        },
+        "required": [
+          "product",
+          "direction",
+          "kind"
+        ],
+        "title": "AgencyPricingRuleInput",
+        "type": "object"
+      },
+      "AgencyPricingRules": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/AgencyPricingProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/AgencyPricingRule"
+            },
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules",
+          "providers"
+        ],
+        "title": "AgencyPricingRules",
+        "type": "object"
+      },
       "AgencyProfileChange": {
         "additionalProperties": false,
         "description": "Super Admin edit of the Profile tab. Send every field; fields left as they are aren't audited.",
@@ -6905,6 +7260,24 @@
           "reason"
         ],
         "title": "DeleteRequest",
+        "type": "object"
+      },
+      "DeletedAgencyPricingRule": {
+        "properties": {
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DeletedAgencyPricingRule",
         "type": "object"
       },
       "DeletedAnnouncement": {
@@ -28002,6 +28375,285 @@
         "summary": "Admin History",
         "tags": [
           "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/pricing-rules": {
+      "get": {
+        "operationId": "list_pricing_rules_v1_admin_agencies__agency_id__pricing_rules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyPricingRules"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Needs the cost and margin and supplier names permissions."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Pricing Rules",
+        "tags": [
+          "agency pricing"
+        ]
+      },
+      "post": {
+        "operationId": "create_pricing_rule_v1_admin_agencies__agency_id__pricing_rules_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyPricingRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyPricingRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Needs the cost and margin and supplier names permissions."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Overlaps another rule."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Pricing Rule",
+        "tags": [
+          "agency pricing"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/pricing-rules/{rule_id}": {
+      "delete": {
+        "operationId": "delete_pricing_rule_v1_admin_agencies__agency_id__pricing_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedAgencyPricingRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Needs the cost and margin and supplier names permissions."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Pricing Rule",
+        "tags": [
+          "agency pricing"
+        ]
+      },
+      "put": {
+        "operationId": "update_pricing_rule_v1_admin_agencies__agency_id__pricing_rules__rule_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyPricingRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyPricingRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Needs the cost and margin and supplier names permissions."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Overlaps another rule."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Pricing Rule",
+        "tags": [
+          "agency pricing"
         ]
       }
     },

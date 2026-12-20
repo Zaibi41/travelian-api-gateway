@@ -21,6 +21,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable
 
 from app.db import flight_pricing_rules as store
+from app.services import agency_pricing
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,9 @@ class Adjust:
     for a trip of several fares, each fare's share of the adults' search price). minor() is the amount per passenger."""
 
     parts: tuple[tuple[store.Rule, Decimal], ...] = ()
+    #: The agency's own rules for the same fares (app.services.agency_pricing), applied after these; minor() is only
+    #: the global rules.
+    agency: tuple[tuple[agency_pricing.AgencyRule, Decimal], ...] = ()
 
     def minor(self, cost_minor: int, base_minor: int | None = None) -> int:
         """Per passenger: the rules' amount for this supplier price (and base fare, when known), in whole rupees."""
@@ -126,10 +130,15 @@ def _fare_rule(ref, currency: str | None) -> store.Rule | None:
     return matching_rule(ref.provider, source, airline, channel=getattr(ref, "channel", "b2c"))
 
 
+def _agency_rule(ref, currency: str | None) -> agency_pricing.AgencyRule | None:
+    airline = (ref.segment or {}).get("airline_code") if getattr(ref, "segment", None) else None
+    return agency_pricing.matching(getattr(ref, "agency_id", None), "flights", ref.provider, airline, currency)
+
+
 def for_fare(ref, currency: str | None) -> Adjust:
-    """The rule for one fare of a search (app.services.live_flights.FareRef)."""
-    rule = _fare_rule(ref, currency)
-    return Adjust(((rule, Decimal(1)),)) if rule else NO_RULE
+    """The rules for one fare of a search (app.services.live_flights.FareRef)."""
+    rule, own = _fare_rule(ref, currency), _agency_rule(ref, currency)
+    return Adjust(((rule, Decimal(1)),) if rule else (), ((own, Decimal(1)),) if own else ())
 
 
 def for_fares(refs, currency: str | None) -> Adjust:
@@ -146,4 +155,5 @@ def for_fares(refs, currency: str | None) -> Adjust:
     else:
         shares = [Decimal(1) / len(refs)] * len(refs) if refs else []
     parts = tuple((rule, share) for rule, share in ((_fare_rule(ref, currency), share) for ref, share in zip(refs, shares)) if rule)
-    return Adjust(parts)
+    own = tuple((rule, share) for rule, share in ((_agency_rule(ref, currency), share) for ref, share in zip(refs, shares)) if rule)
+    return Adjust(parts, own)

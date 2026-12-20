@@ -169,9 +169,11 @@ def type_costs(ticket: GroupTicket) -> dict[str, GroupMoney]:
     return costs
 
 
-def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, channel: str = "b2c") -> GroupMoney | None:
+def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, channel: str = "b2c",
+                  agency_id: str | None = None) -> GroupMoney | None:
     """Listing price + percent + fixed, rounded up to a whole unit, then the pricing rule for the ticket's supplier, airline
-    and channel (Rs per passenger or a percentage of the listing price, may be negative). An unset markup counts as 0. None when there is no listing price, or a
+    and channel (Rs per passenger or a percentage of the listing price, may be negative), then the agency's own rule
+    (agency_id; app.services.agency_pricing, never below the listing price). An unset markup counts as 0. None when there is no listing price, or a
     rule would leave nothing to pay."""
     if cost is None:
         return None
@@ -180,6 +182,11 @@ def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, ch
     raw = Decimal(cost.amount_minor) * (1 + percent / 100) + fixed
     whole = (raw / 100).quantize(Decimal("1"), ROUND_CEILING) * 100
     amount = int(whole) + (pricing_rule(ticket, cost.currency, channel, cost.amount_minor) if ticket is not None else 0)
+    if amount > 0 and ticket is not None and agency_id:
+        from app.services import agency_pricing
+
+        rules = agency_pricing.parts(agency_id, "groups", ticket.vendor, _airline_of(ticket), cost.currency)
+        amount = agency_pricing.apply(amount, cost.amount_minor, rules)
     return GroupMoney(amount_minor=amount, currency=cost.currency) if amount > 0 else None
 
 
@@ -191,10 +198,15 @@ def pricing_rule(ticket: GroupTicket, currency: str, channel: str, cost_minor: i
     of the listing price (cost_minor; group suppliers send only a total)."""
     from app.services import flight_pricing_rules
 
+    return flight_pricing_rules.adjustment(ticket.vendor, None, _airline_of(ticket), currency, product="groups", channel=channel,
+                                             cost_minor=cost_minor)
+
+
+def _airline_of(ticket: GroupTicket) -> str | None:
+    """The airline code of the first outbound flight number, for the pricing rules."""
     first = next((leg for leg in _legs(ticket) if leg.direction == "outbound"), None)
     match = _FLIGHT_AIRLINE.match(str((first.flight_number if first else None) or ""))
-    return flight_pricing_rules.adjustment(ticket.vendor, None, match.group(1).upper() if match else None, currency, product="groups", channel=channel,
-                                             cost_minor=cost_minor)
+    return match.group(1).upper() if match else None
 
 
 def _kilos(value: str | int | None) -> Decimal | None:
@@ -247,7 +259,8 @@ def ticket_source(ticket: GroupTicket) -> GroupSource | None:
     return GroupSource.of(ticket.vendor, ticket.pnr, ticket.supplier_group_id, ticket.supplier_ticket_id)
 
 
-def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str = "b2c", party: Party | None = None) -> GroupTicketView:
+def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str = "b2c", party: Party | None = None,
+                agency_id: str | None = None) -> GroupTicketView:
     cost = supplier_cost(ticket)
     costs = type_costs(ticket)
     legs = _legs(ticket)
@@ -260,11 +273,11 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str =
         remaining=ticket.remaining, baggage=ticket.baggage, hand_carry=ticket.hand_carry,
         baggage_label=group_baggage(ticket.baggage, ticket.hand_carry).short(), baggage_detail=group_baggage(ticket.baggage, ticket.hand_carry).detail(),
         meal=meal_text(ticket.meal) or (first.meal if first else None),
-        ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost, ticket, channel),
+        ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost, ticket, channel, agency_id),
         stock=stock_label(ticket.vendor), **suppliers.group_labels(ticket.vendor),
     )
-    view.child_selling_price = selling_price(costs.get("child"), ticket, channel)
-    view.infant_selling_price = selling_price(costs.get("infant"), ticket, channel)
+    view.child_selling_price = selling_price(costs.get("child"), ticket, channel, agency_id)
+    view.infant_selling_price = selling_price(costs.get("infant"), ticket, channel, agency_id)
     if party is not None:
         _party_price(view, party)
     view.hold_unavailable_reason = hold_unavailable_reason(ticket.vendor, view.selling_price, visibility)
@@ -319,12 +332,13 @@ def hold_unavailable_reason(vendor: str, price: GroupMoney | None, visibility: F
     return None
 
 
-def inventory_view(groups: list[GroupInventory], visibility: FieldVisibility, channel: str = "b2c", party: Party | None = None) -> GroupInventoryView:
+def inventory_view(groups: list[GroupInventory], visibility: FieldVisibility, channel: str = "b2c", party: Party | None = None,
+                   agency_id: str | None = None) -> GroupInventoryView:
     return GroupInventoryView(data=[
         GroupView(
             id=str(uuid5(NAMESPACE_URL, f"travelian:group-ticketing:{group.vendor}:{group.id}")),
             sector=group.sector, airline=group.airline, logo_url=supplier_logos.register(group.airline_logo, group.airline),
-            tickets=[ticket_view(ticket, visibility, channel, party) for ticket in group.tickets],
+            tickets=[ticket_view(ticket, visibility, channel, party, agency_id) for ticket in group.tickets],
         )
         for group in groups
     ])

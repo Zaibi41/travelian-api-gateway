@@ -99,7 +99,7 @@ def _booking_row(reference: str) -> dict:
     from app.db import agencies
 
     with agencies.application_engine().begin() as connection:
-        return dict(connection.execute(text("SELECT provider_id, total_minor, currency, itinerary, supplier_response FROM bookings"
+        return dict(connection.execute(text("SELECT provider_id, total_minor, currency, itinerary, supplier_response, agency_id FROM bookings"
                                             " WHERE reference = :r"), {"r": reference}).mappings().one())
 
 
@@ -117,7 +117,9 @@ async def rehold(reference: str, client_factory=None, sooperfare_factory=None, a
     staff: a changed price raises PriceChanged instead of failing; accept_total_minor holds at that (accepted) new price."""
     from app.db import booking_people
     from app.schemas.live_flights import FlightMoney, HoldContact, HoldPassenger, HoldRequest
-    from app.services import flight_holds, live_flights
+    from dataclasses import replace
+
+    from app.services import agency_pricing, flight_holds, live_flights
     from app.services.public_booking import WEBSITE_SEARCH_VIEWER
 
     row = await run_in_threadpool(_booking_row, reference)
@@ -128,6 +130,8 @@ async def rehold(reference: str, client_factory=None, sooperfare_factory=None, a
         view = await live_flights.search(_search_for(row, people), WEBSITE_SEARCH_VIEWER, client_factory=client_factory,
                                          sooperfare_factory=sooperfare_factory)
         session = live_flights.get_session(view.search_id, WEBSITE_SEARCH_VIEWER.user_id)
+        if session and agency_pricing.has_rules(row.get("agency_id"), "flights"):  # an agency's booking is priced as the agency (issue 379)
+            session.fares = {fare_id: replace(ref, agency_id=row["agency_id"], channel="b2b") for fare_id, ref in session.fares.items()}
         fares = list(session.fares.items()) if session else []
         fare_ids = [next((fare_id for fare_id, ref in fares if ref.provider == provider and _same(leg, ref.segment)), None) for leg in saved]
         if not saved or None in fare_ids:

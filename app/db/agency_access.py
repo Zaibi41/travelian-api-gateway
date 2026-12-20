@@ -24,6 +24,14 @@ def allowed_for_user(connection, user_id: str) -> frozenset[str]:
         " WHERE x.user_id = :id"), {"id": user_id}))
 
 
+def agency_of_user(connection, user_id: str) -> str | None:
+    """The active agency this user is assigned to (the same rule as app.core.agency_user)."""
+    agency_id = connection.execute(text(
+        "SELECT a.id FROM agency_cognito_assignments x JOIN agencies a ON a.id = x.agency_id"
+        " WHERE x.user_id = :id AND a.status = 'active'"), {"id": user_id}).scalar_one_or_none()
+    return None if agency_id is None else str(agency_id)
+
+
 def allowed_for_agency(agency_id: str) -> frozenset[str]:
     with transaction() as connection:
         return allowed(connection, agency_id)

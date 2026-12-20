@@ -7,6 +7,7 @@ from app.api.routes.admin_bookings import router as admin_bookings_router
 from app.api.routes.admin_dashboard import router as admin_dashboard_router
 from app.api.routes.agency_dashboard import router as agency_dashboard_router
 from app.api.routes.agency_bookings import router as agency_bookings_router
+from app.api.routes.agency_pricing import router as agency_pricing_router
 from app.api.routes.agency_logo import router as agency_logo_router
 from app.api.routes.agency_reports import router as agency_reports_router
 from app.api.routes.agency_staff import router as agency_staff_router
@@ -70,6 +71,7 @@ router.include_router(agency_applications_router)
 
 # Before agencies_router: its /admin/agencies/{agency_id} would otherwise match /admin/agencies/list.
 router.include_router(agency_admin_router)
+router.include_router(agency_pricing_router)
 router.include_router(agencies_router)
 
 router.include_router(auth_sessions_router)
