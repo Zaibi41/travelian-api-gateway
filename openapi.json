@@ -1937,6 +1937,91 @@
         "title": "AgencyLedgerView",
         "type": "object"
       },
+      "AgencyOwnerLogin": {
+        "description": "travelian#426: one Agency Owner's sign-in.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "signed_in": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed In"
+          },
+          "temporary_password": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A staff-issued temporary password not replaced yet.",
+            "title": "Temporary Password"
+          },
+          "temporary_password_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temporary Password Expires At"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "display_name",
+          "active",
+          "signed_in",
+          "temporary_password",
+          "temporary_password_expires_at"
+        ],
+        "title": "AgencyOwnerLogin",
+        "type": "object"
+      },
       "AgencyPricingProvider": {
         "properties": {
           "base_fare": {
@@ -14199,6 +14284,58 @@
         "title": "IssueTicketRequest",
         "type": "object"
       },
+      "IssuedLogin": {
+        "properties": {
+          "email_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Error"
+          },
+          "email_sent": {
+            "title": "Email Sent",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "sign_in_url": {
+            "title": "Sign In Url",
+            "type": "string"
+          },
+          "temporary_password": {
+            "description": "Shown once: it is not stored and can't be read again.",
+            "title": "Temporary Password",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "temporary_password",
+          "expires_at",
+          "sign_in_url",
+          "email_sent",
+          "email_error"
+        ],
+        "title": "IssuedLogin",
+        "type": "object"
+      },
       "ItineraryFareView": {
         "description": "One price for the whole multi-city trip: a fare on every flight, booked together.",
         "properties": {
@@ -15930,6 +16067,18 @@
         "title": "OverviewView",
         "type": "object"
       },
+      "OwnerLoginRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "include_password_in_email": {
+            "default": false,
+            "title": "Include Password In Email",
+            "type": "boolean"
+          }
+        },
+        "title": "OwnerLoginRequest",
+        "type": "object"
+      },
       "PartnerDestination": {
         "properties": {
           "country_code": {
@@ -17171,6 +17320,33 @@
           "message"
         ],
         "title": "PasswordResetMessage",
+        "type": "object"
+      },
+      "PasswordUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "format": "password",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "new_password": {
+            "format": "password",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "New Password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordUpdate",
         "type": "object"
       },
       "PayableList": {
@@ -23619,6 +23795,31 @@
         "title": "ShortfallView",
         "type": "object"
       },
+      "SignInDetailsSent": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "error"
+        ],
+        "title": "SignInDetailsSent",
+        "type": "object"
+      },
       "SignUploadRequest": {
         "properties": {
           "content_type": {
@@ -25979,6 +26180,38 @@
           "mode"
         ],
         "title": "SupplierWalletView",
+        "type": "object"
+      },
+      "TemporaryPasswordStatus": {
+        "description": "travelian#426: whether a temporary password issued by staff is still to be replaced.",
+        "properties": {
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "must_change": {
+            "title": "Must Change",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "must_change",
+          "expired",
+          "expires_at"
+        ],
+        "title": "TemporaryPasswordStatus",
         "type": "object"
       },
       "TestEmailResult": {
@@ -28373,6 +28606,275 @@
           }
         ],
         "summary": "Admin History",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/owner-logins": {
+      "get": {
+        "operationId": "agency_owner_logins_v1_admin_agencies__agency_id__owner_logins_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgencyOwnerLogin"
+                  },
+                  "title": "Response Agency Owner Logins V1 Admin Agencies  Agency Id  Owner Logins Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Owner Logins",
+        "tags": [
+          "agencies"
+        ]
+      },
+      "post": {
+        "description": "Super Admin and Admin: create the Agency Owner sign-in from the agency's contact person and email, send the welcome\nemail, and return the temporary password this once.",
+        "operationId": "create_agency_owner_login_v1_admin_agencies__agency_id__owner_logins_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedLogin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Already has an owner, or the email has an account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Agency Owner Login",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/owner-logins/{user_id}/reset-password": {
+      "post": {
+        "description": "A new temporary password, returned this once. Emailed only when include_password_in_email is set.",
+        "operationId": "reset_agency_owner_password_v1_admin_agencies__agency_id__owner_logins__user_id__reset_password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedLogin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Agency Owner Password",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/owner-logins/{user_id}/send-details": {
+      "post": {
+        "operationId": "send_agency_sign_in_details_v1_admin_agencies__agency_id__owner_logins__user_id__send_details_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInDetailsSent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Agency Sign In Details",
         "tags": [
           "agencies"
         ]
@@ -47875,6 +48377,76 @@
           }
         ],
         "summary": "Current Identity",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
+    "/v1/auth/me/password": {
+      "get": {
+        "operationId": "temporary_password_status_v1_auth_me_password_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporaryPasswordStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Temporary Password Status",
+        "tags": [
+          "identity"
+        ]
+      },
+      "post": {
+        "description": "Replace the temporary password. The access token in Authorization is the one Cognito changes the password for.",
+        "operationId": "update_temporary_password_v1_auth_me_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The temporary password has expired."
+          },
+          "409": {
+            "description": "Nothing to update."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Temporary Password",
         "tags": [
           "identity"
         ]

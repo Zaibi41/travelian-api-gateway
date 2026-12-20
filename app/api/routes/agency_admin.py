@@ -3,8 +3,9 @@ Agencies module, app.core.modules). Website sign-ups keep their approve / reject
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -12,7 +13,7 @@ from app.core.agency_security import require_agency_read, require_agency_write
 from app.core.authentication import AuthenticatedUser
 from app.db import agency_access
 from app.db import agency_admin as store
-from app.services import agency_welcome
+from app.services import agency_logins, agency_welcome
 from app.schemas.agency_applications import AgencyApplicationRequest, ContactEmail, ContactName, ContactPhone
 
 router = APIRouter(prefix="/admin/agencies", tags=["agencies"])
@@ -195,6 +196,65 @@ class AgencyWelcomeEmail(BaseModel):
     sent_to: str | None
     #: Why the latest try did not go out; null when it did or none was made.
     last_error: str | None
+
+
+class AgencyOwnerLogin(BaseModel):
+    """travelian#426: one Agency Owner's sign-in."""
+    user_id: str
+    email: str | None
+    display_name: str | None
+    active: bool
+    #: Null when it can't be known (an account added before this was recorded).
+    signed_in: bool | None
+    temporary_password: Literal["open", "expired"] | None = Field(description="A staff-issued temporary password not replaced yet.")
+    temporary_password_expires_at: datetime | None
+
+
+class OwnerLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    include_password_in_email: bool = False
+
+
+class IssuedLogin(BaseModel):
+    user_id: str
+    username: str
+    temporary_password: str = Field(description="Shown once: it is not stored and can't be read again.")
+    expires_at: datetime
+    sign_in_url: str
+    email_sent: bool
+    email_error: str | None
+
+
+class SignInDetailsSent(BaseModel):
+    sent: bool
+    error: str | None
+
+
+@router.get("/{agency_id}/owner-logins", response_model=list[AgencyOwnerLogin])
+async def agency_owner_logins(agency_id: AgencyId, viewer: Reader):
+    return await run_in_threadpool(agency_logins.owners, agency_id)
+
+
+@router.post("/{agency_id}/owner-logins", response_model=IssuedLogin, status_code=201,
+             responses={403: {}, 404: {}, 409: {"description": "Already has an owner, or the email has an account."}, 503: {}})
+async def create_agency_owner_login(agency_id: AgencyId, body: OwnerLoginRequest, response: Response, viewer: Writer):
+    """Super Admin and Admin: create the Agency Owner sign-in from the agency's contact person and email, send the welcome
+    email, and return the temporary password this once."""
+    response.headers["Cache-Control"] = "no-store"
+    return await run_in_threadpool(agency_logins.create, viewer, agency_id, body.include_password_in_email)
+
+
+@router.post("/{agency_id}/owner-logins/{user_id}/reset-password", response_model=IssuedLogin,
+             responses={403: {}, 404: {}, 409: {}, 503: {}})
+async def reset_agency_owner_password(agency_id: AgencyId, user_id: UUID, body: OwnerLoginRequest, response: Response, viewer: Writer):
+    """A new temporary password, returned this once. Emailed only when include_password_in_email is set."""
+    response.headers["Cache-Control"] = "no-store"
+    return await run_in_threadpool(agency_logins.reset, viewer, agency_id, str(user_id), body.include_password_in_email)
+
+
+@router.post("/{agency_id}/owner-logins/{user_id}/send-details", response_model=SignInDetailsSent, responses={403: {}, 404: {}, 409: {}})
+async def send_agency_sign_in_details(agency_id: AgencyId, user_id: UUID, viewer: Writer):
+    return await run_in_threadpool(agency_logins.send_details, viewer, agency_id, str(user_id))
 
 
 @router.get("/{agency_id}/welcome-email", response_model=AgencyWelcomeEmail)

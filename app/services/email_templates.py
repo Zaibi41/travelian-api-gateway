@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 
 from app.core.config import settings
+from app.db import temporary_passwords
 from app.services import site_contact
 
 # ---------- brand (from the website: src/index.css, admin-tokens.css, site-config.ts) ----------
@@ -777,9 +778,12 @@ def journey_reminder(reference: str, message: str) -> Email:
 
 # ---------- agency templates ----------
 
-def agency_welcome(contact_name: str | None, agency_name: str, sign_in_email: str, products: list[str]) -> Email:
+def agency_welcome(contact_name: str | None, agency_name: str, sign_in_email: str, products: list[str], *,
+                   temporary: bool = False, password: str | None = None) -> Email:
     """travelian#413: the agency was approved. `products` are the ones it can really search and book now (its turned-on,
-    Live providers); with none, nothing is promised about bookings. No password or other secret is ever included."""
+    Live providers); with none, nothing is promised about bookings.
+    `temporary`: staff created the sign-in (travelian#426) and the temporary password is not replaced yet. `password` is
+    that temporary password, only when staff chose to include it; no other password is ever included."""
     url = f"{settings.b2b_site_url.rstrip('/')}/signin"
     greeting = f"Hello {contact_name}," if contact_name else "Hello,"
     status = "Account approved"
@@ -793,6 +797,12 @@ def agency_welcome(contact_name: str | None, agency_name: str, sign_in_email: st
                   "and will tell you when searching is ready.")
         start = None
     how = f"Sign in with {sign_in_email} and the password you registered with."
+    if password:
+        how = (f"Sign in with {sign_in_email} and this temporary password: {password} . You will be asked to update it."
+               f" It stops working after {temporary_passwords.DAYS} days if not updated.")
+    elif temporary:
+        how = (f"Sign in with {sign_in_email} and the temporary password Travelian gives you. You will be asked to update it."
+               f" It stops working after {temporary_passwords.DAYS} days if not updated.")
     help_line = f"If you need help, WhatsApp us at {contact().whatsapp} or email {contact().email}."
     body = (_heading("Welcome to Travelian")
             + _p(_e(greeting))
