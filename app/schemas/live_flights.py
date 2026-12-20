@@ -47,6 +47,8 @@ class FareView(BaseModel):
                                                "what total_price would be without the discount. Show it struck through.")
     saving: FlightMoney | None = Field(None, description="Issue 328: original_total less total_price (Save Rs X). Sent with original_total.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
+    test: bool | None = Field(None, description="True for a made-up fare of the Travelian Test provider (travelian#380): show it "
+                                                "as TEST. Booking it calls no supplier and moves no money.")
     testing: bool | None = Field(None, description="True when this fare comes from a provider that is still Testing. Only sent to Super "
                                                    "Admin and Admin (who may see supplier names); never to agencies or the website.")
     supplier_cost: FlightMoney | None = Field(None, description="Per adult. Only with the cost and margin permission.")
@@ -128,6 +130,8 @@ class ItineraryFareView(BaseModel):
                                                "what total_price would be without the discount. Show it struck through.")
     saving: FlightMoney | None = Field(None, description="Issue 328: original_total less total_price (Save Rs X). Sent with original_total.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
+    test: bool | None = Field(None, description="True for a made-up fare of the Travelian Test provider (travelian#380): show it "
+                                                "as TEST. Booking it calls no supplier and moves no money.")
     testing: bool | None = Field(None, description="True when this fare comes from a provider that is still Testing. Only sent to Super "
                                                    "Admin and Admin; never to agencies or the website.")
     supplier_cost: FlightMoney | None = Field(None, description="Per adult, all flights. Only with the cost and margin permission.")

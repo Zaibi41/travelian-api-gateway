@@ -69,9 +69,11 @@ def _now() -> datetime:
     return datetime.now(ZoneInfo(settings.dashboard_timezone))
 
 
-def _read_bookings(viewer: AgencyViewer) -> list[BookingRow]:
+def _read_bookings(viewer: AgencyViewer, include_test: bool = False) -> list[BookingRow]:
     try:
         rows = booking_store.list_agency_dashboard_bookings(viewer.agency_id)
+        if not include_test:  # travelian#380: no total, card or report reads a test booking
+            rows = [row for row in rows if not row.is_test]
     except BookingsUnavailable:
         raise HTTPException(503, "Dashboard booking data is not available.") from None
     return [row for row in rows if row.status != "hold_unrecorded"]

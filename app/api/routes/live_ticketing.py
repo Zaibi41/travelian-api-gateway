@@ -15,7 +15,7 @@ from app.core.field_visibility import BackOfficeUser, require_back_office, requi
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightSearchView, HoldRequest, HoldView, RepriceRequest, RepriceView
 from app.api.routes.public import FlightCalendarQuery
-from app.services import flight_holds, flight_requests, live_flights, public_booking
+from app.services import flight_holds, flight_requests, live_flights, public_booking, travelian_test
 
 
 class AdminFlightCalendarQuery(FlightCalendarQuery):
@@ -44,8 +44,8 @@ async def flight_calendar(viewer: Viewer, body: AdminFlightCalendarQuery):
 async def search_flights(request: FlightSearchRequest, viewer: Viewer) -> FlightSearchView:
     """Search the flight provider. Fare IDs stay valid until expires_at (FLIGHT_SEARCH_VALID_MINUTES, 10 by
     default), for the user who searched."""
-    view = await live_flights.search(request, viewer)
-    public_booking.remember_admin_search(request, view, viewer)
+    view = await live_flights.search(request, viewer, include_test=True)
+    public_booking.remember_admin_search(request, travelian_test.without_test(view), viewer)
     return view
 
 

@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
+from app.core.test_provider import TEST_PROVIDER, is_test_reference, not_test_sql
 from app.db import agencies, finance, supplier_ledger as ledger
 
 Refused = finance.FinanceRefused
@@ -915,6 +916,8 @@ def open_refund(actor: finance.Actor, *, supplier_id: str, booking_reference: st
             raise Refused(422, "Choose the supplier.", "unknown_supplier")
         booking_id = None
         if (booking_reference or "").strip():
+            if is_test_reference(booking_reference):
+                raise Refused(409, "This is a test booking: it isn't part of Finance.", "test_booking")
             booking_id = connection.scalar(text("SELECT id FROM bookings WHERE reference = :r"), {"r": booking_reference.strip().upper()})
             if booking_id is None:
                 raise Refused(422, f"No booking {booking_reference.strip().upper()}.", "unknown_booking")
@@ -989,6 +992,8 @@ def billing(booking_id: str, connection=None) -> Billing | None:
 
 
 def _booking(connection, reference: str):
+    if is_test_reference(reference):  # travelian#380: no supplier money, shortfall or sales channel on a test booking
+        raise Refused(409, "This is a test booking: it isn't part of Finance.", "test_booking")
     row = connection.execute(text("SELECT id, reference, provider_id, total_minor, currency, supplier_cost_minor FROM bookings WHERE reference = :r"
                                   " FOR UPDATE"), {"r": reference.strip().upper()}).mappings().one_or_none()
     if row is None:
@@ -1180,7 +1185,8 @@ def customer_dues() -> list[Due]:
                    b.created_at,
                    (SELECT p.received_into FROM booking_payments p WHERE p.booking_id = b.id ORDER BY p.received_at DESC LIMIT 1) AS account
             FROM bookings b LEFT JOIN booking_customers c ON c.booking_id = b.id LEFT JOIN agencies a ON a.id = b.agency_id
-            WHERE b.booking_status = ANY(:open) AND b.import_source IS NULL AND COALESCE(b.currency, 'PKR') = 'PKR'"""),
+            WHERE b.booking_status = ANY(:open) AND b.import_source IS NULL AND COALESCE(b.currency, 'PKR') = 'PKR'"""
+            f" AND {not_test_sql()}"),
             {"open": list(OPEN_BOOKING_STATUSES)}).mappings().all()
         sales = connection.execute(text("""
             SELECT t.number, t.passenger_name, a.name AS agency, t.sale_minor, t.received_minor, t.submitted_at, p.label AS account
@@ -1349,7 +1355,7 @@ def booking_extras(reference: str) -> BookingExtras | None:
         if not online_attempts.has_finance_ops(connection):
             return None
         row = connection.execute(text("SELECT id, provider_id, sold_through FROM bookings WHERE reference = :r"), {"r": reference}).mappings().one_or_none()
-        if row is None:
+        if row is None or row["provider_id"] == TEST_PROVIDER:
             return None
         found = billing(row["id"], connection)
         supplier_id = (found.supplier_id if found else None) or _default_supplier(connection, row["provider_id"])

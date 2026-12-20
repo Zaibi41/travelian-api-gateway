@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from app.core.test_provider import not_test_sql
 from app.db import agencies
 from app.db.finance import Actor, audit
 
@@ -96,6 +97,7 @@ def reminder_candidates(today: date) -> list[dict[str, Any]]:
         rows = connection.execute(text(
             "SELECT b.id, b.reference, b.itinerary FROM bookings b JOIN booking_customers c ON c.booking_id = b.id"
             " WHERE b.booking_status = 'ticket_issued' AND NOT b.is_test AND coalesce(c.email, '') <> ''"
+            f" AND {not_test_sql()}"
             " AND jsonb_typeof(to_jsonb(b.itinerary)) = 'array'"
             " AND EXISTS (SELECT 1 FROM jsonb_array_elements(to_jsonb(b.itinerary)) leg WHERE left(leg ->> 'departure_local', 10) BETWEEN :a AND :b)"
             " AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.booking_id = b.id AND r.status <> 'rejected')"),

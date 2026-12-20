@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
+from app.core.test_provider import is_test_reference, not_test_sql
 from app.db import agencies, finance
 from app.db.supplier_ledger import _roles
 
@@ -170,7 +171,7 @@ def pay_booking(agency_id: str, reference: str, user_id: str) -> tuple[int, int,
     """Pay what is still due on one of the agency's own held bookings from its wallet, in one transaction (the wallet and the
     booking are locked, so two payments can't both pass). Returns (amount paid, wallet balance after, payment status).
     Refused (never partial) when the wallet holds less than what is due."""
-    from app.db import booking_payments as payments
+    from app.db import booking_payments as payments, test_ledger
     from app.db.supplier_bookings import _event
 
     with agencies.application_engine().begin() as connection:
@@ -200,6 +201,22 @@ def pay_booking(agency_id: str, reference: str, user_id: str) -> tuple[int, int,
         if due <= 0:
             raise Refused(409, "Nothing is due on this booking.", "nothing_due")
         balance = wallet(connection, agency_id).balance_minor
+        if is_test_reference(reference):
+            # travelian#380: the test ledger only; the wallet keeps its balance and nothing is checked against it.
+            paid_now = test_ledger.paid_minor(connection, booking["id"])
+            due = int(booking["total_minor"] or 0) - paid_now
+            if due <= 0:
+                raise Refused(409, "Nothing is due on this booking.", "nothing_due")
+            test_ledger.add_payment(connection, booking["id"], amount_minor=due, currency="PKR", method="wallet",
+                                    received_into="Test ledger: agency wallet", reference=f"WALLET-{reference}", received_at=None,
+                                    actor_user_id=user_id)
+            status = payments.payment_status(paid_now + due, int(booking["total_minor"]))
+            connection.execute(text("UPDATE bookings SET payment_status = :s, updated_at = now(), revision = revision + 1 WHERE id = :b"),
+                               {"s": status, "b": booking["id"]})
+            _event(connection, booking["id"], user_id, "payment_recorded", {
+                "amount_minor": due, "currency": "PKR", "method": "wallet", "received_into": "Test ledger: agency wallet",
+                "payer_reference": f"WALLET-{reference}", "payment_status": status})
+            return due, balance, status
         if balance < due:
             raise Refused(409, f"Your wallet has Rs {balance // 100:,} and Rs {due // 100:,} is due. Nothing was paid. Ask Travelian to add funds to your wallet.", "insufficient_wallet")
         connection.execute(text(
@@ -254,7 +271,7 @@ def account_ledger(agency_id: str) -> list[dict]:
     """Everything between the agency and Travelian, oldest first, with a running balance (what the agency owes; a minus is
     Travelian owing the agency): bookings charged (debit), payments of any method (credit), a cancelled or expired booking's
     charge taken off (credit), and money returned (debit: a refund paid, or money put back in the wallet). Rs only."""
-    scope = (" b.currency = 'PKR' AND b.booking_status NOT IN ('hold_pending', 'hold_failed', 'hold_unrecorded') AND"
+    scope = (f" {not_test_sql()} AND b.currency = 'PKR' AND b.booking_status NOT IN ('hold_pending', 'hold_failed', 'hold_unrecorded') AND"
              " (b.agency_id = :a OR (b.agency_id IS NULL AND b.created_by_user_id IN (SELECT user_id FROM agency_cognito_assignments WHERE agency_id = :a)))")
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(f"""

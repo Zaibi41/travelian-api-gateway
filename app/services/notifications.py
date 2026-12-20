@@ -19,6 +19,7 @@ from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.test_provider import is_test_reference
 from app.db import agencies
 from app.services import notification_settings
 
@@ -95,6 +96,8 @@ def _send_email(subject: str, body: str, html: str | None = None) -> bool:
 async def booking_event(kind: str, *, reference: str, passenger: str | None, route: str | None, fare_minor: int | None,
                         currency: str | None, pnr: str | None, hold_expires_at: datetime | None, note: str | None = None) -> None:
     """Record and email one staff notification. Never raises: the booking it reports is already saved."""
+    if is_test_reference(reference):  # travelian#380: a test booking never sends a message
+        return
     titles = {
         "hold_created": "Seats held",
         "booking_requested": "New booking request",
@@ -302,6 +305,8 @@ def _agency_owner_emails(agency_id: str) -> list[str]:
 
 async def agency_wallet_payment(*, agency_id: str, reference: str, amount_minor: int, balance_minor: int) -> None:
     """travelian#383: tell the agency owner money left the wallet. Never raises: the payment is already made."""
+    if is_test_reference(reference):  # travelian#380: no money left the wallet
+        return
     try:
         owners = await run_in_threadpool(_agency_owner_emails, agency_id)
     except Exception as error:  # noqa: BLE001

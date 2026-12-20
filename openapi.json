@@ -1415,6 +1415,18 @@
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
           },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A booking of the Travelian Test provider (travelian#380): show it as TEST. It is in no total, ledger or report.",
+            "title": "Test"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -4462,6 +4474,18 @@
             ],
             "description": "Omitted without the cost and margin permission."
           },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A booking of the Travelian Test provider (travelian#380): show it as TEST. It is in no total, ledger or report.",
+            "title": "Test"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -5110,6 +5134,18 @@
           },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A booking of the Travelian Test provider (travelian#380): show it as TEST. It is in no total, ledger or report.",
+            "title": "Test"
           }
         },
         "required": [
@@ -8414,6 +8450,18 @@
               }
             ],
             "description": "Taxes and fees for every traveler searched: total_price less base_total. Sent with base_total."
+          },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True for a made-up fare of the Travelian Test provider (travelian#380): show it as TEST. Booking it calls no supplier and moves no money.",
+            "title": "Test"
           },
           "testing": {
             "anyOf": [
@@ -14477,6 +14525,18 @@
               }
             ],
             "description": "total_price less base_total. Sent with base_total."
+          },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True for a made-up fare of the Travelian Test provider (travelian#380): show it as TEST. Booking it calls no supplier and moves no money.",
+            "title": "Test"
           },
           "testing": {
             "anyOf": [
@@ -52772,7 +52832,7 @@
     },
     "/v1/quotations/{quotation_id}/image": {
       "get": {
-        "description": "The quotation as one portrait PNG, made to be read on a phone (the same content as the PDF).",
+        "description": "The quotation as one portrait PNG, made to be read on a phone: the ticket details of the WhatsApp text.",
         "operationId": "quotation_image_file_v1_quotations__quotation_id__image_get",
         "parameters": [
           {

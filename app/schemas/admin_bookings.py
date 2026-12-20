@@ -58,6 +58,8 @@ class BookingListCards(BaseModel):
 
 
 class BookingListItem(BaseModel):
+    test: bool | None = Field(None, description="A booking of the Travelian Test provider (travelian#380): show it as TEST. "
+                                       "It is in no total, ledger or report.")
     booking_id: str
     pnr: str | None = None
     product: Product
@@ -490,6 +492,8 @@ class BookingDetail(BaseModel):
     source: Literal["gateway_bookings"] = SOURCE
     sample: bool
     sample_label: DataLabel | None = None
+    test: bool | None = Field(None, description="A booking of the Travelian Test provider (travelian#380): show it as TEST. "
+                                       "It is in no total, ledger or report.")
     booking_id: str
     pnr: str | None = None
     product: Product

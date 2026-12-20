@@ -1006,7 +1006,7 @@ async def overview(viewer: Annotated[BackOfficeUser, Depends(require_finance)], 
             from app.db.bookings import list_dashboard_bookings
             from app.services import finance_reports as reports
 
-            rows = [r for r in list_dashboard_bookings() if r.product not in ("tour", "visa")]
+            rows = [r for r in list_dashboard_bookings() if r.product not in ("tour", "visa") and not r.is_test]
             sales = reports.sales_in(rows, date_from, date_to, None)
             profit_map = reports.profits(sales)
             booking_profit = sum(p.profit_minor for p in profit_map.values() if p.profit_minor is not None)

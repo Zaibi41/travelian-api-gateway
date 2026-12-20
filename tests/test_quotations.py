@@ -464,16 +464,41 @@ def test_the_share_message_and_link_point_to_the_sites_quotation_page_from_the_c
     assert share["pdf_url"].endswith("/pdf") and share["pdf_url"] != page       # the PDF link stays, as its own field
 
 
-def test_the_share_text_has_the_flights_total_validity_and_the_pdf_link(api):
+def test_the_share_text_has_the_ticket_details_and_the_links_and_nothing_about_validity(api):
     with patch.object(store, "get", return_value=quotation()):
         share = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111/share").json()
     text = share["whatsapp_text"]
-    assert "Fare quotation from Travelian" in text and "For: Ayesha Khan" in text and "Karachi (KHI)" in text and "PK211" in text
-    assert "2 Adults, 1 Child" in text and "Total: Rs 95,000" in text and "Valid until:" in text
+    for wanted in ("Fare quotation from Travelian", "For Ayesha Khan", "Karachi to Dubai", "PIA PK 211", "Departs 08:30 · Arrives 10:45",
+                   "Baggage: 7+20 kg", "2 Adults, 1 Child · Economy", "Price: Rs 95,000"):
+        assert wanted in text and wanted in share["image_text"]
     assert share["pdf_url"] in text and share["pdf_url"].endswith("/v1/public/quotations/" + "T" * 32 + "/pdf")
     assert share["page_url"] in text and share["page_url"].endswith("/quotation/" + "T" * 32)
     assert share["whatsapp_url"].startswith("https://wa.me/?text=") and "AIRSIALAPI" not in text
     assert "Rs 90,000" not in text and "Rs 5,000" not in text  # the fare/markup split is not shared
+    for dropped in ("Valid", "valid", "Meal", "Value", "stop"):
+        assert dropped not in text
+
+
+def test_a_connection_says_the_stop_and_the_wait_and_a_next_day_arrival():
+    flight = {"origin": "LHE", "destination": "KHI", "departure_local": "2027-01-05T22:00", "arrival_local": "2027-01-06T09:40",
+              "stops": 1, "stop_cities": ["SHJ"], "layovers": [520]}
+    lines = dict(service.flight_lines(flight, group=False))
+    assert lines["date"] == "Tue, 5 Jan 2027" and lines["times"] == "Departs 22:00 · Arrives 09:40 (+1)"
+    assert lines["stops"] == "1 stop via Sharjah, 8h 40m" and lines["baggage"] == "Baggage: check with airline"
+    assert dict(service.flight_lines({**flight, "layovers": [None]}, group=False))["stops"] == "1 stop via Sharjah"
+    two = {**flight, "stops": 2, "stop_cities": ["SHJ", "MCT"], "layovers": [120, 65]}
+    assert dict(service.flight_lines(two, group=False))["stops"] == "2 stops via Sharjah (2h 00m), Muscat (1h 05m)"
+
+
+def test_the_airline_is_left_out_when_it_does_not_fit_on_one_line():
+    flight = {"origin": "LHE", "destination": "KHI", "airline_name": "Extraordinarily Long International Airways of the Gulf", "flight_number": "PK211"}
+    assert "airline" not in dict(service.flight_lines(flight, group=False))
+
+
+def test_the_wait_at_each_stop_is_kept_with_the_flight():
+    legs = [{"origin": "LHE", "destination": "SHJ", "departure_local": "2027-01-05T08:00", "arrival_local": "2027-01-05T10:30"},
+            {"origin": "SHJ", "destination": "KHI", "departure_local": "2027-01-05T19:10", "arrival_local": "2027-01-05T22:00"}]
+    assert live_flights._layovers(legs) == {"layovers": [520]} and live_flights._layovers(legs[:1]) == {}
 
 
 def test_a_database_problem_is_a_503_in_words(api):
@@ -767,7 +792,10 @@ def test_the_image_is_a_phone_width_png_and_an_agencys_carries_only_its_own_deta
     import pymupdf
     with pymupdf.open(stream=quotation_image._pdf(mine, NOW), filetype="pdf") as document:
         words = document[0].get_text()
-    assert "+92 300 1234567" in words and "Rs 95,000" in words and "Al Noor" in words
+    assert "+92 300 1234567" in words and "Price: Rs 95,000" in words and "Al Noor" in words
+    assert all(line in words for _, line in service.flight_lines(mine.itinerary[0], False))
+    for dropped in ("Valid", "Meal", "Total fare", "local at each airport", "Fare:", "Travelian"):
+        assert dropped not in words
     for leaked in (itinerary_pdf.TRAVELIAN["phone"], itinerary_pdf.TRAVELIAN["email"], "AIRSIALAPI", "southair", "Rs 5,000", "Rs 90,000"):
         assert leaked not in words
 
@@ -779,5 +807,5 @@ def test_the_image_routes_serve_a_png_and_the_share_answer_has_the_short_message
             response = api.get(path)
             assert response.status_code == 200 and response.headers["content-type"] == "image/png"
         shared = api.get(f"/v1/quotations/{quotation().id}/share").json()
-    assert "Total: Rs 95,000" in shared["image_text"] and "PDF" not in shared["image_text"]
+    assert "Price: Rs 95,000" in shared["image_text"] and "PDF" not in shared["image_text"]
     assert shared["image_whatsapp_url"].startswith("https://wa.me/?text=")

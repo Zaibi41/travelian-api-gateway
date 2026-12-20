@@ -24,8 +24,10 @@ from datetime import datetime, timezone
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.test_provider import TEST_PROVIDER
 from app.core.field_visibility import ISSUE_TICKETS, BackOfficeUser
 from app.db import issuance as store
+from app.services import travelian_test
 from app.db.issuance import IssuanceRefused
 from app.services.live_flights import to_minor
 from app.vendors.flights.southair import normalize
@@ -62,7 +64,7 @@ def match_tickets(target: store.Target, state: normalize.PnrState) -> dict[int, 
 
 #: Providers whose tickets the gateway can issue (and check). SooperFare only with SOOPERFARE_TICKETING_ENABLED and
 #: SOOPERFARE_CONFIRM_ENABLED (its /v1/booking/confirm takes payment from Travelian's SooperFare account).
-ISSUING_PROVIDERS = ("southair", "sooperfare", "kyte")
+ISSUING_PROVIDERS = ("southair", "sooperfare", "kyte", TEST_PROVIDER)
 NOT_ISSUABLE_HERE = "Tickets for this supplier can't be issued from Travelian. Issue in the supplier's portal, then record the ticket numbers. Nothing was issued."
 
 
@@ -71,6 +73,8 @@ def ticketing_reason(provider: str | None, product: str = "flight") -> str | Non
     if product == "group":
         return "Group tickets come from the group supplier: record the final PNR and ticket numbers on the Tickets tab."
     name = provider or "southair"
+    if name == TEST_PROVIDER:
+        return None
     if name == "southair":
         return None if settings.southair_ticketing_enabled else (
             "Southair ticketing is switched off on the server (SOUTHAIR_TICKETING_ENABLED). Payments and issuance requests still work.")
@@ -142,6 +146,9 @@ async def _issue(reference: str, viewer: BackOfficeUser, client_factory, accepte
                  sooperfare_factory) -> Outcome:
     _require(viewer)
     loaded = await run_in_threadpool(store.load, reference)
+    if loaded.provider == TEST_PROVIDER:  # travelian#380: no supplier; the fare name picks the outcome
+        result, status, message, tickets = await travelian_test.issue(reference, viewer, _now(), settings.ticketing_deadline_margin_seconds)
+        return Outcome(result, status, message, tickets)
     if loaded.provider == "kyte" and loaded.sandbox:  # a test booking, paid with a test card on the sandbox only
         return await _issue_kyte(reference, viewer, loaded)
     if loaded.test_booking:  # before anything else: a TEST booking never reaches a supplier's ticketing call
@@ -261,6 +268,7 @@ REASONS = {
     "kyte_no_method": "This airline doesn't take the payment method set up for Travelian (it may take cards only). Nothing was paid.",
     "kyte_unclear": "The payment was sent, but the booking doesn't show as ticketed.",
     "ticketing_off": "Ticketing is switched off for this supplier.",
+    "test_unclear": "Test booking: this fare makes the result unknown.",
 }
 ANSWERS = {"ok": "accepted the request", "not_ok": "did not accept the request", "timeout": "did not answer in time",
            "unexpected": "gave an unreadable answer"}
@@ -650,6 +658,13 @@ async def _verify(reference: str, viewer: BackOfficeUser, client_factory, sooper
         last = await run_in_threadpool(store.last_attempt, target.id)
         if not (previous in store.ISSUABLE and last and last[0] in ("issuance_failed", "issuance_aborted")):
             raise IssuanceRefused(409, "Checking with the supplier is for an unknown or failed issuance only.")
+    if target.provider == TEST_PROVIDER:
+        if previous == "unknown":
+            tickets = travelian_test.ticket_numbers(target.traveler_types)
+            await run_in_threadpool(store.mark_issued, target, viewer.user_id, tickets, "issuance_verified",
+                                    {"outcome": "issued", "supplier": TEST_PROVIDER}, None, (previous,))
+            return Outcome("issued", "issued", "Test: the ticket is issued. Ticket numbers are recorded.", tickets)
+        return Outcome("not_issued", previous, "Test: no ticket was issued. It's safe to issue again.")
     if target.provider == "sooperfare":
         return await _verify_sooperfare(reference, viewer, target, sooperfare_factory)
     if target.provider == "kyte":

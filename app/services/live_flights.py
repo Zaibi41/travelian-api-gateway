@@ -20,13 +20,14 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 from app.core.agency_user import PartnerViewer, pricing_agency_of
 from app.core.config import settings
+from app.core.test_provider import TEST_PROVIDER
 from app.core.field_visibility import BackOfficeUser
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import (FareView, FlightMoney, PassengerPrice, FlightSearchView, FlightView, ItineraryFareView, ItineraryLegFare,
                                       ItineraryView, JourneyView, ProviderStatus, SegmentView)
 from app.vendors.flights.southair import normalize
 from app.vendors.flights.southair.client import NAME, SouthairClient, SouthairError, SouthairNotConfigured, configured_client
-from app.services import agency_pricing, baggage, restricted_airlines, suppliers
+from app.services import agency_pricing, baggage, restricted_airlines, suppliers, travelian_test
 from app.services import flight_pricing_rules as pricing_rules
 from app.vendors.flights.sooperfare import client as sooperfare
 from app.vendors.flights.sooperfare import normalize as sf_normalize
@@ -421,6 +422,12 @@ def segment_views(segments) -> list[SegmentView]:
     return views
 
 
+def _layovers(segments) -> dict:
+    """{"layovers": minutes on the ground at each stop, in order} for a connection; nothing for a direct flight."""
+    gaps = [view.layover_minutes for view in segment_views(segments)[1:]]
+    return {"layovers": gaps} if gaps else {}
+
+
 def segment(direction: str, leg: normalize.Leg, flight: normalize.Flight, fare: normalize.Fare) -> dict:
     """One flight of a booking's itinerary, as the supplier described it. No passenger data."""
     return {
@@ -429,6 +436,7 @@ def segment(direction: str, leg: normalize.Leg, flight: normalize.Flight, fare: 
         "departure_local": flight.departure_local, "arrival_local": flight.arrival_local,
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.code, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": fare.meal,
+        **_layovers(flight.segments),
     }
 
 
@@ -544,6 +552,7 @@ def _sf_segment(direction: str, flight: sf_normalize.Flight, fare: sf_normalize.
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_layovers(flight.segments),
     }
 
 
@@ -818,6 +827,7 @@ def _ky_segment(flight: ky_normalize.Flight, fare: ky_normalize.Fare) -> dict:
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_layovers(flight.segments),
     }
 
 
@@ -905,6 +915,7 @@ def _ht_segment(flight: ht_normalize.Flight, fare: ht_normalize.Fare) -> dict:
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_layovers(flight.segments),
     }
 
 
@@ -983,9 +994,11 @@ def _keep_refundability(session: SearchSession, flights_by_direction: dict, itin
 
 
 async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_factory=None, sooperfare_factory=None,
-                 kyte_factory=None, hitit_factory=None) -> FlightSearchView:
+                 kyte_factory=None, hitit_factory=None, include_test: bool = False) -> FlightSearchView:
     """Southair and SooperFare in parallel (D24): results merged by direction; a provider that fails doesn't hide the
-    other's results ("Some results may be missing" then). SooperFare is searched only when configured."""
+    other's results ("Some results may be missing" then). SooperFare is searched only when configured.
+    include_test: the signed-in search screen also gets the Travelian Test fares (travelian#380); the website, partners,
+    quotations and the fare calendar never do."""
     session = SearchSession(id=secrets.token_urlsafe(16), user_id=viewer.user_id, request=request, nld="", expires_at=0,
                             channel=pricing_rules.channel_for(viewer.role), agency_id=pricing_agency_of(viewer))
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
@@ -1093,13 +1106,17 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
             providers.append(ProviderStatus(name=hitit.NAME, status="responded", testing=suppliers.marked_testing(HITIT, viewer) or None))
             ranked(HITIT)
 
+    if include_test and await travelian_test.available(viewer):
+        travelian_test.add_to_search(session, viewer, flights_by_direction, itineraries)
+        providers.append(ProviderStatus(name=TEST_PROVIDER, status="responded",
+                                        testing=suppliers.marked_testing(TEST_PROVIDER, viewer) or None))
     if suppliers.pkr_only(viewer):
         _keep_pkr_only(session, flights_by_direction, itineraries)
     _keep_refundability(session, flights_by_direction, itineraries)
     for _, flight_view in (item for items in flights_by_direction.values() for item in items):
         for fare_view in flight_view.fares:
             ref = session.fares.get(fare_view.id)
-            if ref is not None and restricted_airlines.segment_restricted(ref.segment):
+            if ref is not None and ref.provider != TEST_PROVIDER and restricted_airlines.segment_restricted(ref.segment):
                 fare_view.booking_mode = "request"
             if ref is not None and suppliers.marked_testing(ref.provider, viewer):
                 fare_view.testing = True
@@ -1114,7 +1131,8 @@ async def search(request: FlightSearchRequest, viewer: BackOfficeUser, client_fa
     for direction, origin, destination in (("outbound", request.origin, request.destination), ("return", request.destination, request.origin)):
         if multi_city or (direction == "return" and not request.return_date):
             continue
-        flights = [view for _, view in sorted(flights_by_direction[direction], key=lambda item: (item[0], ranks.get(id(item[1]), 0)))]
+        flights = [view for _, view in sorted(flights_by_direction[direction],  # test fares first (travelian#380)
+                                              key=lambda item: (not any(f.test for f in item[1].fares), item[0], ranks.get(id(item[1]), 0)))]
         journeys.append(JourneyView(direction=direction, origin=origin, destination=destination, flights=flights))
     if not isinstance(viewer, PartnerViewer):  # partners can't reprice: nothing to keep, and staff searches stay
         _store(session)
@@ -1464,6 +1482,8 @@ def price_change_allowed(old_total: int | None, new_total: int) -> bool:
 
 
 def booking_enabled(provider: str) -> bool:
+    if provider == TEST_PROVIDER:
+        return True  # its own switch is Integrations (checked at the hold)
     if provider == HITIT:
         return False  # PIA (Hitit) holds and tickets are not built yet: its fares stay requests
     if provider == KYTE:
@@ -1537,10 +1557,15 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
     await suppliers.current()
     if not _sellable_to(viewer, wanted[0].provider, *(_ref_currency(ref) for ref in wanted)):
         raise RepriceError(404, FARE_GONE, code="fare_gone")  # Testing provider or non-PKR fare for an agency or the website
-    restricted = any(restricted_airlines.segment_restricted(ref.segment) for ref in wanted)
     provider, context, fee = wanted[0].provider, None, 0
+    restricted = provider != TEST_PROVIDER and any(restricted_airlines.segment_restricted(ref.segment) for ref in wanted)
+    if provider == TEST_PROVIDER and not await travelian_test.available(viewer):
+        raise RepriceError(404, FARE_GONE, code="fare_gone")
     try:
-        if provider == SOOPERFARE:
+        if provider == TEST_PROVIDER:
+            nld = ""
+            fresh, currency, priced, context = travelian_test.price_selection(session.request, wanted)
+        elif provider == SOOPERFARE:
             nld = ""
             fresh, currency, priced, context = await sf_price_selection(session.request, wanted, sooperfare_factory)
             fee = int(context.get("platform_fee_minor") or 0)
