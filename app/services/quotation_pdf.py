@@ -1,5 +1,4 @@
-"""A quotation as a PDF: the Travelian print design (app.services.itinerary_pdf), the flights as quoted, the total and the
-valid-until time. Never printed: supplier names, supplier cost, margin, the fare/markup split, internal ids."""
+"""A quotation as a PDF: the Travelian print design (app.services.itinerary_pdf), the flights as quoted and the total. Never printed: supplier names, supplier cost, margin, the fare/markup split, internal ids."""
 
 from __future__ import annotations
 
@@ -57,8 +56,7 @@ def render(quotation: Quotation, at: datetime) -> bytes:
         found = store.logo_of(quotation.id)
         own = base._agency_logo(found[1], 15 * mm) if found else None
     logo = own or base._image(base.ASSETS / "travelian-logo.png", 15 * mm)
-    right = [base._p("FARE QUOTATION", size=13, bold=True, color=base.NAVY, align=TA_RIGHT), Spacer(1, 2),
-             base._p(f"Valid until  {base.pkt(quotation.valid_until)}", size=9.5, bold=True, color=base.TEAL, align=TA_RIGHT)]
+    right = [base._p("FARE QUOTATION", size=13, bold=True, color=base.NAVY, align=TA_RIGHT)]
     header = Table([[logo, right]], colWidths=[width * 0.5, width * 0.5])
     header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, 0), 1.2, base.NAVY),
                                 ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
