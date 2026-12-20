@@ -1155,6 +1155,37 @@
         "title": "AgencyApplicationResponse",
         "type": "object"
       },
+      "AgencyApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "provider_codes": {
+            "items": {
+              "maxLength": 40,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Provider Codes",
+            "type": "array"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "reason"
+        ],
+        "title": "AgencyApproval",
+        "type": "object"
+      },
       "AgencyBookingDetail": {
         "properties": {
           "amount": {
@@ -2608,6 +2639,52 @@
           "deposits"
         ],
         "title": "AgencyWalletView",
+        "type": "object"
+      },
+      "AgencyWelcomeEmail": {
+        "description": "travelian#413: the welcome email's last delivery, from the audit log.",
+        "properties": {
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "sent_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent To"
+          }
+        },
+        "required": [
+          "sent_at",
+          "sent_to",
+          "last_error"
+        ],
+        "title": "AgencyWelcomeEmail",
         "type": "object"
       },
       "AirlineTicketName": {
@@ -27469,7 +27546,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgencyAction"
+                "$ref": "#/components/schemas/AgencyApproval"
               }
             }
           },
@@ -28087,6 +28164,107 @@
           }
         ],
         "summary": "Add Agency User",
+        "tags": [
+          "agencies"
+        ]
+      }
+    },
+    "/v1/admin/agencies/{agency_id}/welcome-email": {
+      "get": {
+        "operationId": "agency_welcome_email_v1_admin_agencies__agency_id__welcome_email_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyWelcomeEmail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Agency Welcome Email",
+        "tags": [
+          "agencies"
+        ]
+      },
+      "post": {
+        "description": "Send the welcome email once more to the Agency Owner. Every try is audited.",
+        "operationId": "resend_agency_welcome_email_v1_admin_agencies__agency_id__welcome_email_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyWelcomeEmail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Not an approved, active agency with a sign-in."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resend Agency Welcome Email",
         "tags": [
           "agencies"
         ]

@@ -11,7 +11,8 @@ from app.core.agency_security import (
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
 from app.db import agencies as store
 from app.db.agency_applications import create_application
-from app.schemas.agencies import AgencyAction, AgencyEvent, AgencyUpdate
+from app.services import agency_welcome
+from app.schemas.agencies import AgencyAction, AgencyApproval, AgencyEvent, AgencyUpdate
 from app.schemas.agency_applications import (
     AgencyApplicationRequest,
     AgencyApplicationResponse,
@@ -100,8 +101,15 @@ def register_action(path: str, action: str):
     )
 
 
+@router.post("/admin/agencies/{agency_id}/approve", response_model=AgencyApplicationResponse, name="agency_approve")
+async def approve_agency(agency_id: AgencyId, body: AgencyApproval, user: Reviewer):
+    result = await run_in_threadpool(store.change, user, body, "approved", agency_id)
+    # Only the request that made the approval gets here (a second approve is refused), so the welcome goes out once.
+    await run_in_threadpool(agency_welcome.send, agency_id, user)
+    return result
+
+
 for path, action in [
-    ("approve", "approved"),
     ("reject", "rejected"),
     ("request-information", "information_requested"),
     ("suspend", "suspended"),

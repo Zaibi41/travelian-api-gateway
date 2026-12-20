@@ -67,6 +67,12 @@ class AgencyAction(BaseModel):
         return AgencyApplicationRequest.valid_name(value)
 
 
+class AgencyApproval(AgencyAction):
+    #: travelian#413: Live providers to turn on together with the approval. Empty: none (the welcome email then doesn't
+    #: promise bookings).
+    provider_codes: list[Annotated[str, Field(strict=True, max_length=40)]] = Field(default_factory=list, max_length=40)
+
+
 class AgencyEvent(BaseModel):
     action: str
     reason: str | None

@@ -390,3 +390,23 @@ def test_website_migration_adds_a_nullable_checked_column(database):
         with pytest.raises((IntegrityError, DataError)):
             with connection.begin_nested():
                 connection.execute(text("UPDATE agencies SET website=:w WHERE id='agency-old'"), {"w": bad})
+
+
+def test_approval_turns_on_the_picked_providers_and_logs_the_welcome_email(management):
+    """travelian#413: one transaction; a Testing provider refuses the whole approval."""
+    from sqlalchemy import text
+
+    from app.db import agencies
+
+    client, login, record = management
+    login("reviewer", ("test-review", "test-read", "test-write"))
+    url = f"/v1/admin/agencies/{record['agency_id']}/approve"
+    refused = client.post(url, json={"expected_revision": 1, "reason": "Reviewed", "provider_codes": ["southair", "kyte"]})
+    assert refused.status_code == 422
+    assert client.post(url, json={"expected_revision": 1, "reason": "Reviewed", "provider_codes": ["southair"]}).status_code == 200
+    with agencies.application_engine().begin() as connection:
+        assert connection.execute(text("SELECT provider_code FROM agency_provider_access WHERE agency_id=:id"),
+                                  {"id": record["agency_id"]}).scalars().all() == ["southair"]
+        # NOTIFY_EMAIL_ENABLED is off here: the try is logged as not sent, and the approval stands
+        assert connection.execute(text("SELECT action FROM finance_audit_log WHERE entity_id=:id AND action LIKE 'agency_welcome%'"),
+                                  {"id": record["agency_id"]}).scalars().all() == ["agency_welcome_email_not_sent"]

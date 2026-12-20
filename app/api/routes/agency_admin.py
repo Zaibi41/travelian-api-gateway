@@ -12,6 +12,7 @@ from app.core.agency_security import require_agency_read, require_agency_write
 from app.core.authentication import AuthenticatedUser
 from app.db import agency_access
 from app.db import agency_admin as store
+from app.services import agency_welcome
 from app.schemas.agency_applications import AgencyApplicationRequest, ContactEmail, ContactName, ContactPhone
 
 router = APIRouter(prefix="/admin/agencies", tags=["agencies"])
@@ -186,3 +187,23 @@ async def change_agency_provider_access(agency_id: AgencyId, code: Annotated[str
                                         viewer: Writer):
     """Turn one provider on or off for this agency. It applies to the agency's next request, and is audited."""
     return await run_in_threadpool(agency_access.change, viewer, agency_id, code, body.allowed)
+
+
+class AgencyWelcomeEmail(BaseModel):
+    """travelian#413: the welcome email's last delivery, from the audit log."""
+    sent_at: datetime | None
+    sent_to: str | None
+    #: Why the latest try did not go out; null when it did or none was made.
+    last_error: str | None
+
+
+@router.get("/{agency_id}/welcome-email", response_model=AgencyWelcomeEmail)
+async def agency_welcome_email(agency_id: AgencyId, viewer: Reader):
+    return await run_in_threadpool(agency_welcome.status, agency_id)
+
+
+@router.post("/{agency_id}/welcome-email", response_model=AgencyWelcomeEmail,
+             responses={404: {}, 409: {"description": "Not an approved, active agency with a sign-in."}})
+async def resend_agency_welcome_email(agency_id: AgencyId, viewer: Writer):
+    """Send the welcome email once more to the Agency Owner. Every try is audited."""
+    return await run_in_threadpool(agency_welcome.resend, agency_id, viewer)

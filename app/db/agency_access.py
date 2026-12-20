@@ -51,6 +51,34 @@ def get(agency_id: str) -> dict:
         return _view(connection, agency_id)
 
 
+def turn_on_at_approval(connection, identity, agency_id: str, codes: list[str]) -> None:
+    """travelian#413: the providers staff picked while approving, in the approval's own transaction. Each must be a Live
+    provider; any refusal rolls the approval back."""
+    if not codes:
+        return
+    local = ensure_user(connection, identity)
+    for code in dict.fromkeys(codes):
+        _set(connection, local, agency_id, code, True)
+
+
+def _set(connection, local, agency_id: str, code: str, turn_on: bool) -> None:
+    """Writes and audits one change (the caller has checked that it is a change and that the agency exists)."""
+    supplier = suppliers.BY_CODE.get(code)
+    if supplier is None or supplier.product == "payments":
+        raise HTTPException(404, "No such provider.")
+    params = {"id": agency_id, "code": code, "actor": local.id}
+    if turn_on:
+        status = connection.scalar(text("SELECT status FROM supplier_settings WHERE code = :code"), params)
+        if (status or suppliers.default_status(code)) != "live":
+            raise HTTPException(422, "Only a Live provider can be turned on.")
+        connection.execute(text("INSERT INTO agency_provider_access (agency_id, provider_code, updated_by_user_id)"
+                                " VALUES (:id, :code, :actor) ON CONFLICT DO NOTHING"), params)
+    else:
+        connection.execute(text("DELETE FROM agency_provider_access WHERE agency_id = :id AND provider_code = :code"), params)
+    audit(connection, Actor(local.id, local.role), "agency_provider_turned_on" if turn_on else "agency_provider_turned_off",
+          "agency", agency_id, before={"provider": code, "allowed": not turn_on}, after={"provider": code, "allowed": turn_on})
+
+
 def change(identity, agency_id: str, code: str, turn_on: bool) -> dict:
     """Turns one provider on or off for one agency. Only a real change is written and audited. Only a Live provider can be
     turned on, and only for an approved agency; turning off is always possible."""
@@ -62,17 +90,7 @@ def change(identity, agency_id: str, code: str, turn_on: bool) -> dict:
         application = _agency(connection, agency_id, lock=True)
         if turn_on == (code in allowed(connection, agency_id)):
             return _view(connection, agency_id)
-        params = {"id": agency_id, "code": code, "actor": local.id}
-        if turn_on:
-            if application not in (None, "approved"):
-                raise HTTPException(409, "Approve the agency before turning providers on.")
-            status = connection.scalar(text("SELECT status FROM supplier_settings WHERE code = :code"), params)
-            if (status or suppliers.default_status(code)) != "live":
-                raise HTTPException(422, "Only a Live provider can be turned on.")
-            connection.execute(text("INSERT INTO agency_provider_access (agency_id, provider_code, updated_by_user_id)"
-                                    " VALUES (:id, :code, :actor)"), params)
-        else:
-            connection.execute(text("DELETE FROM agency_provider_access WHERE agency_id = :id AND provider_code = :code"), params)
-        audit(connection, Actor(local.id, local.role), "agency_provider_turned_on" if turn_on else "agency_provider_turned_off",
-              "agency", agency_id, before={"provider": code, "allowed": not turn_on}, after={"provider": code, "allowed": turn_on})
+        if turn_on and application not in (None, "approved"):
+            raise HTTPException(409, "Approve the agency before turning providers on.")
+        _set(connection, local, agency_id, code, turn_on)
         return _view(connection, agency_id)

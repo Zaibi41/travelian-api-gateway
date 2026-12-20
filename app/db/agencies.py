@@ -158,6 +158,10 @@ def change(user, body, action, agency_id=None):
                 ),
                 {"id": record.agency_id},
             )
+        if action == "approved" and getattr(body, "provider_codes", None):
+            from app.db import agency_access
+
+            agency_access.turn_on_at_approval(connection, user, record.agency_id, body.provider_codes)
         revision = record.revision + 1
         params = {
             "id": record.agency_id,
