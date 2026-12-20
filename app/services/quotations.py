@@ -11,6 +11,7 @@ fare_ids. The quotation becomes Accepted only when the booking made from it is r
 from __future__ import annotations
 
 import re
+import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -25,7 +26,7 @@ from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
-from app.schemas.quotations import (PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationRevise, QuotationShare,
+from app.schemas.quotations import (PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
                                     QuotationView, Revalidation, Travelers, Trip)
 from app.services import group_terms, itinerary_pdf, live_flights
 from app.services.group_ticketing_view import Party
@@ -34,7 +35,7 @@ MAX_VALIDITY = timedelta(days=30)
 DEFAULT_VALIDITY = timedelta(hours=24)
 #: What of a flight is kept: what the customer is shown. No provider, supplier name, cost or internal reference.
 _FLIGHT_KEYS = ("direction", "leg", "origin", "destination", "airline_code", "airline_name", "flight_number", "departure_local",
-                "arrival_local", "duration_minutes", "stops", "stop_cities", "fare_name", "baggage", "meal")
+                "arrival_local", "duration_minutes", "stops", "stop_cities", "fare_name", "baggage", "meal", "refundable")
 
 
 class QuotationError(Exception):
@@ -78,6 +79,8 @@ def _flights(refs) -> list[dict]:
         if not ref.segment:
             raise QuotationError(422, "This fare can't be quoted: its flight details are missing. Search again.", "not_quotable")
         flight = {key: ref.segment.get(key) for key in _FLIGHT_KEYS if ref.segment.get(key) is not None}
+        if ref.refundable is not None:
+            flight["refundable"] = ref.refundable
         if ref.leg and "leg" not in flight:
             flight["leg"] = ref.leg
         flights.append(flight)
@@ -151,22 +154,79 @@ async def _create_group(viewer: BackOfficeUser, body: QuotationCreate) -> Quotat
         markup_minor=body.markup_minor, valid_until=_valid_until(body.valid_until))
 
 
-async def create(viewer: BackOfficeUser, body: QuotationCreate) -> Quotation:
-    if body.group_ticket_id:
-        return await _create_group(viewer, body)
+#: The fare priced for a preview is kept this long, so the quotation saved from it costs what was previewed and a change of
+#: markup doesn't ask the supplier again. (user id, search id, fare ids) -> (until, fare minor units, currency).
+PREVIEW_SECONDS = 180
+_PREVIEWED: dict[tuple, tuple[float, int, str]] = {}
+
+
+async def _fare(viewer: BackOfficeUser, body: QuotationCreate) -> tuple[object, list[dict], int, str]:
+    """(search session, flights, fare in minor units, currency) of the chosen search fares, priced for the caller."""
     session = live_flights.get_session(body.search_id, viewer.user_id)
     if session is None:
         raise QuotationError(404, "This search has expired. Search again.", "search_expired")
+    key = (viewer.user_id, body.search_id, *body.fare_ids)
     try:
         refs = live_flights._selected_refs(session, body.fare_ids)
+        known = _PREVIEWED.get(key)
+        if known and known[0] > time.monotonic():
+            return session, _flights(refs), known[1], known[2]
         priced = await live_flights.reprice(body.search_id, body.fare_ids, viewer)
     except live_flights.RepriceError as error:
         raise QuotationError(error.status, error.message, error.code) from None
+    return session, _flights(refs), priced.selling_total.amount_minor, priced.selling_total.currency
+
+
+def _markup(fare_minor: int, markup_minor: int | None, percent: float | None) -> int:
+    return round(fare_minor * percent / 100) if percent is not None else (markup_minor or 0)
+
+
+async def create(viewer: BackOfficeUser, body: QuotationCreate) -> Quotation:
+    if body.group_ticket_id:
+        return await _create_group(viewer, body)
+    session, flights, fare_minor, currency = await _fare(viewer, body)
+    markup_minor = _markup(fare_minor, body.markup_minor, body.markup_percent)
+    if body.expected_total_minor is not None and body.expected_total_minor != fare_minor + markup_minor:
+        _PREVIEWED.pop((viewer.user_id, body.search_id, *body.fare_ids), None)
+        raise QuotationError(409, "The fare changed since the preview. Check the new price, then share it again.", "price_changed")
     valid_until = _valid_until(body.valid_until)
+    request = session.request.model_dump(mode="json")
+    if body.markup_percent is not None:
+        request["markup_percent"] = body.markup_percent
     return await run_in_threadpool(
         store.insert, agency_id=agency_id_of(viewer), user_id=viewer.user_id, customer_name=(body.customer_name or "").strip() or None,
-        search_request=session.request.model_dump(mode="json"), itinerary=_flights(refs), currency=priced.selling_total.currency,
-        fare_minor=priced.selling_total.amount_minor, markup_minor=body.markup_minor, valid_until=valid_until)
+        search_request=request, itinerary=flights, currency=currency, fare_minor=fare_minor, markup_minor=markup_minor,
+        valid_until=valid_until)
+
+
+async def preview(viewer: BackOfficeUser, body: QuotationPreview) -> tuple[Quotation, float | None]:
+    """The quotation as it would be saved, without saving it, and the percentage its markup is (if it is one)."""
+    if body.group_ticket_id:
+        raise QuotationError(422, "A preview is for flight search fares.", "not_quotable")
+    session, flights, fare_minor, currency = await _fare(viewer, body)
+    at = time.monotonic()
+    for key in [key for key, value in _PREVIEWED.items() if value[0] <= at]:
+        del _PREVIEWED[key]
+    _PREVIEWED.setdefault((viewer.user_id, body.search_id, *body.fare_ids), (at + PREVIEW_SECONDS, fare_minor, currency))
+    agency = agency_id_of(viewer)
+    markup_minor, percent = body.markup_minor, body.markup_percent
+    if markup_minor is None and percent is None:
+        usual = await run_in_threadpool(store.latest_markup, agency)
+        if usual:
+            last_fare, last_markup, last_percent = usual
+            if last_percent is not None and round(last_fare * last_percent / 100) == last_markup:  # not revised to an amount since
+                percent = last_percent
+            else:
+                markup_minor = last_markup
+    sender = await run_in_threadpool(store.sender, agency) if agency else {}
+    quotation = Quotation(
+        id="", share_token="", agency_id=agency, agency_name=sender.get("agency_name"), created_by_user_id=viewer.user_id,
+        customer_name=(body.customer_name or "").strip() or None, search_request=session.request.model_dump(mode="json"),
+        itinerary=flights, currency=currency, fare_minor=fare_minor, markup_minor=_markup(fare_minor, markup_minor, percent),
+        valid_until=_valid_until(body.valid_until), stored_status="draft", sent_at=None, accepted_at=None, revision=1, created_at=now(),
+        has_logo=bool(sender.get("has_logo")), contact_phone=sender.get("contact_phone"), contact_email=sender.get("contact_email"),
+        website=sender.get("website"))
+    return quotation, percent
 
 
 def _match(view: FlightSearchView, flights: list[dict]) -> list[str] | None:
@@ -408,7 +468,20 @@ def whatsapp_text(quotation: Quotation) -> str:
     return "\n".join(lines)
 
 
+def image_text(quotation: Quotation) -> str:
+    """The short message sent with the image."""
+    trip, _ = _trip(quotation)
+    route = f"{itinerary_pdf.city(trip.origin) or trip.origin} to {itinerary_pdf.city(trip.destination) or trip.destination}"
+    return "\n".join([f"Fare quotation from {quoted_by(quotation)}: {route}",
+                      f"Total: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}",
+                      f"Valid until: {itinerary_pdf.pkt(quotation.valid_until)}", page_url(quotation)])
+
+
+def _wa(text: str) -> str:
+    return "https://wa.me/?text=" + urllib.parse.quote(text, safe="")
+
+
 def share(quotation: Quotation) -> QuotationShare:
-    text = whatsapp_text(quotation)
-    return QuotationShare(whatsapp_text=text, whatsapp_url="https://wa.me/?text=" + urllib.parse.quote(text, safe=""), page_url=page_url(quotation),
-                          pdf_url=pdf_url(quotation))
+    text, short = whatsapp_text(quotation), image_text(quotation)
+    return QuotationShare(whatsapp_text=text, whatsapp_url=_wa(text), page_url=page_url(quotation), pdf_url=pdf_url(quotation),
+                          image_text=short, image_whatsapp_url=_wa(short))

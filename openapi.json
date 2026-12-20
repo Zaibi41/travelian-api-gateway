@@ -18340,6 +18340,19 @@
             ],
             "title": "Customer Name"
           },
+          "expected_total_minor": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The total the sender saw in the preview: refused (409 price_changed) when the quotation would cost something else.",
+            "title": "Expected Total Minor"
+          },
           "fare_ids": {
             "anyOf": [
               {
@@ -18385,6 +18398,20 @@
             "minimum": 0.0,
             "title": "Markup Minor",
             "type": "integer"
+          },
+          "markup_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The markup as a percentage of the fare, instead of markup_minor.",
+            "title": "Markup Percent"
           },
           "search_id": {
             "anyOf": [
@@ -18436,6 +18463,191 @@
           "items"
         ],
         "title": "QuotationList",
+        "type": "object"
+      },
+      "QuotationPreview": {
+        "description": "Flight search fares only. Leave markup_minor and markup_percent out to start at the usual markup: the one of the latest\nflight quotation of the caller's scope (an agency's own; back office: Travelian's).",
+        "properties": {
+          "adults": {
+            "default": 1,
+            "description": "Group fares only: the travelers quoted.",
+            "maximum": 9.0,
+            "minimum": 1.0,
+            "title": "Adults",
+            "type": "integer"
+          },
+          "children": {
+            "default": 0,
+            "description": "Group fares only.",
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Children",
+            "type": "integer"
+          },
+          "customer_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "expected_total_minor": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The total the sender saw in the preview: refused (409 price_changed) when the quotation would cost something else.",
+            "title": "Expected Total Minor"
+          },
+          "fare_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Outbound fare, then the return fare for a round trip; one per flight for multi-city: the same ids reprice takes.",
+            "title": "Fare Ids"
+          },
+          "group_ticket_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f-]{36}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Group Ticketing fare (its id from the group search), instead of search_id and fare_ids. Priced on the server for adults, children and infants.",
+            "title": "Group Ticket Id"
+          },
+          "infants": {
+            "default": 0,
+            "description": "Group fares only; at most one per adult.",
+            "maximum": 9.0,
+            "minimum": 0.0,
+            "title": "Infants",
+            "type": "integer"
+          },
+          "markup_minor": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markup Minor"
+          },
+          "markup_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The markup as a percentage of the fare, instead of markup_minor.",
+            "title": "Markup Percent"
+          },
+          "search_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The flight search the fares come from (admin Search > Flights).",
+            "title": "Search Id"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: 24 hours from now. At most 30 days ahead.",
+            "title": "Valid Until"
+          }
+        },
+        "title": "QuotationPreview",
+        "type": "object"
+      },
+      "QuotationPreviewView": {
+        "properties": {
+          "fare": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "image": {
+            "description": "The image the customer would get, as a base64 PNG. Nothing is saved.",
+            "title": "Image",
+            "type": "string"
+          },
+          "markup": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "markup_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the markup is a percentage of the fare.",
+            "title": "Markup Percent"
+          },
+          "total": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "valid_until": {
+            "description": "Send it back to create the quotation exactly as previewed.",
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "fare",
+          "markup",
+          "total",
+          "valid_until"
+        ],
+        "title": "QuotationPreviewView",
         "type": "object"
       },
       "QuotationRevise": {
@@ -18491,6 +18703,16 @@
       },
       "QuotationShare": {
         "properties": {
+          "image_text": {
+            "description": "Short WhatsApp text to send with the quotation image.",
+            "title": "Image Text",
+            "type": "string"
+          },
+          "image_whatsapp_url": {
+            "description": "https://wa.me/?text=... for image_text (a wa.me link can't attach the image).",
+            "title": "Image Whatsapp Url",
+            "type": "string"
+          },
           "page_url": {
             "description": "Public link to the quotation page on the website (PUBLIC_SITE_URL + /quotation/<token>; no sign-in).",
             "title": "Page Url",
@@ -18516,7 +18738,9 @@
           "whatsapp_text",
           "whatsapp_url",
           "page_url",
-          "pdf_url"
+          "pdf_url",
+          "image_text",
+          "image_whatsapp_url"
         ],
         "title": "QuotationShare",
         "type": "object"
@@ -50383,6 +50607,56 @@
         ]
       }
     },
+    "/v1/public/quotations/{token}/image": {
+      "get": {
+        "operationId": "public_quotation_image_v1_public_quotations__token__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{20,64}$",
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such quotation."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Quotation Image",
+        "tags": [
+          "public quotations"
+        ]
+      }
+    },
     "/v1/public/quotations/{token}/logo": {
       "get": {
         "description": "The logo of the agency that made this quotation. Quotes made by Travelian have none.",
@@ -50681,6 +50955,64 @@
         ]
       }
     },
+    "/v1/quotations/preview": {
+      "post": {
+        "description": "The image and price the customer would get for these search fares and this markup. Nothing is saved.",
+        "operationId": "preview_quotation_v1_quotations_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotationPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationPreviewView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "404": {
+            "description": "Search expired."
+          },
+          "409": {
+            "description": "Fare gone or no selling price."
+          },
+          "422": {
+            "description": "Selection can't be priced, or a bad valid-until time."
+          },
+          "502": {
+            "description": "Supplier failed."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
     "/v1/quotations/summary": {
       "get": {
         "description": "For the Search page's 'Quotes pending' card: quotes drafted but not sent or accepted (and still valid), in the caller's scope\n(an agency's own; back office: all). A real zero is `pending: 0`; when this answers an error, the card has no data.",
@@ -50910,6 +51242,60 @@
           }
         ],
         "summary": "Link Quotation Booking",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/image": {
+      "get": {
+        "description": "The quotation as one portrait PNG, made to be read on a phone (the same content as the PDF).",
+        "operationId": "quotation_image_file_v1_quotations__quotation_id__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Quotation Image File",
         "tags": [
           "quotations"
         ]
