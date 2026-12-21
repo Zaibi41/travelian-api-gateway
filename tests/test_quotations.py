@@ -459,8 +459,8 @@ def test_the_share_message_and_link_point_to_the_sites_quotation_page_from_the_c
         share = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111/share").json()
     page = "https://site.example.test/quotation/" + "T" * 32
     assert share["page_url"] == page
-    assert f"View your quotation: {page}" in share["whatsapp_text"]
-    assert urllib.parse.quote(page, safe="") in share["whatsapp_url"]          # the wa.me link carries the page link
+    assert "View your quotation" not in share["whatsapp_text"] and "http" not in share["whatsapp_text"]  # issue 423: no link in the text
+    assert urllib.parse.quote(page, safe="") not in share["whatsapp_url"]
     assert share["pdf_url"].endswith("/pdf") and share["pdf_url"] != page       # the PDF link stays, as its own field
 
 
@@ -469,10 +469,10 @@ def test_the_share_text_has_the_ticket_details_and_the_links_and_nothing_about_v
         share = api.get("/v1/quotations/11111111-1111-1111-1111-111111111111/share").json()
     text = share["whatsapp_text"]
     for wanted in ("Fare quotation from Travelian", "For Ayesha Khan", "Karachi to Dubai", "PIA PK 211", "Departs 08:30 · Arrives 10:45",
-                   "Baggage: 7+20 kg", "2 Adults, 1 Child · Economy", "Price: Rs 95,000"):
+                   "Baggage: 7 kg hand baggage + 20 kg checked", "2 Adults, 1 Child · Economy", "Price: Rs 95,000"):
         assert wanted in text and wanted in share["image_text"]
-    assert share["pdf_url"] in text and share["pdf_url"].endswith("/v1/public/quotations/" + "T" * 32 + "/pdf")
-    assert share["page_url"] in text and share["page_url"].endswith("/quotation/" + "T" * 32)
+    assert share["pdf_url"] not in text and share["pdf_url"].endswith("/v1/public/quotations/" + "T" * 32 + "/pdf")
+    assert text == share["image_text"] and text.endswith("\n\nTravelian")  # ends with the sender's name
     assert share["whatsapp_url"].startswith("https://wa.me/?text=") and "AIRSIALAPI" not in text
     assert "Rs 90,000" not in text and "Rs 5,000" not in text  # the fare/markup split is not shared
     for dropped in ("Valid", "valid", "Meal", "Value", "stop"):
@@ -800,6 +800,13 @@ def test_the_image_is_a_phone_width_png_and_an_agencys_carries_only_its_own_deta
         assert leaked not in words
 
 
+@pytest.mark.parametrize("short, said", [("7+20 kg", "7 kg hand baggage + 20 kg checked"), ("7 kg", "7 kg"), ("20 kg checked", "20 kg checked"),
+                                         ("2 pc checked", "2 pc checked"), ("Baggage: check with airline", "Baggage: check with airline")])
+def test_hand_and_checked_are_said_only_where_the_baggage_form_says_which(short, said):
+    line = dict(service.flight_lines(dict(SEGMENT, baggage=short), False))["baggage"]
+    assert line == (said if said.startswith("Baggage") else f"Baggage: {said}")
+
+
 def test_the_image_routes_serve_a_png_and_the_share_answer_has_the_short_message(api):
     as_viewer(api, BACK)
     with patch.object(store, "get", return_value=quotation()), patch.object(store, "get_by_token", return_value=quotation()):
@@ -808,4 +815,5 @@ def test_the_image_routes_serve_a_png_and_the_share_answer_has_the_short_message
             assert response.status_code == 200 and response.headers["content-type"] == "image/png"
         shared = api.get(f"/v1/quotations/{quotation().id}/share").json()
     assert "Price: Rs 95,000" in shared["image_text"] and "PDF" not in shared["image_text"]
+    assert quotation(agency_id="a", agency_name="Al Noor") and service.image_text(quotation(agency_id="a", agency_name="Al Noor")).endswith("\n\nAl Noor")
     assert shared["image_whatsapp_url"].startswith("https://wa.me/?text=")

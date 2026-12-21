@@ -502,6 +502,13 @@ def _stops_line(flight: dict, group: bool) -> str:
     return f"{head} via " + ", ".join(_place(city) + (f" ({wait})" if wait else "") for city, wait in zip(cities, waits))
 
 
+def _bags(text: str) -> str:
+    """The short baggage form, with "hand baggage" and "checked" said only where the form itself says which ("7+20 kg" is hand +
+    checked); anything else (a lone "7 kg", "2 pc") is left as is, never guessed."""
+    found = re.fullmatch(r"(\d+)\+(\d+) kg", text.strip())
+    return f"{found[1]} kg hand baggage + {found[2]} kg checked" if found else text
+
+
 def flight_lines(flight: dict, group: bool) -> list[tuple[str, str]]:
     """(kind, text) for one flight: route, airline, date, times, stops, baggage. A line with nothing to say is left out."""
     origin, destination = (flight.get("origin") or "").upper(), (flight.get("destination") or "").upper()
@@ -510,7 +517,7 @@ def flight_lines(flight: dict, group: bool) -> list[tuple[str, str]]:
     days = (lands - leaves).days if leaves and lands else 0
     if arrives and days:
         arrives += f" ({days:+d})"  # arrives days later: there is no arrival date line
-    bags = flight.get("baggage") or baggage.UNKNOWN  # already the short form: reading "7 kg" again would call it checked
+    bags = _bags(flight.get("baggage") or baggage.UNKNOWN)
     lines = [("route", f"{_place(origin)} to {_place(destination)}"),
              ("airline", _airline_line(flight)),
              ("date", f"{leaves:%a}, {leaves.day} {leaves:%b %Y}" if leaves else ""),
@@ -533,7 +540,7 @@ def price_line(quotation: Quotation) -> str:
 
 
 def image_text(quotation: Quotation) -> str:
-    """The WhatsApp message sent with the image: the image's details and the link to the quotation."""
+    """The WhatsApp message sent with the image: the image's details, no link, ending with the sender's name."""
     group = is_group(quotation)
     lines = [f"Fare quotation from {quoted_by(quotation)}"]
     if quotation.customer_name:
@@ -543,13 +550,13 @@ def image_text(quotation: Quotation) -> str:
     lines += ["", *filter(None, (party_line(quotation), price_line(quotation)))]
     if group:
         lines += ["", group_terms.TERM]
-    lines += ["", f"View your quotation: {page_url(quotation)}"]
+    lines += ["", quoted_by(quotation)]  # a forwarded message still says who it came from; no link (issue 423)
     return "\n".join(lines)
 
 
 def whatsapp_text(quotation: Quotation) -> str:
-    """The message without an image: the same, and the PDF link."""
-    return f"{image_text(quotation)}\nPDF: {pdf_url(quotation)}"
+    """The message without an image: the same text, no link (the page and PDF links stay as their own fields)."""
+    return image_text(quotation)
 
 
 def _wa(text: str) -> str:
