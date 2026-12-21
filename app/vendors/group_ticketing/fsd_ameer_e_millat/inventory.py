@@ -85,8 +85,9 @@ def _secret(value) -> str:
 
 def is_configured() -> bool:
     """Off unless FSD_AMEER_E_MILLAT_ENABLED and the address and login are all set (then it does not exist for the gateway)."""
-    return bool(settings.fsd_ameer_e_millat_enabled and settings.fsd_ameer_e_millat_base_url and settings.fsd_ameer_e_millat_email
-                and _secret(settings.fsd_ameer_e_millat_password))
+    has_login = bool(settings.fsd_ameer_e_millat_email and _secret(settings.fsd_ameer_e_millat_password))
+    return bool(settings.fsd_ameer_e_millat_enabled and settings.fsd_ameer_e_millat_base_url
+                and (_secret(settings.fsd_ameer_e_millat_token) or has_login))
 
 
 def _day(value: str | None) -> str | None:
@@ -192,9 +193,16 @@ async def _send(client: httpx.AsyncClient, method: str, path: str, operation: st
         raise FsdError(f"FSD Ameer-e-Millat {operation} request failed") from exc
 
 
+def configured_token() -> str:
+    """The year-long token set in the settings ('' when none). The supplier refuses a second login while it is valid."""
+    return _secret(settings.fsd_ameer_e_millat_token).strip()
+
+
 async def login(client: httpx.AsyncClient) -> str:
-    """A new login; the token is kept until the supplier answers 401 (it states no lifetime)."""
+    """The token to use: the one set in the settings, else a new login (kept until the supplier answers 401)."""
     global _token
+    if configured_token():
+        return configured_token()
     payload = await _send(client, "POST", "login", "login", data={LOGIN_EMAIL_FIELD: settings.fsd_ameer_e_millat_email,
                                                                    "password": _secret(settings.fsd_ameer_e_millat_password)})
     token = payload.get("token") if isinstance(payload, dict) else None
@@ -206,12 +214,15 @@ async def login(client: httpx.AsyncClient) -> str:
 
 async def get(client: httpx.AsyncClient, path: str, operation: str, params: dict | None = None) -> Any:
     """An authenticated GET. A 401 (token ended) logs in again and asks once more; reads are safe to repeat."""
-    token = _token or await login(client)
+    token = configured_token() or _token or await login(client)
     try:
         return await _send(client, "GET", path, operation, token=token, params=params)
     except FsdError as error:
         if error.error_code != "upstream_http_401":
             raise
+        if configured_token():  # the set token has ended: a login would be refused, so say what to do
+            raise FsdError("FSD Ameer-e-Millat token has expired: ask the supplier for a new one and set FSD_AMEER_E_MILLAT_TOKEN",
+                           error_code="token_expired") from error
     return await _send(client, "GET", path, operation, token=await login(client), params=params)
 
 

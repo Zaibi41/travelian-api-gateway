@@ -67,3 +67,7 @@ create-booking), `app/services/group_supplier_booking.py` (the staff step). Supp
    search it. Check the list and the seats against the supplier's own site.
 4. Only after the answers to 3 to 5: set `FSD_AMEER_E_MILLAT_BOOKING_ENABLED=true` for the staff booking step, and make it Live
    and give agencies access when the owner agrees.
+
+## Year-long token
+
+The supplier's login answers "You already have a valid token which valid for a year. Please continue using the existing token." instead of a token while one is valid. So set `FSD_AMEER_E_MILLAT_TOKEN` (Parameter Store `group-ticketing/fsd-ameer-e-millat/token`): when it is set the gateway uses it as the bearer token and never logs in (email and password are then not needed). If the supplier answers 401 the token has ended: the error is `token_expired`; ask the supplier for a new one and replace the setting. Never put the token in the repo or in chat.

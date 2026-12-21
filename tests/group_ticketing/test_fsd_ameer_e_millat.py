@@ -420,3 +420,27 @@ def test_a_real_network_request_fails_the_test():
 
     with pytest.raises(AssertionError, match="real HTTP request"):
         asyncio.run(real())
+
+
+# ---------- a set year-long token: the supplier refuses a second login while it is valid ----------
+
+def test_a_set_token_is_used_and_login_is_never_called():
+    transport, calls = fake()
+    with patch.multiple(settings, fsd_ameer_e_millat_token=SecretStr("year-token"), fsd_ameer_e_millat_email=None,
+                        fsd_ameer_e_millat_password=None):
+        assert inventory.is_configured()
+        fetch(transport)
+    assert calls and all(call[1] != "/api/login" for call in calls)
+    assert all(call[2]["authorization"] == "Bearer year-token" for call in calls)
+
+
+def test_an_ended_set_token_says_so_and_does_not_log_in():
+    calls = []
+
+    def answer(request):
+        calls.append(request.url.path)
+        return httpx.Response(401, json={"error": "Unauthenticated."})
+
+    with patch.object(settings, "fsd_ameer_e_millat_token", SecretStr("year-token")), pytest.raises(FsdError) as error:
+        fetch(httpx.MockTransport(answer))
+    assert error.value.error_code == "token_expired" and "/api/login" not in calls

@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     fsd_ameer_e_millat_base_url: str | None = None
     fsd_ameer_e_millat_email: str | None = None
     fsd_ameer_e_millat_password: SecretStr | None = None
+    #: The supplier gives one year-long token and refuses a second login while it is valid. When set, it is used as it is and
+    #: the gateway never logs in. Replace it when the supplier issues a new one.
+    fsd_ameer_e_millat_token: SecretStr | None = None
     #: agency_info.agency_name sent with a booking: who is booking at the supplier.
     fsd_ameer_e_millat_agency_name: str = "Travelian"
     skypass_endpoint: str | None = None
