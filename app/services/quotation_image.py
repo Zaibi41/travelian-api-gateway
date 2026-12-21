@@ -28,14 +28,28 @@ def _text(value: str, size: float = 13, bold: bool = False, color=base.TEXT, ali
     return base._p(value, size=size, bold=bold, color=color, align=align, leading=size * 1.35)
 
 
-def _box(rows: list, background=colors.white, border=base.LINE, widths=None, extra=()) -> Table:
-    table = Table(rows, colWidths=widths or [INNER])
-    table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), background), ("BOX", (0, 0), (-1, -1), 0.9, border),
-                               ("ROUNDEDCORNERS", [8, 8, 8, 8]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                               ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-                               ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                               ("TOPPADDING", (0, 0), (-1, 0), 8), ("BOTTOMPADDING", (0, -1), (-1, -1), 9), *extra]))
+LIGHT = colors.HexColor("#eef4f8")  # the price band
+
+
+def _card(flights: list[list], price: list) -> Table:
+    """One card: the flights (a line between them) and, attached at its foot in a light band, the price."""
+    rows = [[_stack(lines)] for lines in flights] + [[_stack(price)]]
+    last = len(rows) - 1
+    table = Table(rows, colWidths=[INNER])
+    style = [("BOX", (0, 0), (-1, -1), 0.9, base.LINE), ("ROUNDEDCORNERS", [8, 8, 8, 8]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+             ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+             ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+             ("BACKGROUND", (0, last), (-1, last), LIGHT), ("LINEABOVE", (0, last), (-1, last), 0.9, base.LINE)]
+    style += [("LINEBELOW", (0, row), (-1, row), 0.6, base.LINE) for row in range(0, last - 1)]
+    table.setStyle(TableStyle(style))
     return table
+
+
+def _stack(paragraphs: list) -> Table:
+    inner = Table([[line] for line in paragraphs], colWidths=[INNER - 20])
+    inner.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]))
+    return inner
 
 
 #: How each line of a flight (quotations.flight_lines) is set: size, bold, colour.
@@ -43,39 +57,36 @@ _STYLE = {"route": (17, True, base.NAVY), "airline": (quotations.AIRLINE_LINE[1]
           "times": (15, True, base.NAVY), "stops": (13, False, base.TEXT), "baggage": (13, False, base.TEXT)}
 
 
-def _flight(flight: dict, group: bool) -> Table:
-    return _box([[_text(text, *_STYLE[kind])] for kind, text in quotations.flight_lines(flight, group)])
+def _flight(flight: dict, group: bool) -> list:
+    return [_text(text, *_STYLE[kind]) for kind, text in quotations.flight_lines(flight, group)]
 
 
 def _logo(quotation: Quotation) -> tuple[object, bool]:
     """(the sender's logo, whether it is the name in words): an agency without a logo is named in words (never Travelian's mark
     on an agency's image)."""
     found = store.logo_of_agency(quotation.agency_id) if quotation.has_logo else None
-    own = base._agency_logo(found[1], 42, INNER * 0.7) if found else None
+    own = base._agency_logo(found[1], 34, INNER * 0.6) if found else None
     if own is not None:
         return own, False
     if quotation.agency_id:
-        return _text(quoted_by(quotation), 18, True, base.NAVY), True
-    return base._image(base.ASSETS / "travelian-logo.png", 42), False
+        return _text(quoted_by(quotation), 17, True, base.NAVY), True
+    return base._image(base.ASSETS / "travelian-logo-transparent.png", 34), False
 
 
 def _story(quotation: Quotation, at: datetime) -> list:
     logo, named = _logo(quotation)
-    story = [logo, Spacer(1, 8), _text("Fare quotation" if named else f"Fare quotation from {quoted_by(quotation)}", 13, True, base.NAVY)]
+    story = [logo, Spacer(1, 6), _text("Fare quotation" if named else f"Fare quotation from {quoted_by(quotation)}", 13, True, base.NAVY)]
     if quotation.customer_name:
         story.append(_text(f"For {quotation.customer_name}", 12.5))
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 6))
     if quotation.status(at) == "expired":
         story += [_text("This quotation has expired. Ask for a new one.", 13, True, colors.HexColor("#7f1d1d")), Spacer(1, 6)]
     group = is_group(quotation)
-    for flight in quotation.itinerary:
-        story += [_flight(flight, group), Spacer(1, 8)]
-    party = quotations.party_line(quotation)
-    if party:
-        story.append(_text(party, 12.5))
-    story.append(_text(quotations.price_line(quotation), 20, True, base.NAVY))
+    price = [*filter(None, [_text(quotations.party_line(quotation), 12.5) if quotations.party_line(quotation) else None]),
+             _text(quotations.price_line(quotation), 20, True, base.NAVY)]
+    story.append(_card([_flight(flight, group) for flight in quotation.itinerary], price))
     if group:
-        story += [Spacer(1, 8), _text(group_terms.TERM, 11.5)]
+        story += [Spacer(1, 6), _text(group_terms.TERM, 11.5)]
     return story
 
 
