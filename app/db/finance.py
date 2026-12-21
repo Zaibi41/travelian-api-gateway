@@ -17,7 +17,8 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
-from app.db import agencies
+from app.core.test_provider import TEST_PROVIDER, is_test_reference
+from app.db import agencies, test_ledger
 
 REFUND_METHODS = ("bank_transfer", "jazzcash", "1link", "payfast", "alfalah")
 FEE_SOURCES = ("recorded", "estimated", "settlement")
@@ -219,6 +220,8 @@ def record_issue_charges(connection, booking_id: str, actor_user_id: str | None)
             text("SELECT 1 FROM booking_supplier_billing WHERE booking_id = :b AND settled_at IS NOT NULL"), {"b": booking_id}):
         return 0  # issue #202: settled at the supplier billable amount (Supplier payment tab); that charge is already recorded
     booking = connection.execute(text("SELECT currency, provider_id FROM bookings WHERE id = :b"), {"b": booking_id}).mappings().one()
+    if booking["provider_id"] == TEST_PROVIDER:  # travelian#380: a test ticket costs nothing
+        return 0
     travelers = connection.execute(text("SELECT id, cost_minor FROM booking_travelers WHERE booking_id = :b ORDER BY position"),
                                    {"b": booking_id}).all()
     added = 0
@@ -245,6 +248,8 @@ def add_supplier_charge(reference: str, actor: Actor, *, amount_minor: int, reas
         raise FinanceRefused(422, "Say why this charge is recorded.", "reason_required")
     with agencies.application_engine().begin() as connection:
         booking = _booking(connection, reference, lock=True)
+        if is_test_reference(booking.reference):
+            raise FinanceRefused(409, "This is a test booking: it has no supplier charges.", "test_booking")
         traveler_id = None
         if traveler_position is not None:
             traveler_id = connection.scalar(text("SELECT id FROM booking_travelers WHERE booking_id = :b AND position = :p"),
@@ -388,10 +393,15 @@ def request_refund(reference: str, actor: Actor, *, amount_minor: int, method: s
         raise FinanceRefused(422, "Say why the customer is refunded.", "reason_required")
     with agencies.application_engine().begin() as connection:
         booking = _booking(connection, reference, lock=True)
-        available = refundable_minor(connection, booking.id)
+        test = is_test_reference(booking.reference)
+        available = (test_ledger.refundable_minor if test else refundable_minor)(connection, booking.id)
         if amount_minor > available:
             raise FinanceRefused(409, f"This is more than can be refunded on this booking ({available // 100:,} {booking.currency} left).",
                                  "more_than_paid")
+        if test:  # travelian#380: the test ledger only; no finance audit entry
+            refund_id = test_ledger.add_refund(connection, booking.id, amount_minor=amount_minor, currency=booking.currency,
+                                               method=method, reason=reason.strip(), actor_user_id=actor.user_id)
+            return _refund(test_ledger.refund_rows(connection, refund_id=refund_id)[0])
         refund_id = str(uuid4())
         connection.execute(text("INSERT INTO refunds (id, booking_id, amount_minor, currency, method, reason, requested_by_user_id)"
                                 " VALUES (:id, :b, :a, :c, :m, :r, :u)"),
@@ -406,11 +416,19 @@ def _move_refund(refund_id: str, actor: Actor, to: str, *, reason: str | None = 
                  paid_at: datetime | None = None) -> Refund:
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text(_REFUND_SELECT + " WHERE r.id = :id FOR UPDATE OF r"), {"id": refund_id}).mappings().one_or_none()
+        test = None
+        if row is None and test_ledger.ready():
+            test = next(iter(test_ledger.refund_rows(connection, refund_id=refund_id)), None)
+            row = test
         if row is None:
             raise FinanceRefused(404, "Refund not found.", "not_found")
         allowed = {"approved": ("requested",), "rejected": ("requested", "approved"), "paid": ("approved",)}[to]
         if row["status"] not in allowed:
             raise FinanceRefused(409, f"This refund is {row['status']} and can't be marked {to}.", "wrong_status")
+        if test is not None:
+            test_ledger.move_refund(connection, refund_id, to, actor_user_id=actor.user_id, reason=reason,
+                                    payout_reference=payout_reference, paid_at=paid_at)
+            return _refund(test_ledger.refund_rows(connection, refund_id=refund_id)[0])
         sets = {"approved": "approved_by_user_id = :u, approved_at = clock_timestamp()",
                 "rejected": "rejected_by_user_id = :u, rejected_at = clock_timestamp(), rejection_reason = :reason",
                 "paid": "paid_by_user_id = :u, paid_at = :paid_at, payout_reference = :pref"}[to]
@@ -492,6 +510,10 @@ class BookingFinance:
 def booking_finance(reference: str) -> BookingFinance:
     with agencies.application_engine().begin() as connection:
         booking = _booking(connection, reference)
+        if is_test_reference(booking.reference):
+            return BookingFinance(booking, [dict(r) for r in test_ledger.payment_rows(connection, booking.id)], [], [],
+                                  [_refund(r) for r in test_ledger.refund_rows(connection, booking_id=booking.id)],
+                                  test_ledger.refundable_minor(connection, booking.id))
         payments = [dict(r) for r in connection.execute(text(
             "SELECT id, amount_minor, currency, method, received_into, reference, received_at FROM booking_payments WHERE booking_id = :b"
             " ORDER BY received_at"), {"b": booking.id}).mappings().all()]

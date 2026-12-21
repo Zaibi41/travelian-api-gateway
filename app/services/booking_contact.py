@@ -20,6 +20,7 @@ from sqlalchemy import text
 
 from app.db import agencies
 from app.db.supplier_bookings import _event
+from app.schemas.customer_card import MOBILE_MESSAGE, ten_digit_mobile
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,11 @@ def change(reference: str, *, email: str | None, phone_code: str, phone: str, ac
     """Save the new contact details on the booking `reference` and log it. `website`: the guest (already proven by the
     booking's access token); refused unless website_may_change. Unchanged details are not logged again."""
     email, phone_code, phone = clean(email, phone_code, phone)
+    if website:  # travelian#424; staff changes keep the wider rule
+        try:
+            phone = ten_digit_mobile(phone_code, phone)
+        except ValueError:
+            raise ContactRefused(422, MOBILE_MESSAGE, "invalid_phone") from None
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text(
             "SELECT b.id, b.channel, b.booking_status, b.payment_status, c.email, c.phone_code, c.phone"

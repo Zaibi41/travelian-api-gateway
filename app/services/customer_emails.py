@@ -23,6 +23,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
+from app.core.test_provider import is_test_reference
 from app.core.config import settings
 from app.core.titles import title_text
 from app.db import agencies
@@ -293,6 +294,8 @@ def _already_sent(booking_id: str, kind: str | tuple[str, ...]) -> bool:
 def deliver(reference: str, kind: str, *, method: str = "card", resend_by: str | None = None) -> tuple[bool, str]:
     """Build and send one customer email for a booking (once per kind), and record the outcome on it. Never raises.
     `resend_by`: a staff user's id: send it again even if it went before (gateway#53, admin Resend email)."""
+    if is_test_reference(reference):  # travelian#380: a test booking never emails anyone
+        return False, "test booking: no email is sent"
     try:
         facts = _facts(reference)
         if facts is None:

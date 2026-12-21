@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.routes.site import Branding
+from app.schemas.customer_card import ten_digit_mobile
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.hotels import DestinationSuggestRequest, HotelSearchRequest
 from app.services.hotel_bookings import HotelBookRequest, HotelPriceCheckRequest
@@ -563,6 +564,10 @@ async def book_hotel(body: HotelBookRequest, request: Request):
     from app.db import public_bookings
     from app.services import hotel_bookings
 
+    try:
+        body.contact.phone = ten_digit_mobile(body.contact.phone_code, body.contact.phone)
+    except ValueError as error:
+        return JSONResponse({"detail": str(error), "code": "invalid_phone"}, status_code=422)
     try:
         service.check_rate(service.BOOK_LIMIT, _ip(request))
         card = service.card_allowed(None) and await service.payfast_on()

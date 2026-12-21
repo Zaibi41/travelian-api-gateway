@@ -12,6 +12,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from app.core.test_provider import not_test_sql
 from app.db import agencies
 
 #: Held, pending payment, paid (payment received, paid not ticketed), confirmed or ticketed; and a group hold being placed
@@ -54,6 +55,7 @@ def travelers_named(names: list[str], exclude_reference: str | None = None) -> l
             " FROM bookings b JOIN booking_travelers t ON t.booking_id = b.id"
             " LEFT JOIN booking_customers c ON c.booking_id = b.id"
             " WHERE b.booking_status = ANY(:active)"
+            f" AND {not_test_sql()}"  # travelian#380: a test hold never blocks or flags a real booking
             " AND (CAST(:exclude AS text) IS NULL OR b.reference <> CAST(:exclude AS text))"
             " AND NOT (b.payment_status = 'unpaid' AND b.hold_expires_at IS NOT NULL AND b.hold_expires_at < now())"
             " AND NOT (b.booking_status = 'hold_pending' AND b.created_at < now() - make_interval(mins => :pending))"

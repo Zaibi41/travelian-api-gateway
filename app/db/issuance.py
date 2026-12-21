@@ -15,7 +15,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from app.db import agencies, finance, online_attempts
+from app.core.test_provider import TEST_PROVIDER
+from app.db import agencies, finance, online_attempts, test_ledger
 from app.db.supplier_bookings import _event
 
 #: Statuses from which an approver may start issuing.
@@ -70,6 +71,9 @@ def _load(connection, reference: str, lock: bool) -> Target:
         {"b": row["id"]},
     ).all()
     test = bool(row["is_test"]) or any(is_test_name(t.first_name) or is_test_name(t.last_name) for t in travelers)
+    if row["provider_id"] == TEST_PROVIDER:
+        # travelian#380: paid in the test ledger, and a passenger named TEST is normal (nothing reaches an airline).
+        paid, test = test_ledger.paid_minor(connection, row["id"]), bool(row["is_test"])
     test_money = online_attempts.has_alfalah_columns(connection) and bool(connection.scalar(
         text("SELECT EXISTS (SELECT 1 FROM payfast_attempts WHERE booking_id = :b AND status = 'paid' AND test_money)"), {"b": row["id"]}))
     shortfall = int(connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payment_shortfalls WHERE booking_id = :b"),

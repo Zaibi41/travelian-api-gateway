@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.test_provider import TEST_PROVIDER, not_test_sql
 from app.db import agencies
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,11 @@ class BookingRow:
     cost_known: bool = True
     #: A Ticket Sale Entry counted with the bookings (issue 320): the money received on it ("TSE-N" rows only; None for bookings).
     ticket_sale_received_minor: int | None = None
+
+    @property
+    def is_test(self) -> bool:
+        """A booking of the Travelian Test provider (travelian#380): never in a total, ledger or report."""
+        return self.provider == TEST_PROVIDER
 
     @property
     def is_ticket_sale(self) -> bool:
@@ -166,6 +172,7 @@ def recent_activity(limit: int, include_unrecorded: bool) -> list[ActivityRow]:
                 "SELECT e.action, e.created_at, b.reference, b.product, e.actor_user_id, r.name AS actor_role FROM booking_events e"
                 " JOIN bookings b ON b.id = e.booking_id LEFT JOIN users u ON u.id = e.actor_user_id LEFT JOIN roles r ON r.id = u.role_id"
                 " WHERE b.product IN ('flight', 'group', 'hotel', 'umrah') AND (:all OR b.booking_status <> 'hold_unrecorded')"
+                f" AND {not_test_sql()}"
                 " ORDER BY e.created_at DESC, e.id DESC LIMIT :limit"), {"limit": limit, "all": include_unrecorded}).mappings().all()
     except HTTPException:
         raise BookingsUnavailable() from None

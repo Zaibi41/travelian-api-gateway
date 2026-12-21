@@ -9,7 +9,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from app.db import agencies, booking_payments
+from app.core.test_provider import is_test_reference
+from app.db import agencies, booking_payments, test_ledger
 from app.db.supplier_bookings import _event
 
 #: Audit detail keys that may be shown (never names, documents, dates of birth or contact details).
@@ -84,7 +85,8 @@ def read(reference: str) -> People | None:
                  " FROM booking_travelers WHERE booking_id = :b ORDER BY position"),
             {"b": booking_id},
         ).mappings().all()
-        payments = booking_payments.list_for(connection, booking_id)
+        payments = ([booking_payments._payment(r) for r in test_ledger.payment_rows(connection, booking_id)]
+                    if is_test_reference(reference) else booking_payments.list_for(connection, booking_id))
         events = connection.execute(
             text("SELECT e.action, e.actor_user_id, e.created_at, e.details, r.name AS actor_role FROM booking_events e"
                  " LEFT JOIN users u ON u.id = e.actor_user_id LEFT JOIN roles r ON r.id = u.role_id"

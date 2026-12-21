@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
+from app.core.test_provider import is_test_reference
 from app.db import agencies, booking_payments, finance, payment_accounts
 
 METHODS = ("bank_transfer", "jazzcash")
@@ -79,6 +80,8 @@ def submit(reference: str, *, method: str, account_id: str | None, amount_minor:
         raise SlipRefused(422, "Slips are for bank transfer and JazzCash payments.", "invalid_method")
     if amount_minor <= 0:
         raise SlipRefused(422, "Enter the amount you paid.", "invalid_amount")
+    if is_test_reference(reference):
+        raise SlipRefused(409, "This is a test booking: record its payment on the booking.", "test_booking")
     with agencies.application_engine().begin() as connection:
         booking = connection.execute(text(
             "SELECT b.id, b.currency, b.total_minor, b.booking_status,"

@@ -46,10 +46,13 @@ def _now() -> datetime:
     return datetime.now(ZoneInfo(settings.dashboard_timezone))
 
 
-def _read_bookings(viewer: BackOfficeUser | None = None) -> list[BookingRow]:
-    """With a viewer: plus the Ticket Sale Entries they may see (issue 320)."""
+def _read_bookings(viewer: BackOfficeUser | None = None, include_test: bool = False) -> list[BookingRow]:
+    """With a viewer: plus the Ticket Sale Entries they may see (issue 320). include_test: also test bookings
+    (travelian#380), for the Bookings screens only."""
     try:
         rows = booking_store.list_dashboard_bookings()
+        if not include_test:  # travelian#380: no total, card or report reads a test booking
+            rows = [row for row in rows if not row.is_test]
     except BookingsUnavailable:
         raise HTTPException(503, "Dashboard booking data is not available.") from None
     # A supplier hold Travelian couldn't record is not a booking: Bookings shows it to supplier access only.
