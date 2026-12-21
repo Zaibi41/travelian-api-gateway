@@ -27,8 +27,9 @@ ROLE_LABELS = {"customer": "Customer", "agency_owner": "Agency Owner", "super_ad
                "admin": "Admin", "agency_staff": "Agency Staff"}
 #: Users > Users filter: Travelian staff (the default) or agency users.
 AUDIENCES = {"staff": (3, 5, 4), "agency": (2, 6)}
-#: Only a Super Admin may grant these roles or change a user who has one.
-PROTECTED_ROLE_IDS = (3, 5)
+#: Only a Super Admin may grant these roles or change a user who has one: every Travelian staff role (travelian#426).
+#: Applies to creating, re-roling, disabling, enabling and resetting. Admin keeps full reach over agency users and customers.
+PROTECTED_ROLE_IDS = (3, 5, 4)
 #: These roles need an approved agency assignment (agency users are created inside their agency).
 AGENCY_ROLE_IDS = (2, 6)
 
@@ -258,9 +259,9 @@ def _require_administrator(actor) -> None:
 
 
 def _require_reach(actor, role_id: int) -> None:
-    """Admins can't change Super Admin or Admin accounts, or give anyone those roles."""
+    """Admins can't change Travelian staff accounts (Super Admin, Admin, Staff), or give anyone those roles."""
     if actor.role != "super_admin" and role_id in PROTECTED_ROLE_IDS:
-        raise HTTPException(403, "Only a Super Admin can change Super Admin or Admin accounts.")
+        raise HTTPException(403, "Only a Super Admin can add or change Travelian staff accounts.")
 
 
 def reset_password(identity, user_id, reason: str):
@@ -382,8 +383,6 @@ def invite(identity, email: str, name: str, role: str, agency_id: str | None, re
         actor = ensure_user(connection, identity)
         _require_administrator(actor)
         _require_reach(actor, role_id)
-        if role_id in STAFF_ROLE_IDS and actor.role != "super_admin":
-            raise HTTPException(403, "Only a Super Admin can add Travelian staff.")
         if role_id in AGENCY_ROLE_IDS:
             if not agency_id:
                 raise HTTPException(422, "Choose the agency for an agency role.")
