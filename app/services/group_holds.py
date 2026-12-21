@@ -157,6 +157,7 @@ SUPPORT = {
     "al_haider": "Inventory; hold through create/booking behind GROUP_AL_HAIDER_HOLD_ENABLED (default off until Al Haider confirms "
                  "that an unpaid booking expires). No release (its cancel call is permission based and unused), no price re-check, no issuing.",
     "al_ayyan": "Inventory; hold through BookGroup (On_Hold for an hour, with a PNR). No release call, no price re-check, no issuing.",
+    "fsd_ameer_e_millat": "Inventory only. No hold and no cancel at the supplier: a request, then staff send its create-booking after payment (behind FSD_AMEER_E_MILLAT_BOOKING_ENABLED).",
     TEST_PROVIDER: "The test group (Rs 20 a seat): hold, release, price check and issue are records of ours; nothing is sent to anyone.",
 }
 

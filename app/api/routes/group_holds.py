@@ -14,8 +14,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.agency_user import BookingViewer, agency_id_of
 from app.core.field_visibility import BackOfficeUser, require_back_office
-from app.schemas.group_holds import GroupHoldRequest, GroupHoldView, GroupIssueRequest, GroupIssueResult, GroupPriceCheck, GroupTicketsRequest
-from app.services import group_holds
+from app.schemas.group_holds import GroupHoldRequest, GroupHoldView, GroupIssueRequest, GroupIssueResult, GroupPriceCheck, GroupSupplierBookingResult, GroupTicketsRequest
+from app.services import group_holds, group_supplier_booking
 
 router = APIRouter(
     prefix="/group-ticketing/holds",
@@ -101,6 +101,18 @@ async def release_group_hold(booking_id: Reference, viewer: BookingViewer):
         return refused
     try:
         return await group_holds.release(booking_id, viewer)
+    except group_holds.GroupHoldError as error:
+        return _error(error)
+
+
+@router.post("/{booking_id}/supplier-booking", response_model=GroupSupplierBookingResult, response_model_exclude_none=True,
+             responses={403: {"description": "Needs the issue tickets permission and access to supplier names."},
+                        409: {"description": "Not switched on, wrong supplier, payment due, or already sent."}})
+async def send_supplier_booking(booking_id: Reference, viewer: Staff):
+    """FSD Ameer-e-Millat only: after payment is confirmed, send the supplier's create-booking once (never retried). Behind
+    FSD_AMEER_E_MILLAT_BOOKING_ENABLED (off by default). Its answer is stored as it came and its status is read as unknown."""
+    try:
+        return await group_supplier_booking.send(booking_id, viewer)
     except group_holds.GroupHoldError as error:
         return _error(error)
 

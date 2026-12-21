@@ -233,5 +233,14 @@ class GroupIssueResult(BaseModel):
     hold: GroupHoldView
 
 
+class GroupSupplierBookingResult(BaseModel):
+    """FSD Ameer-e-Millat create-booking (staff, after payment). `sent` means the supplier answered; what its booking status
+    means is not known, so it is never read as confirmed. `unknown`: sent but no usable answer: check the supplier, don't send again."""
+
+    result: Literal["sent", "unknown", "not_sent"]
+    message: str
+    hold: GroupHoldView
+
+
 def age_on(birth: date, on: date) -> int:
     return on.year - birth.year - ((on.month, on.day) < (birth.month, birth.day))

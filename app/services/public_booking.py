@@ -616,13 +616,17 @@ async def book_payment_test(request: PublicGroupBookingRequest, actor_user_id: s
     return PublicBookingCreated(reference=reference, access_token=token, booking=await booking_view(reference))
 
 
-async def _is_test_group(ticket_id) -> bool:
+async def _group_vendor(ticket_id) -> str | None:
     from app.services.group_ticketing import TicketNotFound, find_ticket
 
     try:
-        return (await find_ticket(str(ticket_id))).vendor == TEST_PROVIDER
+        return (await find_ticket(str(ticket_id))).vendor
     except TicketNotFound:
-        return False
+        return None
+
+
+#: Group suppliers with no seat hold: a website booking is always a request (staff book at the supplier after payment).
+REQUEST_ONLY_GROUP_VENDORS = {"fsd_ameer_e_millat"}
 
 
 async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated:
@@ -631,10 +635,11 @@ async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated
         passengers=request.passengers, fare_terms_acknowledged=request.fare_terms_acknowledged, selling_price_per_adult=None,
     )
     # Children or infants: always a request (owner, 12 Dec 2026); the seats are confirmed by staff, nothing is held or paid here.
-    test = await _is_test_group(request.ticket_id)  # travelian#432: the test group is always held, and paid by bank transfer only
+    vendor = await _group_vendor(request.ticket_id)
+    test = vendor == TEST_PROVIDER  # travelian#432: the test group is always held, and paid by bank transfer only
     if test and request.payment_method != "bank_transfer":
         raise PublicError(409, "This test flight is paid by bank transfer only. Choose bank transfer.", "method_unavailable")
-    live = (settings.public_group_booking_enabled or test) and not (request.children or request.infants)
+    live = (settings.public_group_booking_enabled or test) and not (request.children or request.infants) and vendor not in REQUEST_ONLY_GROUP_VENDORS
     if live and request.payment_method == "jazzcash" and not (await payment_methods()).jazzcash:
         raise PublicError(409, "JazzCash isn't available yet. Choose card or bank transfer.", "method_unavailable")
     if live and request.payment_method == "bank_transfer" and not (await payment_methods()).bank_transfer:
