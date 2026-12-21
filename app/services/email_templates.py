@@ -293,9 +293,10 @@ def _layout(*, reference: str, status: str, tone: str, preheader: str, body: str
     strip_bg, strip_ink = TONES[tone]
     footer_note = {"customer": "You're receiving this because you booked with Travelian. Please quote your booking reference in every message.",
                    "agency": "You're receiving this because you registered a Travel Partner account with Travelian.",
+                   "team": "You're receiving this because Travelian created a team account for you.",
                    }.get(audience, "Internal notification for Travelian staff. Don't forward it to customers.")
     socials = " &nbsp;·&nbsp; ".join(f'<a href="{_e(url)}" style="color:{BLUE};text-decoration:none;">{_e(name)}</a>' for name, url in SOCIAL)
-    reference_cell = "" if audience == "agency" else (
+    reference_cell = "" if audience in ("agency", "team") else (
         f'<td style="vertical-align:middle;text-align:right;font-family:{FONT};">'
         f'<span style="display:block;font-size:11px;color:{MUTED};">Booking ref</span>'
         f'<span style="display:block;font-family:{MONO};font-size:16px;font-weight:700;color:{NAVY};">{_e(reference)}</span></td>')
@@ -354,7 +355,8 @@ def _text(status: str, lines: list[str], *, audience: str = "customer", referenc
     footer = [
         "", "--", "Travelian", f"Call {contact().phone}" + (f" · WhatsApp {_whatsapp(reference)}" if reference else f" or WhatsApp {contact().whatsapp}"), f"{contact().email} · www.travelian.pk", ADDRESS,
         {"customer": "Please quote your booking reference in every message.",
-         "agency": "You're receiving this because you registered a Travel Partner account with Travelian."}.get(audience, "Internal notification for Travelian staff."),
+         "agency": "You're receiving this because you registered a Travel Partner account with Travelian.",
+         "team": "You're receiving this because Travelian created a team account for you."}.get(audience, "Internal notification for Travelian staff."),
     ]
     return "\n".join([status.upper(), "", *lines, *footer]) + "\n"
 
@@ -818,6 +820,31 @@ def agency_welcome(contact_name: str | None, agency_name: str, sign_in_email: st
     return Email("Welcome to Travelian: your agency account is approved",
                  _layout(reference="", status=status, tone="done", preheader=preheader, body=body, audience="agency"),
                  _text(status, lines, audience="agency"), preheader)
+
+
+def staff_welcome(name: str | None, role_label: str, sign_in_email: str, *, temporary: bool = False, password: str | None = None) -> Email:
+    """travelian#426: a Super Admin created a Travelian team sign-in. The sign-in link is the admin address.
+    `password` is the temporary password, only when the Super Admin chose to include it."""
+    admin = settings.admin_site_url.rstrip("/") or _site()
+    url = f"{admin}/signin"
+    greeting = f"Hello {name}," if name else "Hello,"
+    status = "Team account created"
+    preheader = f"Your Travelian team account ({role_label}) is ready."
+    access = f"A Travelian team account has been created for you with the role {role_label}."
+    how = f"Sign in with {sign_in_email} and the password you chose."
+    if password:
+        how = (f"Sign in with {sign_in_email} and this temporary password: {password} . You will be asked to update it."
+               f" It stops working after {temporary_passwords.DAYS} days if not updated.")
+    elif temporary:
+        how = (f"Sign in with {sign_in_email} and the temporary password your Super Admin gives you. You will be asked to update it."
+               f" It stops working after {temporary_passwords.DAYS} days if not updated.")
+    setup = "You will also be asked to set up an authenticator app on your phone."
+    body = (_heading("Your Travelian team account")
+            + _p(_e(greeting)) + _p(_e(access)) + _button("Sign in to Travelian", url)
+            + _p(_e(how), size=14) + _p(_e(setup), size=14) + _p("Welcome aboard,<br>Team Travelian"))
+    lines = [greeting, "", access, "", f"Sign in: {url}", how, setup, "", "Welcome aboard,", "Team Travelian"]
+    return Email("Your Travelian team account", _layout(reference="", status=status, tone="done", preheader=preheader, body=body, audience="team"),
+                 _text(status, lines, audience="team"), preheader)
 
 
 # ---------- staff templates ----------

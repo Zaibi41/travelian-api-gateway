@@ -1,12 +1,13 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.core.agency_security import require_local_admin
 from app.core.authentication import AuthenticatedUser
 from app.db import admin_users as store
+from app.services import staff_logins
 from app.schemas.admin_users import (
     AdminOverview,
     PasswordReset,
@@ -14,6 +15,10 @@ from app.schemas.admin_users import (
     RoleAccess,
     RoleAccessChange,
     RoleRecord,
+    StaffLoginAction,
+    StaffLoginIssued,
+    StaffLoginRequest,
+    StaffSignInDetailsSent,
     UserAdminEvent,
     UserRecord,
     UserRoleChange,
@@ -68,6 +73,30 @@ async def invite_user(body: UserInvite, user: Admin):
     """Add user: a verified account with this email gets the role; anyone else gets a Cognito invite email with a
     temporary password and is listed straight away. Agency roles need agency_id. Audited."""
     return await run_in_threadpool(store.invite, user, str(body.email), body.name, body.role, body.agency_id, body.reason)
+
+
+@router.post("/staff-logins", response_model=StaffLoginIssued, status_code=201,
+             responses={403: {}, 409: {"description": "More than one account uses the email."}, 503: {}})
+async def create_staff_login(body: StaffLoginRequest, response: Response, user: Admin):
+    """Super Admin only: add an Admin or Staff user with a temporary password (returned this once, never stored), the
+    sign-in link and username emailed. Someone who already has an account just gets the role."""
+    response.headers["Cache-Control"] = "no-store"
+    return await run_in_threadpool(staff_logins.create, user, str(body.email), body.name, body.phone, body.role,
+                                   body.include_password_in_email, body.reason)
+
+
+@router.post("/users/{user_id}/staff-login/reset-password", response_model=StaffLoginIssued,
+             responses={403: {}, 404: {}, 409: {}, 503: {}})
+async def reset_staff_password(user_id: UUID, body: StaffLoginAction, response: Response, user: Admin):
+    """Super Admin only, Admin and Staff users: a new temporary password, returned this once. Emailed only when
+    include_password_in_email is set."""
+    response.headers["Cache-Control"] = "no-store"
+    return await run_in_threadpool(staff_logins.reset, user, str(user_id), body.include_password_in_email)
+
+
+@router.post("/users/{user_id}/staff-login/send-details", response_model=StaffSignInDetailsSent, responses={403: {}, 404: {}, 409: {}})
+async def send_staff_sign_in_details(user_id: UUID, user: Admin):
+    return await run_in_threadpool(staff_logins.send_details, user, str(user_id))
 
 
 @router.post("/users/{user_id}/reset-password", response_model=UserRecord)

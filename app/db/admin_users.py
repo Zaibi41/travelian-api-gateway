@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.core import cognito_admin
+from app.db import temporary_passwords
 from app.core.modules import EDITABLE_ROLES, MODULE_LABELS, MODULES
 from app.db.agencies import transaction
 from app.db.finance import Actor, audit
@@ -32,15 +33,38 @@ PROTECTED_ROLE_IDS = (3, 5)
 AGENCY_ROLE_IDS = (2, 6)
 
 
+#: Admin and Staff: signed in yet (null when unknown) and a staff-issued temporary password still to be replaced.
+_SIGN_IN = ", CASE WHEN u.profile_synced_at IS DISTINCT FROM u.created_at THEN u.profile_synced_at END AS seen_at, u.profile_synced_at IS NOT NULL AND u.profile_synced_at = u.created_at AS unknown"
+
+
+_USER_SIGN_IN = _USER.replace(" FROM users u", _SIGN_IN + " FROM users u", 1)
+
+
+def _records(connection, rows) -> list[UserRecord]:
+    """UserRecords, with the sign-in facts of Admin and Staff users (travelian#426)."""
+    rows = [dict(row) for row in rows]
+    temporary = temporary_passwords.states(connection, [r["user_id"] for r in rows if r["role"] in ("admin", "staff")])
+    records = []
+    for row in rows:
+        seen, unknown = row.pop("seen_at", None), row.pop("unknown", None)
+        if row["role"] in ("admin", "staff"):
+            state = temporary.get(row["user_id"], temporary_passwords.State())
+            row["signed_in"] = True if seen else None if unknown else False
+            row["temporary_password"] = ("expired" if state.expired else "open") if state.must_change else None
+            row["temporary_password_expires_at"] = state.expires_at
+        records.append(UserRecord.model_validate(row))
+    return records
+
+
 def detail(connection, user_id):
     row = (
-        connection.execute(text(_USER + " WHERE u.id=:id"), {"id": str(user_id)})
+        connection.execute(text(_USER_SIGN_IN + " WHERE u.id=:id"), {"id": str(user_id)})
         .mappings()
         .one_or_none()
     )
     if row is None:
         raise HTTPException(404, "User not found.")
-    return UserRecord.model_validate(dict(row))
+    return _records(connection, [row])[0]
 
 
 def get_user(user_id):
@@ -64,18 +88,16 @@ def list_users(limit, offset, role_id=None, active=None, audience=None, q=None):
         params["active"] = active
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     with transaction() as connection:
-        return [
-            UserRecord.model_validate(dict(row))
-            for row in connection.execute(
+        return _records(connection,
+            connection.execute(
                 text(
-                    _USER
+                    _USER_SIGN_IN
                     + where
                     + " ORDER BY u.active DESC, lower(COALESCE(u.display_name, u.email, '')) = '', lower(COALESCE(u.display_name, u.email, '')), u.created_at, u.id"
                     + " LIMIT :limit OFFSET :offset"
                 ),
                 params,
-            ).mappings()
-        ]
+            ).mappings().all())
 
 
 def roles():
@@ -360,6 +382,8 @@ def invite(identity, email: str, name: str, role: str, agency_id: str | None, re
         actor = ensure_user(connection, identity)
         _require_administrator(actor)
         _require_reach(actor, role_id)
+        if role_id in STAFF_ROLE_IDS and actor.role != "super_admin":
+            raise HTTPException(403, "Only a Super Admin can add Travelian staff.")
         if role_id in AGENCY_ROLE_IDS:
             if not agency_id:
                 raise HTTPException(422, "Choose the agency for an agency role.")
