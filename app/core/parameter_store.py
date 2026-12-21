@@ -21,6 +21,7 @@ PARAMETER_SETTINGS = {
     "fsd_ameer_e_millat_base_url": "group-ticketing/fsd-ameer-e-millat/base-url",
     "fsd_ameer_e_millat_email": "group-ticketing/fsd-ameer-e-millat/email",
     "fsd_ameer_e_millat_password": "group-ticketing/fsd-ameer-e-millat/password",
+    "fsd_ameer_e_millat_token": "group-ticketing/fsd-ameer-e-millat/token",
     # Payments (D): rotated in Parameter Store without a code change; restart the service to pick them up.
     "payfast_merchant_id": "payments/payfast/merchant-id",
     "payfast_secured_key": "payments/payfast/secured-key",
