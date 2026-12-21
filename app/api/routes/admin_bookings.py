@@ -259,9 +259,9 @@ async def itinerary_pdf(viewer: Viewer, booking_id: Annotated[str, Path(max_leng
                         fare: Annotated[bool, Query(description="false: print without fare (no fare column, no Total / Paid / Due), issue #18.")] = True):
     """The booking's itinerary / e-ticket as a PDF (Flights and Group Ticketing; app/services/itinerary_pdf.py): status
     banner, Booked by / Contact (Travelian), travelers with fare, Total, Paid and Due (selling price), every flight
-    outbound then return. Never a supplier name, group id, cost or profit; full passport numbers. A group booking prints
+    outbound then return. Never a supplier name, group id, cost or profit; passport numbers masked (travelian#422). A group booking prints
     only once Ticketed, with the airline's final PNR (409 before).
-    format=png: the finished PDF rendered at about 150 DPI, pages stacked into one image (same rules)."""
+    format=png: the same design as one image, laid out narrower so it reads on a phone (same rules)."""
     bookings = await run_in_threadpool(_read_bookings, None, True)
     booking = service.find_booking(bookings, booking_id)
     if booking is None or not service.visible_to(booking, viewer.visibility):
@@ -278,12 +278,11 @@ async def itinerary_pdf(viewer: Viewer, booking_id: Annotated[str, Path(max_leng
             raise HTTPException(409, ITINERARY_NOT_YET)
         pnr = booking.final_pnr
     document = itinerary_pdf_service.document_for(booking, people, pnr=pnr, show_fare=fare)
-    content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
+    content = await run_in_threadpool(itinerary_pdf_service.render_png if format == "png" else itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     suffix = "" if fare else "-no-fare"
     media, filename = "application/pdf", f"{safe}{suffix}.pdf"
     if format == "png":
-        content = await run_in_threadpool(itinerary_pdf_service.to_png, content)
         media, filename = "image/png", f"{safe}-itinerary{suffix}.png"
     return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"',
                                                                      "Cache-Control": "no-store"})

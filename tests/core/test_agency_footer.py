@@ -111,8 +111,38 @@ def test_the_staff_itinerary_keeps_travelians_footer(monkeypatch):
 
     answer = get(monkeypatch, "TRV-41", who=people(traveler(0, "Ali")))
     assert answer.status_code == 200
+    everything = text_of(answer.content)
+    assert all(part in everything for part in TRAVELIAN_LINE)          # header: phone, email, website
     footer = footer_of(answer.content)
-    assert all(part in footer for part in TRAVELIAN_LINE)
+    assert "Travelian · +92 324 4440014 · info@travelian.pk · 904-J2, Johar Town, Lahore" in " ".join(footer.split())
+
+
+def agency_outputs(monkeypatch, contact):
+    """Every itinerary and invoice an agency can download, as text."""
+    api = client(monkeypatch, contact)
+    for path in ("itinerary.pdf", "itinerary.pdf?fare=false", "invoice.pdf"):
+        content = api.get("/v1/agency/bookings/B1/" + path).content
+        with pymupdf.open(stream=content, filetype="pdf") as pdf:
+            yield path, text_of(content) + " ".join(str(value) for value in pdf.metadata.values()), sum(len(page.get_images()) for page in pdf)
+
+
+@pytest.mark.parametrize("contact", [FULL, []])
+def test_no_agency_download_carries_travelians_brand_or_a_supplier_name(monkeypatch, contact):
+    """travelian#422: no logo of Travelian's (no picture at all without an agency logo), no name, phone, email, website or
+    address, and no supplier, in the text or the file's own metadata."""
+    for path, everything, images in agency_outputs(monkeypatch, contact):
+        assert "Sky Travels" in everything, path
+        assert images == 0, path
+        lowered = everything.lower()
+        for word in ("travelian", "324 4440014", "johar town", "904-j2", "southair", "sooperfare", "airsialapi", "supplier"):
+            assert word not in lowered.replace("supplier rules", ""), (path, word)
+
+
+def test_the_agency_png_is_drawn_from_the_same_agency_document(monkeypatch):
+    seen = []
+    monkeypatch.setattr(base, "render_png", lambda document, now: seen.append(document) or b"png")
+    assert client(monkeypatch, FULL).get("/v1/agency/bookings/B1/itinerary.pdf?format=png").content == b"png"
+    assert seen[0].agency_contact == FULL and seen[0].agency_name == "Sky Travels" and seen[0].logo is None
 
 
 @pytest.mark.parametrize("value", ["https://sky.example.pk", "http://sky.example.pk/about?x=1", "HTTPS://Sky.Example", ""])

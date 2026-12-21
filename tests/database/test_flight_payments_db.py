@@ -533,3 +533,15 @@ def test_staff_rehold_of_an_expired_booking_at_an_accepted_new_price(website_hol
     assert tuple(row) == ("NEWPNR", "held", TOTAL + 5_000, booking_payments.payment_status(TOTAL, TOTAL + 5_000))
     sellings = connection.scalars(sa.text("SELECT selling_minor FROM booking_travelers WHERE booking_id = :b"), {"b": booking_id}).all()
     assert sum(s or 0 for s in sellings) in (0, TOTAL + 5_000)
+
+
+def test_the_staff_email_reads_the_provider_flight_and_who_booked_from_the_booking(website_hold):
+    """travelian#422: the staff alert's Route, Flight, Booked by, Provider and Total fare."""
+    from app.services import notifications
+
+    connection, reference = website_hold
+    connection.execute(sa.text("UPDATE bookings SET itinerary = CAST(:i AS jsonb) WHERE reference = :r"), {"r": reference, "i":
+        '[{"origin": "LHE", "destination": "JED", "flight_number": "PK759", "departure_local": "2026-12-15T18:00"}]'})
+    facts = notifications._staff_facts(reference)
+    assert facts["provider"] == "Southair" and facts["booked_by"] == "Customer (website)" and facts["fare"] == "Rs 467"
+    assert (facts["route"], facts["flight"], facts["travel_date"]) == ("LHE → JED", "PK759", "Tue, 15 Dec 2026")

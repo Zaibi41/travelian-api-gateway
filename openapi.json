@@ -31737,7 +31737,7 @@
     },
     "/v1/admin/bookings/{booking_id}/itinerary.pdf": {
       "get": {
-        "description": "The booking's itinerary / e-ticket as a PDF (Flights and Group Ticketing; app/services/itinerary_pdf.py): status\nbanner, Booked by / Contact (Travelian), travelers with fare, Total, Paid and Due (selling price), every flight\noutbound then return. Never a supplier name, group id, cost or profit; full passport numbers. A group booking prints\nonly once Ticketed, with the airline's final PNR (409 before).\nformat=png: the finished PDF rendered at about 150 DPI, pages stacked into one image (same rules).",
+        "description": "The booking's itinerary / e-ticket as a PDF (Flights and Group Ticketing; app/services/itinerary_pdf.py): status\nbanner, Booked by / Contact (Travelian), travelers with fare, Total, Paid and Due (selling price), every flight\noutbound then return. Never a supplier name, group id, cost or profit; passport numbers masked (travelian#422). A group booking prints\nonly once Ticketed, with the airline's final PNR (409 before).\nformat=png: the same design as one image, laid out narrower so it reads on a phone (same rules).",
         "operationId": "itinerary_pdf_v1_admin_bookings__booking_id__itinerary_pdf_get",
         "parameters": [
           {
@@ -47095,7 +47095,7 @@
     },
     "/v1/agency/bookings/{booking_id}/itinerary.pdf": {
       "get": {
-        "description": "The booking's itinerary / e-ticket, printed with the agency's own logo (Travelian's when none is set). Same document and\nrules as the admin one: never a supplier name, cost or profit.",
+        "description": "The booking's itinerary / e-ticket with the agency's own logo, name and filled-in contact details, never Travelian's\n(travelian#422). Same content rules as the admin one: never a supplier name, cost or profit.",
         "operationId": "agency_itinerary_v1_agency_bookings__booking_id__itinerary_pdf_get",
         "parameters": [
           {
@@ -50564,6 +50564,61 @@
         ]
       }
     },
+    "/v1/public/booking-links/{token}/itinerary.pdf": {
+      "get": {
+        "description": "The \"Download itinerary\" link of a customer email: the same signed link as \"View booking\", and it expires with it.",
+        "operationId": "itinerary_by_link_v1_public_booking_links__token__itinerary_pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 8,
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not a flight or group booking, or the link has expired."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          },
+          "503": {
+            "description": "Booking details are not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Itinerary By Link",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
     "/v1/public/bookings/lookup": {
       "post": {
         "description": "Find a booking without logging in: reference + the email or phone used to book. Read-only (D37).",
@@ -50879,7 +50934,7 @@
     },
     "/v1/public/bookings/{reference}/itinerary.pdf": {
       "get": {
-        "description": "The guest's flight or group booking as the admin's itinerary PDF (app/services/itinerary_pdf.py), with the selling\nprice only. The airline PNR and ticket numbers only once issued (group: the final PNR once ticketed), as on the\nbooking page; never a supplier name, cost or supplier PNR.",
+        "description": "The guest's flight or group booking as the itinerary PDF (their private token).",
         "operationId": "itinerary_v1_public_bookings__reference__itinerary_pdf_get",
         "parameters": [
           {
@@ -50911,7 +50966,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Not a flight or group booking."
+            "description": "Not a flight or group booking, or the link has expired."
           },
           "422": {
             "content": {
@@ -50922,6 +50977,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
           },
           "503": {
             "description": "Booking details are not available."

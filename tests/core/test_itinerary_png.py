@@ -1,5 +1,5 @@
 """GET /v1/admin/bookings/{id}/itinerary.pdf?format=png: the finished itinerary PDF as one PNG (PyMuPDF, about 150 DPI,
-white background, pages stacked). Same permissions, 403/404 and full passport numbers as the PDF."""
+white background). The same design and rules as the PDF, on a narrower page so it reads on a phone (travelian#422)."""
 
 import io
 
@@ -29,7 +29,7 @@ def image_of(content: bytes) -> Image.Image:
     return image
 
 
-def test_png_for_hold_paid_and_issued_is_a_valid_a4_image_named_after_the_booking(monkeypatch):
+def test_png_for_hold_paid_and_issued_is_a_phone_readable_image_named_after_the_booking(monkeypatch):
     cases = {"TRV-41": people(traveler(0, "Ali")),
              "TRV-45": GROUP_TICKETS(),
              "TRV-43": people(traveler(0, "Ali", ticket="2147483647001"), traveler(1, "Sana", ticket="2147483647002"), paid=17_600_000)}
@@ -41,7 +41,8 @@ def test_png_for_hold_paid_and_issued_is_a_valid_a4_image_named_after_the_bookin
         assert response.content.startswith(PNG_SIGNATURE)
         image = image_of(response.content)
         assert image.format == "PNG" and image.mode == "RGB"  # no alpha channel: a white background
-        assert abs(image.width - A4_PX[0]) <= 2 and abs(image.height - A4_PX[1]) <= 2
+        assert abs(image.width - 1240) <= 4 and image.height > image.width           # one tall image
+        assert image.getpixel((5, image.height - 5)) == (255, 255, 255)
         assert len(image.getcolors(maxcolors=1_000_000) or []) > 10  # drawn, not blank
 
 
