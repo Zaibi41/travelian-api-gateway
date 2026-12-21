@@ -19472,7 +19472,7 @@
             "type": "string"
           },
           "whatsapp_text": {
-            "description": "Plain text for a WhatsApp message, with the page link and the PDF link.",
+            "description": "Plain text for a WhatsApp message: the quotation lines, no link, ending with the sender's name.",
             "title": "Whatsapp Text",
             "type": "string"
           },
@@ -24564,6 +24564,175 @@
         "title": "StaffInvite",
         "type": "object"
       },
+      "StaffLoginAction": {
+        "additionalProperties": false,
+        "properties": {
+          "include_password_in_email": {
+            "default": false,
+            "title": "Include Password In Email",
+            "type": "boolean"
+          }
+        },
+        "title": "StaffLoginAction",
+        "type": "object"
+      },
+      "StaffLoginIssued": {
+        "properties": {
+          "email_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Error"
+          },
+          "email_sent": {
+            "title": "Email Sent",
+            "type": "boolean"
+          },
+          "existing_account": {
+            "default": false,
+            "title": "Existing Account",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "sign_in_url": {
+            "title": "Sign In Url",
+            "type": "string"
+          },
+          "temporary_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temporary Password"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "temporary_password",
+          "expires_at",
+          "sign_in_url",
+          "email_sent",
+          "email_error"
+        ],
+        "title": "StaffLoginIssued",
+        "type": "object"
+      },
+      "StaffLoginRequest": {
+        "additionalProperties": false,
+        "description": "Add a Travelian staff member with a temporary password (travelian#426). Only a Super Admin may.",
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "include_password_in_email": {
+            "default": false,
+            "title": "Include Password In Email",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "pattern": "^\\+[1-9][0-9]{7,14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "staff"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "role"
+        ],
+        "title": "StaffLoginRequest",
+        "type": "object"
+      },
+      "StaffSignInDetailsSent": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "error"
+        ],
+        "title": "StaffSignInDetailsSent",
+        "type": "object"
+      },
       "StaffStatus": {
         "additionalProperties": false,
         "properties": {
@@ -27208,6 +27377,44 @@
           "role_id": {
             "title": "Role Id",
             "type": "integer"
+          },
+          "signed_in": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed In"
+          },
+          "temporary_password": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temporary Password"
+          },
+          "temporary_password_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temporary Password Expires At"
           },
           "user_id": {
             "title": "User Id",
@@ -40453,6 +40660,62 @@
         ]
       }
     },
+    "/v1/admin/staff-logins": {
+      "post": {
+        "description": "Super Admin only: add an Admin or Staff user with a temporary password (returned this once, never stored), the\nsign-in link and username emailed. Someone who already has an account just gets the role.",
+        "operationId": "create_staff_login_v1_admin_staff_logins_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffLoginIssued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "More than one account uses the email."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Staff Login",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
     "/v1/admin/suppliers": {
       "get": {
         "description": "Every supplier and payment gateway in the gateway, by product and priority, with its last answer.",
@@ -46295,6 +46558,134 @@
           }
         ],
         "summary": "Change Role",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}/staff-login/reset-password": {
+      "post": {
+        "description": "Super Admin only, Admin and Staff users: a new temporary password, returned this once. Emailed only when\ninclude_password_in_email is set.",
+        "operationId": "reset_staff_password_v1_admin_users__user_id__staff_login_reset_password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffLoginAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffLoginIssued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Staff Password",
+        "tags": [
+          "user administration"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}/staff-login/send-details": {
+      "post": {
+        "operationId": "send_staff_sign_in_details_v1_admin_users__user_id__staff_login_send_details_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffSignInDetailsSent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Staff Sign In Details",
         "tags": [
           "user administration"
         ]

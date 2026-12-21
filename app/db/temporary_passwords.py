@@ -34,3 +34,14 @@ def state(connection, user_id: str) -> State:
     if row is None or row[0] != ISSUED:
         return State()
     return State(True, row[1] + timedelta(days=DAYS))
+
+
+def states(connection, user_ids: list[str]) -> dict[str, State]:
+    """The same answer for many people in one query (the Users list)."""
+    if not user_ids:
+        return {}
+    rows = connection.execute(text(
+        "SELECT DISTINCT ON (entity_id) entity_id, action, at FROM finance_audit_log WHERE entity_type = 'user'"
+        " AND entity_id = ANY(:ids) AND action IN (:issued, :updated) ORDER BY entity_id, id DESC"),
+        {"ids": list(user_ids), "issued": ISSUED, "updated": UPDATED}).all()
+    return {row[0]: State(True, row[2] + timedelta(days=DAYS)) for row in rows if row[1] == ISSUED}

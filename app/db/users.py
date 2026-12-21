@@ -37,7 +37,7 @@ def ensure_user(connection, identity):
     profile = UserProfile.model_validate(dict(row))
     if not profile.active:
         raise HTTPException(403, "User account is inactive.")
-    if profile.role in ("agency_owner", "agency_staff") and temporary_passwords.state(connection, profile.id).expired:
+    if profile.role in ("agency_owner", "agency_staff", "admin", "staff") and temporary_passwords.state(connection, profile.id).expired:
         raise HTTPException(403, temporary_passwords.EXPIRED_MESSAGE)
     return profile
 

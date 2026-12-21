@@ -78,14 +78,14 @@ def test_an_existing_verified_account_gets_the_role_without_a_new_invite(invites
     assert created == []
 
 
-def test_admins_cannot_create_super_admins_or_admins(invites):
+def test_admins_cannot_create_any_travelian_staff(invites):
     http, connection, created = invites
     admin, _ = person(connection, "inv-admin", 5)
     app.dependency_overrides[require_authenticated_user] = lambda: admin
-    for role in ("super_admin", "admin"):
+    # travelian#426: only a Super Admin adds Travelian staff (Super Admin, Admin or Staff).
+    for role in ("super_admin", "admin", "staff"):
         assert invite(http, email=f"{role}@t.pk", role=role).status_code == 403
-    assert invite(http, email="ok@t.pk", role="staff").status_code == 201
-    assert created == [("ok@t.pk", "Sana Khan")]
+    assert created == []
 
 
 def test_without_the_aws_permission_nothing_is_saved(invites, monkeypatch):

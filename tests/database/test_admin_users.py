@@ -215,16 +215,28 @@ def test_admin_cannot_touch_super_admin_or_admin_accounts(administration):
     assert client.patch(f"/v1/admin/users/{customer_id}/role", json={**change, "role_id": 5}).status_code == 403
     assert client.patch(f"/v1/admin/users/{admin_id}/status", json={**change, "active": False}).status_code == 403
     assert client.patch(f"/v1/admin/users/{other_admin}/status", json={**change, "active": False}).status_code == 403
-    response = client.patch(f"/v1/admin/users/{customer_id}/role", json={**change, "role_id": 4})
-    assert response.status_code == 200 and response.json()["role"] == "staff"
+    # travelian#426: Staff is Travelian staff too. An Admin can't give the role or change, disable or reset anyone who has it.
+    assert client.patch(f"/v1/admin/users/{customer_id}/role", json={**change, "role_id": 4}).status_code == 403
+    assert client.patch(f"/v1/admin/users/{staff_user}/status", json={**change, "active": False}).status_code == 403
+    assert client.patch(f"/v1/admin/users/{staff_user}/role", json={**change, "role_id": 1}).status_code == 403
+    assert client.post(f"/v1/admin/users/{staff_user}/reset-password", json={"reason": "x"}).status_code == 403
+    assert client.post(f"/v1/admin/users/{staff_user}/staff-login/reset-password", json={}).status_code == 403
+    assert client.post(f"/v1/admin/users/{staff_user}/staff-login/send-details").status_code == 403
+    assert client.post("/v1/admin/staff-logins", json={"email": "n@t.pk", "name": "N", "role": "staff"}).status_code == 403
+    assert client.post("/v1/admin/users/invite", json={"email": "n@t.pk", "name": "N", "role": "staff", "reason": "x"}).status_code == 403
+    # Customers and agency users stay within an Admin's reach.
+    assert client.patch(f"/v1/admin/users/{customer_id}/status", json={**change, "active": False}).status_code == 200
+    # Super Admin still can.
+    app.dependency_overrides[require_authenticated_user] = lambda: AuthenticatedUser(
+        issuer="https://test.invalid", subject="synthetic-admin", client_id="testclient")
     assert client.patch(f"/v1/admin/users/{staff_user}/status", json={**change, "active": False}).status_code == 200
+    app.dependency_overrides[require_authenticated_user] = lambda: admin_identity
     # Agency roles need an approved agency (they are added inside their agency).
     assert client.patch(f"/v1/admin/users/{customer_id}/role",
-                        json={"expected_revision": 2, "reason": "Agency", "role_id": 6}).status_code == 409
+                        json={"expected_revision": 3, "reason": "Agency", "role_id": 6}).status_code == 409
     audit = connection.execute(text(
         "SELECT action, entity_id, before, after, reason FROM finance_audit_log WHERE entity_type='user' ORDER BY id")).mappings().all()
-    assert [(row["action"], row["entity_id"]) for row in audit] == [("user_role_changed", customer_id), ("user_disabled", staff_user)]
-    assert audit[0]["before"]["role"] == "customer" and audit[0]["after"]["role"] == "staff"
+    assert [(row["action"], row["entity_id"]) for row in audit] == [("user_disabled", customer_id), ("user_disabled", staff_user)]
     assert audit[0]["reason"] == "Promotion"
 
 

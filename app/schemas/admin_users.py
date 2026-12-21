@@ -19,6 +19,11 @@ class UserRecord(BaseModel):
     #: From the user's own Cognito ID token at sign-in; empty until they sign in once after migration 0042.
     email: str | None = None
     display_name: str | None = None
+    #: Admin and Staff only (travelian#426): whether they have signed in (null when unknown), and a staff-issued
+    #: temporary password not replaced yet.
+    signed_in: bool | None = None
+    temporary_password: Literal["open", "expired"] | None = None
+    temporary_password_expires_at: datetime | None = None
 
 
 class AdminChange(BaseModel):
@@ -133,3 +138,45 @@ class UserInvite(BaseModel):
         if not value or any(unicodedata.category(c).startswith("C") for c in value):
             raise ValueError("Use plain text.")
         return value
+
+
+class StaffLoginRequest(BaseModel):
+    """Add a Travelian staff member with a temporary password (travelian#426). Only a Super Admin may."""
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr = Field(max_length=254)
+    name: str = Field(min_length=1, max_length=200)
+    #: International format, e.g. +923001234567. Kept in the audit entry only (a user has no phone column yet).
+    phone: str | None = Field(None, pattern=r"^\+[1-9][0-9]{7,14}$")
+    role: Literal["admin", "staff"]
+    include_password_in_email: bool = False
+    reason: str | None = Field(None, max_length=1000)
+
+    @field_validator("name")
+    @classmethod
+    def plain_name(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value or any(unicodedata.category(c).startswith("C") for c in value):
+            raise ValueError("Use plain text.")
+        return value
+
+
+class StaffLoginAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    include_password_in_email: bool = False
+
+
+class StaffLoginIssued(BaseModel):
+    user_id: str
+    username: str
+    #: Shown once: not stored, can't be read again. Null when the person already had an account and only got the role.
+    temporary_password: str | None
+    expires_at: datetime | None
+    sign_in_url: str
+    email_sent: bool
+    email_error: str | None
+    existing_account: bool = False
+
+
+class StaffSignInDetailsSent(BaseModel):
+    sent: bool
+    error: str | None
