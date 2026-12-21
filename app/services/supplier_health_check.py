@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from starlette.concurrency import run_in_threadpool
 
+from app.core.test_provider import TEST_PROVIDER
 from app.core.config import settings
 from app.db import suppliers as store
 from app.services import group_ticketing, jobs, suppliers
@@ -39,7 +40,7 @@ async def run_once(now: datetime | None = None) -> str:
     stored = await suppliers.current()
     health = await run_in_threadpool(store.health)
     vendors = [(name, call) for name, call in group_ticketing.get_group_inventory_vendors()
-               if stored.get(name, {}).get("enabled", True) and _due(health.get(name), now)]
+               if name != TEST_PROVIDER and stored.get(name, {}).get("enabled", True) and _due(health.get(name), now)]
     if not vendors:
         return "Nothing to check"
     _, _, outcomes = await gather_vendor_calls(vendors, allow_empty_result=True)

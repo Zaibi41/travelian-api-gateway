@@ -3,19 +3,25 @@
 The fare name is the scenario, so staff see which fare does what:
 TEST Success, TEST Price change, TEST Hold expires, TEST Issue fails, TEST Issue unknown.
 Cancel and refund: any held test booking. Payment pending: a held booking that isn't paid yet.
+
+travelian#432: every test fare costs Rs 20 per passenger (each type), in all, whatever the trip. A round trip shares it
+between its two directions and a multi-city trip between its legs (the first leg takes the remainder), so a traveler's
+total stays Rs 20. Nobody adds a margin or a pricing rule to it (app.services.live_flights.sell, exact).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from app.services.baggage import Baggage
 
 SUCCESS, PRICE_CHANGE, HOLD_EXPIRES, ISSUE_FAILS, ISSUE_UNKNOWN = (
     "TEST Success", "TEST Price change", "TEST Hold expires", "TEST Issue fails", "TEST Issue unknown")
-#: Added to each traveler's price when a "TEST Price change" fare is checked again.
-PRICE_STEP_MINOR = 100_000
+#: The whole price of a test trip per passenger (Rs 20), whatever the passenger type.
+TRIP_MINOR = 2_000
+#: Added to each traveler's price when a "TEST Price change" fare is checked again (Rs 10).
+PRICE_STEP_MINOR = 1_000
 HOLD_MINUTES = 24 * 60
 SHORT_HOLD_MINUTES = 5
 
@@ -52,18 +58,25 @@ class Flight:
 
 
 _OFFERS = (
-    ("PF", "AirSial", "PF901", "07:00", (), (Fare(SUCCESS, 1_000_000, Baggage(hand_kg=7, checked_kg=20), "Meal included"),
-                                              Fare(PRICE_CHANGE, 1_100_000, Baggage(hand_kg=7, checked_kg=30), None))),
-    ("9P", "Fly Jinnah", "9P902", "11:30", ("DXB",), (Fare(HOLD_EXPIRES, 1_200_000, Baggage(), None),
-                                                      Fare(SUCCESS, 1_350_000, Baggage(hand_kg=10, checked_kg=25), None))),
-    ("PK", "PIA", "PK903", "16:45", ("KHI", "DOH"), (Fare(ISSUE_FAILS, 1_400_000, Baggage(hand_kg=7, checked_kg=20), None),
-                                                      Fare(ISSUE_UNKNOWN, 1_500_000, Baggage(hand_kg=7, pieces=2, piece_kg=23), None))),
+    ("PF", "AirSial", "PF901", "07:00", (), (Fare(SUCCESS, TRIP_MINOR, Baggage(hand_kg=7, checked_kg=20), "Meal included"),
+                                              Fare(PRICE_CHANGE, TRIP_MINOR, Baggage(hand_kg=7, checked_kg=30), None))),
+    ("9P", "Fly Jinnah", "9P902", "11:30", ("DXB",), (Fare(HOLD_EXPIRES, TRIP_MINOR, Baggage(), None),
+                                                      Fare(SUCCESS, TRIP_MINOR, Baggage(hand_kg=10, checked_kg=25), None))),
+    ("PK", "PIA", "PK903", "16:45", ("KHI", "DOH"), (Fare(ISSUE_FAILS, TRIP_MINOR, Baggage(hand_kg=7, checked_kg=20), None),
+                                                      Fare(ISSUE_UNKNOWN, TRIP_MINOR, Baggage(hand_kg=7, pieces=2, piece_kg=23), None))),
 )
 
 
-def flights(origin: str, destination: str, day: date) -> list[Flight]:
+def share(parts: int, part: int = 0) -> int:
+    """This leg's part of the Rs 20 of a trip of `parts` legs or directions: equal parts, the first one takes the remainder."""
+    return TRIP_MINOR // parts + (TRIP_MINOR % parts if part == 0 else 0)
+
+
+def flights(origin: str, destination: str, day: date, parts: int = 1, part: int = 0) -> list[Flight]:
+    """The three test flights of one direction or leg; `parts` and `part`: which part of the Rs 20 trip price it carries."""
     out = []
     for code, airline, number, time, stops, fares in _OFFERS:
+        fares = tuple(replace(fare, adult_minor=share(parts, part)) for fare in fares)
         stop_cities = tuple(city for city in stops if city not in (origin, destination))
         points = [origin, *stop_cities, destination]
         leaves = datetime.combine(day, datetime.strptime(time, "%H:%M").time())
@@ -81,5 +94,5 @@ def flights(origin: str, destination: str, day: date) -> list[Flight]:
 
 
 def cost_each(adult_minor: int) -> dict[str, int]:
-    """The test "supplier" price per traveler type: a child 75% of the adult, an infant 10%."""
-    return {"ADT": adult_minor, "CHD": adult_minor * 3 // 4, "INF": adult_minor // 10}
+    """The test "supplier" price per traveler type: the same for every type (Rs 20 per passenger, travelian#432)."""
+    return {"ADT": adult_minor, "CHD": adult_minor, "INF": adult_minor}

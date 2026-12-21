@@ -177,12 +177,15 @@ def rule_minor(adjust: "int | pricing_rules.Adjust", cost_minor: int, base_minor
     return adjust.minor(cost_minor, base_minor) if isinstance(adjust, pricing_rules.Adjust) else adjust
 
 
-def sell(cost_minor: int, adjust_minor: "int | pricing_rules.Adjust" = 0, base_minor: int | None = None) -> int | None:
+def sell(cost_minor: int, adjust_minor: "int | pricing_rules.Adjust" = 0, base_minor: int | None = None, exact: bool = False) -> int | None:
     """Per passenger: the supplier cost + FLIGHT_MARKUP_PERCENT + FLIGHT_MARKUP_FIXED_MINOR + the flight pricing rule's
     amount (adjust_minor: Rs per passenger, or the rules worked out on this cost and base fare, may be negative:
     app.services.flight_pricing_rules), rounded up to a whole rupee. A negative rule takes its full amount off, even below the supplier cost (the owner's choice: Rs 28,000 with
     a -100 rule sells at Rs 27,900); the price is never below Rs 1. No markup or rule: the supplier cost itself (0%
-    markup, the same rule as group fares). Never a multiplier in code."""
+    markup, the same rule as group fares). Never a multiplier in code.
+    exact (travelian#432, the Travelian Test fares only): the price is the cost itself, Rs 20, with no markup and no rule."""
+    if exact:
+        return cost_minor
     percent = max(settings.flight_markup_percent, Decimal(0))
     fixed = max(settings.flight_markup_fixed_minor, 0)
     raw = Decimal(cost_minor) * (1 + percent / 100) + fixed + rule_minor(adjust_minor, cost_minor, base_minor)
@@ -237,14 +240,15 @@ def passenger_counts(request: FlightSearchRequest) -> list[tuple[str, int]]:
 
 
 def selling_by_type(counts: list[tuple[str, int]], cost_each: dict[str, int], adult_extra: int = 0,
-                    adjust_minor: "int | pricing_rules.Adjust" = 0, base_each: dict[str, int] | None = None) -> list[tuple[str, int, int]] | None:
+                    adjust_minor: "int | pricing_rules.Adjust" = 0, base_each: dict[str, int] | None = None,
+                    exact: bool = False) -> list[tuple[str, int, int]] | None:
     """[(type, count, selling each)] for the searched travelers: each type's own supplier price per passenger with the
     markup (the same rule as reprice); adult_extra is SooperFare's platform fee share per adult. None when any searched
     type has no supplier price or no selling price (never guessed from the adult's price)."""
     rows = []
     for kind, number in counts:
         cost = cost_each.get(kind)
-        selling = sell(cost, adjust_minor, (base_each or {}).get(kind)) if cost is not None else None
+        selling = sell(cost, adjust_minor, (base_each or {}).get(kind), exact) if cost is not None else None
         if selling is None:
             return None
         rows.append((kind, number, selling + (adult_extra if kind == "ADT" else 0)))
@@ -1462,7 +1466,7 @@ def search_selling_total(request: FlightSearchRequest, wanted: list[FareRef]) ->
         return None
     each = sell(sum(to_minor(ref.adult_total.value) for ref in wanted),  # type: ignore[union-attr]
                 pricing_rules.for_fares(wanted, wanted[0].adult_total.currency),  # type: ignore[union-attr]
-                summed_base([ref.adult_base_minor for ref in wanted]))
+                summed_base([ref.adult_base_minor for ref in wanted]), wanted[0].provider == TEST_PROVIDER)
     if each is not None and wanted[0].provider == SOOPERFARE:
         each += sf_search_share(request.adults)
     return each * request.adults if each is not None else None
@@ -1588,10 +1592,10 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
     base_each = dict((context or {}).get("base_each") or {})  # the supplier's base fare per passenger, when it sends one
     discount = 0  # a negative rule may sell below cost
     for kind, number, cost_each in priced:
-        selling_each = sell(cost_each, adjust, base_each.get(kind))
+        selling_each = sell(cost_each, adjust, base_each.get(kind), provider == TEST_PROVIDER)
         if selling_each is None:
             raise RepriceError(409, "No selling price is configured for flights. Nothing was booked.", code="no_selling_price")
-        discount += number * min(rule_minor(adjust, cost_each, base_each.get(kind)), 0)
+        discount += 0 if provider == TEST_PROVIDER else number * min(rule_minor(adjust, cost_each, base_each.get(kind)), 0)
         if kind == "ADT":  # SooperFare's platform fee, passed on across the adults (0 for Southair)
             selling_each += fee_share(fee, number)
         passengers.append((kind, number, cost_each, selling_each))
@@ -1628,7 +1632,7 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         booking_mode="request" if restricted or provider == HITIT or (provider == KYTE and not can_book(viewer, KYTE)) else "hold",
     )
     old_each = (sell(sum(to_minor(r.adult_total.value) for r in wanted), adjust,  # type: ignore[union-attr]
-                     summed_base([r.adult_base_minor for r in wanted]))
+                     summed_base([r.adult_base_minor for r in wanted]), provider == TEST_PROVIDER)
                 if all(r.adult_total for r in wanted) else None)
     if old_each is not None and provider == SOOPERFARE:
         old_each += sf_search_share(session.request.adults)

@@ -6,6 +6,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from app.core.config import settings
 from app.schemas.group_ticketing import GroupInventory, GroupTicket
+from app.core.test_provider import TEST_PROVIDER
+from app.db import test_ledger
 from app.services import suppliers
 from app.services.vendor_fanout import gather_vendor_calls
 from app.vendors.group_ticketing.al_ayyan.inventory import fetch_inventory as fetch_al_ayyan_inventory
@@ -64,6 +66,10 @@ async def find_ticket(ticket_id: str, fetch: Callable[[], Awaitable[list[GroupIn
 def get_group_inventory_vendors() -> list[tuple[str, Callable[[], Awaitable[list[GroupInventory]]]]]:
     """Registry of configured group inventory suppliers; add vendors only with their API contracts."""
     vendors: list[tuple[str, Callable[[], Awaitable[list[GroupInventory]]]]] = []
+    if suppliers.test_any_on() and test_ledger.ready():  # travelian#432: the test group, only while a Super Admin switch shows it somewhere
+        from app.vendors.group_ticketing.travelian_test.inventory import fetch_inventory as fetch_test_inventory
+
+        vendors.append((TEST_PROVIDER, fetch_test_inventory))
     if dhillu_sahi_is_configured():
         vendors.append(("dhillu_sahi", fetch_dhillu_sahi_inventory))
     if skypass_is_configured():
@@ -78,7 +84,8 @@ def get_group_inventory_vendors() -> list[tuple[str, Callable[[], Awaitable[list
 async def fetch_all_group_inventory(viewer=None) -> list[GroupInventory]:
     """viewer: an agency's search, which calls only the agency's providers (issue 378)."""
     stored = await suppliers.current()  # Integrations: a supplier turned off isn't searched
-    vendors = [(name, call) for name, call in get_group_inventory_vendors() if stored.get(name, {}).get("enabled", True)]
+    vendors = [(name, call) for name, call in get_group_inventory_vendors()
+               if name == TEST_PROVIDER or stored.get(name, {}).get("enabled", True)]  # the test group has its own switches
     if not vendors:
         raise GroupInventoryUnavailable("Group inventory is not configured")
     if suppliers.is_agency(viewer):
@@ -88,6 +95,8 @@ async def fetch_all_group_inventory(viewer=None) -> list[GroupInventory]:
 
     results, issues, outcomes = await gather_vendor_calls(vendors, allow_empty_result=True)
     for outcome in outcomes:
+        if outcome.vendor == TEST_PROVIDER:
+            continue  # nothing is called, so there is no supplier health to keep
         suppliers.record(outcome.vendor, outcome.status == "success", outcome.error_code)
     for vendor, groups in results.items():
         logger.info(

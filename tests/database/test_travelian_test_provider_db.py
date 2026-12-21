@@ -9,7 +9,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.api.routes.admin_dashboard import _read_bookings
-from app.core.field_visibility import ALL, BackOfficeUser, resolve_actions
+from app.core.field_visibility import ALL, NONE, BackOfficeUser, resolve_actions
 from app.db import (agency_wallets, booking_payments, booking_people, bookings, duplicate_bookings, finance, finance_ops,
                     finance_payments, payment_accounts, test_ledger)
 from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
@@ -92,15 +92,28 @@ def row(connection, reference):
     return connection.execute(sa.text("SELECT * FROM bookings WHERE reference = :r"), {"r": reference}).mappings().one()
 
 
-def test_off_until_turned_on_and_never_in_a_plain_search(ready):
-    assert not any(f.test for j in search().journeys for flight in j.flights for f in flight.fares)
+def switches(connection, admin=True, agency=True, website=False):
+    """The three Super Admin switches (supplier_settings rows, no migration), as the route saves them."""
+    for code, on in (("travelian_test", admin), ("travelian_test_agency", agency), ("travelian_test_website", website)):
+        connection.execute(sa.text(
+            "INSERT INTO supplier_settings (code, enabled, priority, environment, status) VALUES (:c, :e, 100, 'live', 'live')"
+            " ON CONFLICT (code) DO UPDATE SET enabled = :e"), {"c": code, "e": on})
+    suppliers.forget()
+
+
+def test_off_until_a_switch_is_on_and_never_in_a_plain_search(ready):
+    switches(ready, admin=False, agency=False, website=False)
+    assert not any(f.test for j in search().journeys for flight in j.flights for f in flight.fares)  # every switch off: as before
     turn_on(ready)
     shown = search()
     assert [len(flight.fares) for flight in shown.journeys[0].flights] == [2, 2, 2]
     assert all(f.test for flight in shown.journeys[0].flights for f in flight.fares)
     assert search(include_test=False).journeys == [] or not search(include_test=False).journeys[0].flights
-    website = BackOfficeUser("web", "website", ALL)
-    assert not any(f.test for j in search(website).journeys for flight in j.flights for f in flight.fares)
+    website = BackOfficeUser("web", "website", NONE)
+    assert not any(f.test for j in search(website).journeys for flight in j.flights for f in flight.fares)  # website: off by default
+    switches(ready, website=True)
+    assert any(f.test for j in search(website).journeys for flight in j.flights for f in flight.fares)
+    assert not any(f.supplier for j in search(website).journeys for flight in j.flights for f in flight.fares)  # no supplier name to a guest
 
 
 def test_hold_pay_approve_issue_and_refund_without_touching_real_money(ready):

@@ -2,8 +2,8 @@
 
 Nothing here calls a supplier. A test booking is an ordinary row of `bookings` with provider_id "travelian_test", a
 TRV-TEST- reference and TEST PNR and ticket numbers; its money lives in the test ledger only (app.db.test_ledger). It is
-searched only when a Super Admin has turned the provider on (off by default), under the same Testing / Live and agency
-access rules as any provider, and never for the website.
+searched only where a Super Admin has left its switch on: the admin panel and agency accounts (on by default, an agency also
+needs the provider turned on for it) and the public website (off by default). Every test fare costs Rs 20 per passenger.
 """
 
 from __future__ import annotations
@@ -30,9 +30,10 @@ NAME = TEST_PROVIDER
 
 
 async def available(viewer) -> bool:
-    """Whether this signed-in user may search, price or hold test fares now."""
+    """Whether this viewer may search, price or hold test fares now: the Super Admin's switch of the viewer's surface (admin panel,
+    agency accounts, website) is on and, for an agency, the provider is turned on for it (travelian#432). A partner machine never."""
     await suppliers.current()
-    if isinstance(viewer, PartnerViewer) or not suppliers.visible_to(TEST_PROVIDER, viewer) or not await suppliers.enabled(TEST_PROVIDER):
+    if isinstance(viewer, PartnerViewer) or not suppliers.visible_to(TEST_PROVIDER, viewer):
         return False
     return await run_in_threadpool(test_ledger.ready)
 
@@ -69,10 +70,11 @@ def _priced(session, refs: list, adult_minor: int):
     """(selling per adult, rows per traveler type) with the same pricing rules as any fare."""
     from app.services import live_flights
 
+    # travelian#432: Rs 20 per passenger exactly. No markup, no pricing rule and no agency rule is ever added to a test fare, and
+    # this price is never a discount on a real one: only a fare of this provider reaches this function.
     counts = live_flights.passenger_counts(session.request)
-    adjust = live_flights.pricing_rules.for_fares(refs, "PKR")
     costs = demo.cost_each(adult_minor)
-    return live_flights.sell(adult_minor, adjust), live_flights.selling_by_type(counts, costs, adjust_minor=adjust)
+    return live_flights.sell(adult_minor, exact=True), live_flights.selling_by_type(counts, costs, exact=True)
 
 
 def _money(minor: int) -> FlightMoney:
@@ -92,7 +94,8 @@ def add_to_search(session, viewer, flights_by_direction: dict, itineraries: list
     request = session.request
     supplier = TEST_PROVIDER if viewer.visibility.supplier_names else None
     if request.legs:
-        per_leg = [demo.flights(leg.origin, leg.destination, leg.departure_date) for leg in request.legs]
+        per_leg = [demo.flights(leg.origin, leg.destination, leg.departure_date, len(request.legs), number)
+                   for number, leg in enumerate(request.legs)]
         for offers in zip(*per_leg):
             options = []
             for choice in range(len(offers[0].fares)):
@@ -120,8 +123,8 @@ def add_to_search(session, viewer, flights_by_direction: dict, itineraries: list
     trips = [("outbound", request.origin, request.destination, request.departure_date)]
     if request.return_date:
         trips.append(("return", request.destination, request.origin, request.return_date))
-    for direction, origin, destination, day in trips:
-        for flight in demo.flights(origin, destination, day):
+    for number, (direction, origin, destination, day) in enumerate(trips):
+        for flight in demo.flights(origin, destination, day, len(trips), number):
             views = []
             for fare in flight.fares:
                 fare_id = secrets.token_urlsafe(12)

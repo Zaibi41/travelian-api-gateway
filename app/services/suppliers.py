@@ -21,7 +21,7 @@ from typing import Callable
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
-from app.core.test_provider import TEST_PROVIDER
+from app.core.test_provider import TEST_AGENCY_SWITCH, TEST_PROVIDER, TEST_WEBSITE_SWITCH
 from app.core.field_visibility import BACK_OFFICE_ROLES, FULL_VISIBILITY_ROLES, SEARCH_ROLES
 from app.db import test_ledger
 from app.vendors.flights.hitit import client as hitit
@@ -118,8 +118,8 @@ async def current() -> dict[str, dict]:
     return _settings
 
 
-#: Suppliers that stay off until a Super Admin turns them on (no supplier_settings row = off).
-DEFAULT_OFF = frozenset({TEST_PROVIDER})
+#: Switches that stay off until a Super Admin turns them on (no supplier_settings row = off).
+DEFAULT_OFF = frozenset({TEST_WEBSITE_SWITCH})
 
 
 def default_enabled(code: str) -> bool:
@@ -149,7 +149,7 @@ def group_labels(code: str | None) -> dict[str, str | None]:
 # ---------- Testing / Live (issue 377) ----------
 
 #: Providers that start as Testing until a Super Admin switches them to Live (supplier_settings.status; no row = this list).
-DEFAULT_TESTING = frozenset({"kyte", "hitit", "al_ayyan", TEST_PROVIDER})
+DEFAULT_TESTING = frozenset({"kyte", "hitit", "al_ayyan"})
 #: Who may be served a Testing provider (searched, shown, priced, held): Super Admin and Admin only. Plain staff never.
 TESTING_ROLES = FULL_VISIBILITY_ROLES
 #: Agencies and the public site see PKR fares only.
@@ -192,10 +192,41 @@ def agency_may_use(code: str | None, viewer) -> bool:
 def visible_to(code: str | None, viewer) -> bool:
     """The one place both provider rules live: a Testing provider is for Super Admin and Admin only, and an agency gets only
     the providers turned on for it. `viewer` is a user (or a role name). Uses the settings as last read: await current()
-    first on a search path. The test provider is never for the website or a customer, whatever its status."""
-    if code == TEST_PROVIDER and _role_of(viewer) not in SEARCH_ROLES:
-        return False
+    first on a search path. The Travelian Test provider has its own rule (travelian#432): the Super Admin's switch of the
+    viewer's surface (website, admin panel, agency accounts), and for an agency also the provider turned on for it."""
+    if code == TEST_PROVIDER:
+        return test_surface_on(viewer) and agency_may_use(code, viewer)
     return (not is_testing(code) or _role_of(viewer) in TESTING_ROLES) and agency_may_use(code, viewer)
+
+
+# ---------- Travelian Test: where it may be seen (travelian#432) ----------
+
+#: The three places a test flight may be shown, each with its own Super Admin switch kept as a supplier_settings row
+#: (no migration): the admin panel is the provider's own row (Integrations), the others have a row of their own.
+TEST_SWITCHES = {"admin": TEST_PROVIDER, "agency": TEST_AGENCY_SWITCH, "website": TEST_WEBSITE_SWITCH}
+
+
+def test_surface(viewer) -> str | None:
+    """Where this viewer is: "admin" (every back-office role), "agency" (an agency's users), "website" (a guest), else None
+    (a signed-in customer, a partner machine, nobody)."""
+    role = _role_of(viewer)
+    if role in BACK_OFFICE_ROLES:
+        return "admin"
+    if role in AGENCY_ROLES:
+        return "agency"
+    return "website" if role == "website" else None
+
+
+def test_surface_on(viewer) -> bool:
+    """The Super Admin's switch for this viewer's surface, as last read. Admin panel and agency accounts: on unless turned off;
+    the public website: off unless turned on."""
+    surface = test_surface(viewer)
+    return surface is not None and _settings.get(TEST_SWITCHES[surface], {}).get("enabled", default_enabled(TEST_SWITCHES[surface]))
+
+
+def test_any_on() -> bool:
+    """Whether any surface may be served the test provider (as last read)."""
+    return any(_settings.get(code, {}).get("enabled", default_enabled(code)) for code in TEST_SWITCHES.values())
 
 
 def marked_testing(code: str | None, viewer) -> bool:
