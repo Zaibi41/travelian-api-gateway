@@ -16,6 +16,8 @@ from app.vendors.group_ticketing.al_haider.inventory import fetch_inventory as f
 from app.vendors.group_ticketing.al_haider.inventory import is_configured as al_haider_is_configured
 from app.vendors.group_ticketing.dhillu_sahi.inventory import fetch_inventory as fetch_dhillu_sahi_inventory
 from app.vendors.group_ticketing.dhillu_sahi.inventory import is_configured as dhillu_sahi_is_configured
+from app.vendors.group_ticketing.fsd_ameer_e_millat.inventory import fetch_inventory as fetch_fsd_inventory
+from app.vendors.group_ticketing.fsd_ameer_e_millat.inventory import is_configured as fsd_is_configured
 from app.vendors.group_ticketing.skypass.inventory import fetch_inventory as fetch_skypass_inventory
 from app.vendors.group_ticketing.skypass.inventory import is_configured as skypass_is_configured
 
@@ -78,6 +80,8 @@ def get_group_inventory_vendors() -> list[tuple[str, Callable[[], Awaitable[list
         vendors.append(("al_haider", fetch_al_haider_inventory))
     if al_ayyan_is_configured():
         vendors.append(("al_ayyan", fetch_al_ayyan_inventory))
+    if fsd_is_configured():  # off unless FSD_AMEER_E_MILLAT_ENABLED; a Testing provider (Super Admin and Admin only) until made Live
+        vendors.append(("fsd_ameer_e_millat", fetch_fsd_inventory))
     return vendors
 
 

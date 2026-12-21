@@ -294,6 +294,36 @@ def save_supplier_booking(reference: str, actor: str | None, *, supplier_ref: st
             _event(connection, booking.id, actor, action, details)
 
 
+#: Supplier-booking states that stop a second send: it may already be booked, so only staff check the supplier.
+SENT_STATES = ("submitting", "sent", "unknown")
+
+
+def claim_supplier_booking(reference: str, actor: str | None, now: datetime) -> GroupBooking:
+    """FSD Ameer-e-Millat create-booking: marks the booking 'submitting' before anything is sent, so a second click or a retry
+    after a timeout is refused (GroupHoldRefused 409). Returns the booking as it was."""
+    with agencies.application_engine().begin() as connection:
+        booking = _load(connection, reference, lock=True)
+        if booking.supplier_booking.get("state") in SENT_STATES:
+            raise GroupHoldRefused(409, "This booking was already sent to the supplier. Check the supplier before sending it again.", "already_sent")
+        connection.execute(
+            text("UPDATE bookings SET supplier_response = COALESCE(supplier_response, '{}'::jsonb)"
+                 " || jsonb_build_object('supplier_booking', CAST(:s AS jsonb)), updated_at = now(), revision = revision + 1 WHERE id = :b"),
+            {"s": json.dumps({"state": "submitting", "at": now.isoformat()}), "b": booking.id})
+        _event(connection, booking.id, actor, "supplier_booking_submitting", {})
+        return booking
+
+
+def save_supplier_booking_state(reference: str, actor: str | None, state: dict[str, Any], action: str) -> None:
+    """The outcome of the create-booking, as the supplier answered it (state 'sent', 'unknown' or 'not_sent')."""
+    with agencies.application_engine().begin() as connection:
+        booking = _load(connection, reference, lock=True)
+        connection.execute(
+            text("UPDATE bookings SET supplier_response = COALESCE(supplier_response, '{}'::jsonb)"
+                 " || jsonb_build_object('supplier_booking', CAST(:s AS jsonb)), updated_at = now(), revision = revision + 1 WHERE id = :b"),
+            {"s": json.dumps(state, default=str), "b": booking.id})
+        _event(connection, booking.id, actor, action, {"supplier_answer": state.get("answer_status")} if state.get("answer_status") else {})
+
+
 def accept_cost(reference: str, actor: str, expected_cost_minor: int | None, supplier_cost_minor: int) -> GroupBooking:
     """The issuer confirmed the re-checked supplier cost. Only the cost changes (booking and each traveler); the selling
     price, the travelers' selling prices, payments and Due stay as they are (app.services.pricing)."""

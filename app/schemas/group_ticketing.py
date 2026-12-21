@@ -53,6 +53,7 @@ class GroupTicket(BaseModel):
 
 #: How each group source is named to viewers with the supplier names permission.
 PROVIDER_NAMES = {"dhillu_sahi": "Dhillu & Sahi", "skypass": "Skypass", "al_haider": "Al Haider", "al_ayyan": "Al Ayyan",
+                  "fsd_ameer_e_millat": "FSD Ameer-e-Millat",
                   "travelian_test": "Travelian Test"}
 
 

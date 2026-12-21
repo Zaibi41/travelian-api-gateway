@@ -27,6 +27,19 @@ def southair_settings_from_tests_only():
 
 
 @pytest.fixture(autouse=True)
+def no_real_outgoing_http(monkeypatch):
+    """No test reaches a real server: a request that goes through httpx's real network transport fails the test. Tests answer
+    supplier calls with httpx.MockTransport (or a patched client), which never uses these two."""
+    import httpx
+
+    def refuse(self, request, *args, **kwargs):
+        raise AssertionError(f"A test tried a real HTTP request: {request.method} {request.url.host}")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
+
+@pytest.fixture(autouse=True)
 def no_real_application_database(monkeypatch):
     """Unit tests never reach the database the developer's .env points at. Tests that need a
     database use the `database` fixture (tests/database), which replaces this with a disposable one."""

@@ -98,7 +98,7 @@ def test_super_admin_only(db):
 def test_suppliers_list_names_sooperfares_sources(db):
     suppliers = api().get("/v1/admin/flight-pricing/suppliers").json()["suppliers"]
     assert [s["code"] for s in suppliers if s["product"] == "flights"] == ["southair", "sooperfare", "kyte", "hitit"]
-    assert [s["code"] for s in suppliers if s["product"] == "groups"] == ["dhillu_sahi", "skypass", "al_haider", "al_ayyan"]
+    assert [s["code"] for s in suppliers if s["product"] == "groups"] == ["dhillu_sahi", "skypass", "al_haider", "al_ayyan", "fsd_ameer_e_millat"]
     sooperfare = suppliers[1]
     assert {s["code"] for s in sooperfare["sources"]} == {"PK", "PA", "PF", "ONEAPI", "Z8", "SABRE"}
     assert suppliers[0]["sources"] == [] and suppliers[2]["sources"] == []

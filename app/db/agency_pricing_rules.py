@@ -14,7 +14,7 @@ from app.db.finance import Actor, audit
 from app.db.flight_pricing_rules import MAX_AMOUNT_MINOR, MAX_PERCENT_BP, RuleRefused
 
 #: The providers a rule can name, per product.
-PRODUCTS = {"flights": ("southair", "sooperfare", "kyte", "hitit"), "groups": ("dhillu_sahi", "skypass", "al_haider", "al_ayyan"),
+PRODUCTS = {"flights": ("southair", "sooperfare", "kyte", "hitit"), "groups": ("dhillu_sahi", "skypass", "al_haider", "al_ayyan", "fsd_ameer_e_millat"),
             "hotels": ("ratehawk", "hotelbeds")}
 DIRECTIONS = ("discount", "markup")
 _FIELDS = ("product", "supplier", "airline_code", "direction", "kind", "amount_minor", "percent_bp", "basis", "starts_on", "ends_on", "active")

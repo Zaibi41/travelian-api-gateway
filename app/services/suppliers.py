@@ -31,6 +31,7 @@ from app.vendors.hotels.hotelbeds import client as hotelbeds
 from app.vendors.group_ticketing.al_ayyan.inventory import is_configured as al_ayyan_configured
 from app.vendors.group_ticketing.al_haider.inventory import is_configured as al_haider_configured
 from app.vendors.group_ticketing.dhillu_sahi.inventory import is_configured as dhillu_sahi_configured
+from app.vendors.group_ticketing.fsd_ameer_e_millat.inventory import is_configured as fsd_ameer_e_millat_configured
 from app.vendors.group_ticketing.skypass.inventory import is_configured as skypass_configured
 from app.vendors.payments import alfalah, payfast
 
@@ -70,6 +71,8 @@ SUPPLIERS: tuple[Supplier, ...] = (
     Supplier("skypass", "Skypass", "groups", skypass_configured, lambda: settings.skypass_endpoint, "group-ticketing/skypass/client-secret"),
     Supplier("al_haider", "Al Haider", "groups", al_haider_configured, lambda: settings.al_haider_base_url, "AL_HAIDER_ACCESS_TOKEN"),
     Supplier("al_ayyan", "Al Ayyan", "groups", al_ayyan_configured, lambda: settings.al_ayyan_base_url, "group-ticketing/al-ayyan/password"),
+    Supplier("fsd_ameer_e_millat", "FSD Ameer-e-Millat", "groups", fsd_ameer_e_millat_configured, lambda: settings.fsd_ameer_e_millat_base_url,
+             "group-ticketing/fsd-ameer-e-millat/password"),
     Supplier("ratehawk", "RateHawk", "hotels", _ratehawk_configured, lambda: settings.ratehawk_endpoint, "RATEHAWK_KEY_ID, RATEHAWK_API_KEY"),
     Supplier("hotelbeds", "Hotelbeds", "hotels", hotelbeds.configured, lambda: settings.hotelbeds_endpoint, "HOTELBEDS_API_KEY, HOTELBEDS_SECRET"),
     Supplier("payfast", "PayFast", "payments", payfast.configured, lambda: settings.payfast_base_url, "payments/payfast/secured-key"),
@@ -149,7 +152,7 @@ def group_labels(code: str | None) -> dict[str, str | None]:
 # ---------- Testing / Live (issue 377) ----------
 
 #: Providers that start as Testing until a Super Admin switches them to Live (supplier_settings.status; no row = this list).
-DEFAULT_TESTING = frozenset({"kyte", "hitit", "al_ayyan"})
+DEFAULT_TESTING = frozenset({"kyte", "hitit", "al_ayyan", "fsd_ameer_e_millat"})
 #: Who may be served a Testing provider (searched, shown, priced, held): Super Admin and Admin only. Plain staff never.
 TESTING_ROLES = FULL_VISIBILITY_ROLES
 #: Agencies and the public site see PKR fares only.

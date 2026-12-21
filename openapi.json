@@ -9294,7 +9294,8 @@
               "dhillu_sahi",
               "skypass",
               "al_haider",
-              "al_ayyan"
+              "al_ayyan",
+              "fsd_ameer_e_millat"
             ],
             "title": "Supplier",
             "type": "string"
@@ -9414,7 +9415,8 @@
               "dhillu_sahi",
               "skypass",
               "al_haider",
-              "al_ayyan"
+              "al_ayyan",
+              "fsd_ameer_e_millat"
             ],
             "title": "Supplier",
             "type": "string"
@@ -9648,7 +9650,8 @@
               "dhillu_sahi",
               "skypass",
               "al_haider",
-              "al_ayyan"
+              "al_ayyan",
+              "fsd_ameer_e_millat"
             ],
             "title": "Code",
             "type": "string"
@@ -12004,6 +12007,34 @@
           "provider_name"
         ],
         "title": "GroupSource",
+        "type": "object"
+      },
+      "GroupSupplierBookingResult": {
+        "description": "FSD Ameer-e-Millat create-booking (staff, after payment). `sent` means the supplier answered; what its booking status\nmeans is not known, so it is never read as confirmed. `unknown`: sent but no usable answer: check the supplier, don't send again.",
+        "properties": {
+          "hold": {
+            "$ref": "#/components/schemas/GroupHoldView"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "sent",
+              "unknown",
+              "not_sent"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "hold"
+        ],
+        "title": "GroupSupplierBookingResult",
         "type": "object"
       },
       "GroupTicketNumber": {
@@ -49862,6 +49893,67 @@
           }
         ],
         "summary": "Release Group Hold",
+        "tags": [
+          "group ticketing holds"
+        ]
+      }
+    },
+    "/v1/group-ticketing/holds/{booking_id}/supplier-booking": {
+      "post": {
+        "description": "FSD Ameer-e-Millat only: after payment is confirmed, send the supplier's create-booking once (never retried). Behind\nFSD_AMEER_E_MILLAT_BOOKING_ENABLED (off by default). Its answer is stored as it came and its status is read as unknown.",
+        "operationId": "send_supplier_booking_v1_group_ticketing_holds__booking_id__supplier_booking_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupSupplierBookingResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Needs the issue tickets permission and access to supplier names."
+          },
+          "404": {
+            "description": "No such group booking."
+          },
+          "409": {
+            "description": "Not switched on, wrong supplier, payment due, or already sent."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Supplier Booking",
         "tags": [
           "group ticketing holds"
         ]
