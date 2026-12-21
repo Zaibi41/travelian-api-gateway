@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.db import flight_recovery
 from app.db import issuance as store
+from app.services.email_templates import pkt
 from app.services import notifications
 
 logger = logging.getLogger(__name__)
@@ -169,7 +170,7 @@ async def rehold(reference: str, client_factory=None, sooperfare_factory=None, a
     except Exception as error:  # noqa: BLE001 - recorded; staff take over
         logger.warning("Re-hold failed", extra={"reference": reference, "error_type": type(error).__name__})
         return False, "the re-hold couldn't be completed"
-    return True, f"held again: new PNR {held.pnr}, expires {held.time_limit:%d %b %Y %H:%M} UTC"
+    return True, f"held again: new PNR {held.pnr}, expires {pkt(held.time_limit)}"
 
 
 class Rehold(Exception):
@@ -275,7 +276,7 @@ async def _staff_rehold(reference: str, actor: str | None, accept_total_minor: i
 # ---------- 3. red alerts ----------
 
 def _when(value: datetime | None) -> str:
-    return f"{value:%d %b %Y %H:%M} UTC" if value else "—"
+    return pkt(value) if value else "—"
 
 
 async def send_red_alert(kind: str, reference: str, *, reason: str, hold: str, action: str = ACTION) -> None:

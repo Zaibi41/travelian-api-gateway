@@ -581,21 +581,16 @@ async def book_hotel(body: HotelBookRequest, request: Request):
     return service.PublicBookingCreated(reference=reference, access_token=token, booking=await service.booking_view(reference))
 
 
-@router.get("/bookings/{reference}/itinerary.pdf", response_class=Response,
-            responses={200: {"content": {"application/pdf": {}}}, 404: {"description": "Not a flight or group booking."},
-                       503: {"description": "Booking details are not available."}})
-async def itinerary(reference: str, token: Token, request: Request):
-    """The guest's flight or group booking as the admin's itinerary PDF (app/services/itinerary_pdf.py), with the selling
-    price only. The airline PNR and ticket numbers only once issued (group: the final PNR once ticketed), as on the
-    booking page; never a supplier name, cost or supplier PNR."""
+async def _itinerary_file(reference: str, issued: bool) -> Response:
+    """A website or emailed booking's itinerary (app/services/itinerary_pdf.py), with the selling price only. The airline
+    PNR and ticket numbers only once issued (group: the final PNR once ticketed), as on the booking page; never a supplier
+    name, cost or supplier PNR. A booking made by an agency prints as that agency's own, without fare (travelian#422)."""
     import re
 
     from app.db import booking_people, bookings as booking_store, payment_tests
     from app.services import itinerary_pdf
 
     try:
-        service.check_rate(service.VIEW_LIMIT, _ip(request))
-        view = await service.open_booking(reference, token)
         booking = await run_in_threadpool(booking_store.read_booking, reference)
         if booking is None or booking.product not in ("flight", "group") or booking.provider == payment_tests.PROVIDER:
             raise service.PublicError(404, "Booking not found.", "not_found")
@@ -604,13 +599,46 @@ async def itinerary(reference: str, token: Token, request: Request):
         return _error(error)
     except booking_store.BookingsUnavailable:
         return _error(service.PublicError(503, "Booking details are not available right now.", "unavailable"))
-    issued = view.status == "issued"
     pnr = (booking.final_pnr if booking.product == "group" else (booking.final_pnr or booking.pnr)) if issued else None
     document = itinerary_pdf.document_for(booking, people, pnr=pnr, ticket_numbers=issued)
+    if booking.agency_id:
+        document.show_fare = False
+        await run_in_threadpool(itinerary_pdf.brand_for_agency, document, booking.agency_id)
     content = await run_in_threadpool(itinerary_pdf.render, document, service._now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", reference)
     return Response(content, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{safe}-itinerary.pdf"', "Cache-Control": "no-store"})
+
+
+_ITINERARY_RESPONSES = {200: {"content": {"application/pdf": {}}}, 404: {"description": "Not a flight or group booking, or the link has expired."},
+                        429: {"description": "Too many requests."}, 503: {"description": "Booking details are not available."}}
+
+
+@router.get("/bookings/{reference}/itinerary.pdf", response_class=Response, responses=_ITINERARY_RESPONSES)
+async def itinerary(reference: str, token: Token, request: Request):
+    """The guest's flight or group booking as the itinerary PDF (their private token)."""
+    try:
+        service.check_rate(service.VIEW_LIMIT, _ip(request))
+        view = await service.open_booking(reference, token)
+    except service.PublicError as error:
+        return _error(error)
+    return await _itinerary_file(reference, view.status == "issued")
+
+
+@router.get("/booking-links/{token}/itinerary.pdf", response_class=Response, responses=_ITINERARY_RESPONSES)
+async def itinerary_by_link(token: Annotated[str, Path(min_length=8, max_length=100)], request: Request):
+    """The "Download itinerary" link of a customer email: the same signed link as "View booking", and it expires with it."""
+    from app.services import customer_emails
+
+    try:
+        service.check_rate(service.SEARCH_LIMIT, _ip(request))
+        reference = await run_in_threadpool(customer_emails.booking_for_link, token)
+        if reference is None:
+            raise service.PublicError(404, "This link has expired or isn't valid. Find your booking with its reference and your email or phone.", "link_expired")
+        view = await service.lookup_by_link(reference)
+    except service.PublicError as error:
+        return _error(error)
+    return await _itinerary_file(reference, view.status == "issued")
 
 
 @router.get("/bookings/{reference}/hotel-voucher", response_class=Response,

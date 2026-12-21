@@ -70,7 +70,7 @@ class DepositReceiptUpload(BaseModel):
 async def receipt_upload(viewer: Viewer, body: DepositReceiptUploadRequest):
     """A one-time signed upload (10 minutes) for the receipt: JPG, PNG, WebP or PDF, at most 5 MB, private."""
     try:
-        signed = await run_in_threadpool(deposit_receipt.sign_upload, body.content_type)
+        signed = await run_in_threadpool(deposit_receipt.sign_upload, viewer.agency_id, body.content_type)
     except ProofError as error:
         return _refused(error)
     return DepositReceiptUpload(url=signed.url, fields=signed.fields, asset_key=signed.asset_key, max_bytes=signed.max_bytes)
@@ -120,7 +120,7 @@ class AgencyDepositSaved(BaseModel):
 async def submit_deposit(viewer: Viewer, body: AgencyDepositRequest):
     """Send a manual-transfer deposit for approval. Saved as Pending; the wallet does not change until Finance approves."""
     try:
-        kind, size = await run_in_threadpool(deposit_receipt.inspect, body.receipt_key)
+        kind, size = await run_in_threadpool(deposit_receipt.inspect, body.receipt_key, viewer.agency_id)
         saved, similar = await run_in_threadpool(lambda: deposits.submit(
             finance.Actor(viewer.user_id, viewer.role), viewer.agency_id, account_id=body.account_id, amount_minor=body.amount_minor,
             paid_on=body.paid_on, reference=body.reference, note=body.note, receipt_key=body.receipt_key, receipt_type=kind, receipt_size=size))
@@ -177,7 +177,7 @@ async def my_receipt_link(viewer: Viewer, deposit_id: DepositId):
     """A signed link to the receipt, valid for 5 minutes. Only the agency's own deposit; another agency's is 404."""
     try:
         deposit = await run_in_threadpool(deposits.agency_get, viewer.agency_id, deposit_id)
-        url = await run_in_threadpool(deposit_receipt.signed_link, deposit.receipt_key)
+        url = await run_in_threadpool(deposit_receipt.signed_link, deposit.receipt_key, viewer.agency_id)
     except (ProofError, finance.FinanceRefused) as error:
         return _refused(error)
     return DepositReceiptLink(url=url, expires_in_seconds=deposit_receipt.LINK_SECONDS)

@@ -1,4 +1,4 @@
-"""Email templates: one layout, escaped values, a plain-text version, no supplier data in customer emails."""
+"""Email templates: one layout (travelian#422), escaped values, a plain-text version, no supplier data in customer emails."""
 
 from dataclasses import fields
 from datetime import datetime, timezone
@@ -26,13 +26,48 @@ def test_every_email_has_the_shared_layout_a_text_version_and_the_reference():
         assert email.html.startswith("<!DOCTYPE html>") and "travelian-logo-wordmark.png" in email.html
         assert "role=\"presentation\"" in email.html and "<table" in email.html          # table-based for Outlook
         assert "TRV-CR01QW" in email.subject + email.html and "TRV-CR01QW" in email.text
-        assert "+92 324 4440014" in email.html and "+92 324 4440014" in email.text           # footer contact + WhatsApp
         assert "<" not in email.text                                                         # plain text, no tags
+    for email in customer_emails():
+        assert "+92 324 4440014" in email.html and "+92 324 4440014" in email.text           # footer contact + WhatsApp
 
 
-def test_the_hold_deadline_is_in_pakistan_time_with_utc():
+def test_the_footer_has_the_phone_once_with_call_and_whatsapp_and_says_why():
     html = t.booking_held(BOOKING).html
-    assert "20 Nov 2026, 7:23 PM PKT" in html and "20 Nov 2026, 14:23 UTC" in html
+    footer = html[html.index("Need help with your booking?"):]
+    assert footer.count("+92 324 4440014") == 1 and "Call us" in footer and "WhatsApp us" in footer and "tel:+923244440014" in footer
+    for part in ("info@travelian.pk", "www.travelian.pk", "904-J2, Johar Town, Lahore", "Facebook", "TikTok",
+                 "You received this email because a booking was made with Travelian.", "Booking reference TRV-CR01QW."):
+        assert part in footer
+
+
+def test_the_status_shows_once_and_the_route_card_and_one_button():
+    flight = t.Flight("LHE", "JED", "18:00", "22:00", "Lahore", "Jeddah", "Tue, 15 Dec 2026", "PIA", "PK 759", "4h 00m", "Non-stop")
+    email = t.booking_held(t.Booking(reference="TRV-1", passengers=["Mr Ali Raza"], amount_minor=11_025_800, flights=[flight], view_url="https://x.test/v",
+                                     download_url="https://api.test/i.pdf"))
+    body = email.html[email.html.index("<body"):]
+    assert body.count("Seats held</span>") == 1 and ">Status<" not in body
+    for part in ("18:00", "22:00", "Lahore", "Jeddah", "4h 00m", "Non-stop", "PIA · PK 759", "Total fare", "Rs 110,258", "View booking"):
+        assert part in body
+    assert 'href="https://api.test/i.pdf"' in body and "Download itinerary: https://api.test/i.pdf" in email.text
+    assert body.count("background:#00245D;border-radius:8px") == 1                              # one primary button
+
+
+def test_the_staff_email_is_marked_internal_and_alone_names_the_provider():
+    alert = t.StaffAlert(title="Seats held", reference="TRV-CR01QW", badge="Seats held", heading="New booking on hold: TRV-CR01QW",
+                         provider="SooperFare", booked_by="Customer (website)", fare="Rs 14,390", hold_expires_at=EXPIRES)
+    email = t.staff_alert(alert)
+    for part in ("INTERNAL", "New booking on hold: TRV-CR01QW", "HOLD EXPIRES", "SooperFare", "Open in admin",
+                 "Internal notification for Travelian staff. Do not forward."):
+        assert part in email.html
+    assert "UTC" not in email.html and "UTC" not in email.text and "Provider: SooperFare" in email.text
+
+
+def test_the_hold_deadline_is_in_pakistan_time_only():
+    email = t.booking_held(BOOKING)
+    assert "20 Nov 2026, 7:23 PM</span>" in email.html and "Pakistan time (PKT)" in email.html
+    assert "Pay before: 20 Nov 2026, 7:23 PM PKT" in email.text
+    for email in customer_emails():
+        assert "UTC" not in email.html and "UTC" not in email.text
 
 
 def test_customer_emails_carry_no_supplier_fields():

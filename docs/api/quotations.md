@@ -28,8 +28,9 @@ edit to change). The public share routes (`/v1/public/quotations/{token}`, `/pdf
 page: `PUBLIC_SITE_URL` (an existing setting, default https://travelian.pk) + `/quotation/<share_token>`. `image_text` (sent with the
 image) and the image print the same lines per flight: route, airline and flight number (when they fit one line), date, departure and
 arrival time, stops and the wait there (connections only), baggage; then the price. Neither says anything about validity (issue 423).
-`whatsapp_text` is `image_text` plus the PDF link. The message text carries
-the page link and the PDF link; `whatsapp_url` is the wa.me link for the same text; `pdf_url` stays as its own field.
+`whatsapp_text` is the same as `image_text`: no link, ending with the sender's name (agency or Travelian);
+`whatsapp_url` is the wa.me link for it; `page_url` and `pdf_url` stay as their own fields. Baggage says "hand baggage" and "checked"
+only where the data says which ("7+20 kg" is "7 kg hand baggage + 20 kg checked").
 
 ## Group Ticketing fares
 
