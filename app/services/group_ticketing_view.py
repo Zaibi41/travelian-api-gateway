@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field
 
+from app.core.test_provider import TEST_PROVIDER
 from app.core.config import settings
 from app.core.field_visibility import FieldVisibility
 from app.schemas.group_ticketing import GroupInventory, GroupSource, GroupTicket
@@ -86,6 +87,8 @@ class GroupTicketView(BaseModel):
                                           "each at its own price. Omitted when a searched passenger type has no price.")
     only_adult_fares: bool | None = Field(None, description="True when children or infants were searched but the supplier "
                                           "prices this fare for adults only (no child or infant price).")
+    test: bool | None = Field(None, description="True on the Travelian test group (Rs 20 a seat, nothing real is booked): show a \"Test flight\" "
+                              "badge with text. Sent to everyone who is shown it; it names no supplier.")
     testing: bool | None = Field(None, description="True when this fare's supplier is still Testing. Only sent to Super Admin and Admin "
                                  "(with supplier names); never to agencies or the website.")
     public_label: str | None = Field(None, description="The collection name set for this group supplier (Integrations). Never the supplier's name.")
@@ -177,6 +180,8 @@ def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, ch
     rule would leave nothing to pay."""
     if cost is None:
         return None
+    if ticket is not None and ticket.vendor == TEST_PROVIDER:  # travelian#432: the test group costs Rs 20, with no markup and no rule
+        return cost if cost.amount_minor > 0 else None
     percent = settings.group_ticketing_markup_percent or Decimal("0")
     fixed = settings.group_ticketing_markup_fixed_minor or 0
     raw = Decimal(cost.amount_minor) * (1 + percent / 100) + fixed
@@ -274,7 +279,7 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str =
         baggage_label=group_baggage(ticket.baggage, ticket.hand_carry).short(), baggage_detail=group_baggage(ticket.baggage, ticket.hand_carry).detail(),
         meal=meal_text(ticket.meal) or (first.meal if first else None),
         ticket_type=ticket.ticket_type, legs=legs, selling_price=selling_price(cost, ticket, channel, agency_id),
-        stock=stock_label(ticket.vendor), **suppliers.group_labels(ticket.vendor),
+        stock=stock_label(ticket.vendor), **suppliers.group_labels(ticket.vendor), test=True if ticket.vendor == TEST_PROVIDER else None,
     )
     view.child_selling_price = selling_price(costs.get("child"), ticket, channel, agency_id)
     view.infant_selling_price = selling_price(costs.get("infant"), ticket, channel, agency_id)

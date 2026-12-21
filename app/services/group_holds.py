@@ -38,6 +38,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.test_provider import REFERENCE_PREFIX as TEST_REFERENCE_PREFIX, TEST_PROVIDER
 from app.core.agency_user import AgencyViewer, agency_id_of
 from app.core.field_visibility import BACK_OFFICE_ROLES, ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser
 from app.db import booking_people, group_holds as store
@@ -126,6 +127,13 @@ def _skypass() -> GroupHoldProvider | None:
     return SkypassHoldProvider() if is_configured() else None
 
 
+def _travelian_test() -> GroupHoldProvider | None:
+    from app.db import test_ledger
+    from app.vendors.group_ticketing.travelian_test.holds import TravelianTestHoldProvider
+
+    return TravelianTestHoldProvider() if test_ledger.ready() else None
+
+
 def _al_ayyan() -> GroupHoldProvider | None:
     from app.vendors.group_ticketing.al_ayyan.holds import AlAyyanHoldProvider, is_configured
 
@@ -135,7 +143,7 @@ def _al_ayyan() -> GroupHoldProvider | None:
 #: Group source (GroupTicket.vendor) -> provider factory (None when its credentials are missing).
 #: Add a source only with its supplier's documented hold and release contracts (gateway AGENTS.md).
 PROVIDERS: dict[str, Callable[[], GroupHoldProvider | None]] = {"skypass": _skypass, "dhillu_sahi": _dhillu_sahi, "al_haider": _al_haider,
-                                                                "al_ayyan": _al_ayyan}
+                                                                "al_ayyan": _al_ayyan, TEST_PROVIDER: _travelian_test}
 #: Sources with no release or cancel call: nothing is sent to the supplier when our hold ends (it ends there by itself).
 NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider", "al_ayyan"}
 
@@ -149,6 +157,7 @@ SUPPORT = {
     "al_haider": "Inventory; hold through create/booking behind GROUP_AL_HAIDER_HOLD_ENABLED (default off until Al Haider confirms "
                  "that an unpaid booking expires). No release (its cancel call is permission based and unused), no price re-check, no issuing.",
     "al_ayyan": "Inventory; hold through BookGroup (On_Hold for an hour, with a PNR). No release call, no price re-check, no issuing.",
+    TEST_PROVIDER: "The test group (Rs 20 a seat): hold, release, price check and issue are records of ours; nothing is sent to anyone.",
 }
 
 NO_ISSUE_REASON = "Issuing is not available for this provider yet"
@@ -718,9 +727,11 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     # Issue #17: no second booking for a passenger already booked on this route and date (flights or groups), checked
     # before our record is written and before any supplier call. The passengers stay claimed until the record exists.
     journeys = duplicate_bookings.itinerary_journeys(_itinerary(ticket))
+    flags: list = []
     try:
-        stack.enter_context(duplicate_bookings.booking(resolved.passengers, journeys, viewer=viewer, nothing="Nothing was held."))
-        flags = await duplicate_bookings.check(resolved.passengers, journeys, viewer=viewer, nothing="Nothing was held.")
+        if ticket.vendor != TEST_PROVIDER:  # a tester books the same people again and again
+            stack.enter_context(duplicate_bookings.booking(resolved.passengers, journeys, viewer=viewer, nothing="Nothing was held."))
+            flags = await duplicate_bookings.check(resolved.passengers, journeys, viewer=viewer, nothing="Nothing was held.")
     except duplicate_bookings.DuplicateBooking as error:
         raise GroupHoldError(error.status, error.message, error.code) from None
 
@@ -757,7 +768,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
                                "ticket": {"id": str(request.ticket_id), "updated_at": ticket.updated_at, "ticket_type": ticket.ticket_type},
                                "source": source_record(ticket, None)},
             actor_user_id=viewer.user_id, customer=flight_holds._customer(resolved), travelers=travelers, itinerary=_itinerary(ticket),
-            reference_prefix=REFERENCE_PREFIX, fare_terms=group_terms.event_details(), channel="website" if website else "staff",
+            reference_prefix=TEST_REFERENCE_PREFIX if ticket.vendor == TEST_PROVIDER else REFERENCE_PREFIX, fare_terms=group_terms.event_details(), channel="website" if website else "staff",
             status="requested" if request_only else None,
         ))
     except Exception as error:  # noqa: BLE001 - nothing was sent to the supplier

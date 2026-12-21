@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.field_visibility import NONE, BackOfficeUser
+from app.core.test_provider import TEST_PROVIDER, is_test_reference
 from app.db import booking_people, group_holds as store, payment_tests, public_bookings
 from app.schemas.customer_card import ContactError, split_phone, ten_digit_mobile
 from app.schemas.group_holds import GroupHoldContact, GroupHoldPassenger, GroupHoldRequest
@@ -34,9 +35,9 @@ from app.schemas.live_flights import HoldContact, HoldPassenger, HoldRequest
 from app.core.agency_user import pricing_agency_of
 from app.services import agency_pricing, group_holds, notifications, suppliers
 from app.services import flight_pricing_rules as pricing_rules
-from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_customers
+from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, filter_group_inventory, for_viewer
 from app.services.group_ticketing_view import Party, inventory_view
-from app.services import customer_emails
+from app.services import customer_emails, travelian_test
 from app.vendors.payments import alfalah, payfast
 
 logger = logging.getLogger(__name__)
@@ -105,7 +106,7 @@ async def cached_inventory() -> list[GroupInventory]:
         if _cache and _cache[0] > time.monotonic():
             return _cache[1]
         try:
-            groups = for_customers(await fetch_all_group_inventory())
+            groups = for_viewer(await fetch_all_group_inventory(), group_holds.WEBSITE_ROLE)  # the website; the test group only if its switch is on
         except GroupInventoryUnavailable:
             raise PublicError(503, "Group fares can't be loaded right now. Please try again shortly.", "unavailable") from None
         _cache = (time.monotonic() + ttl, groups) if ttl else None
@@ -215,8 +216,15 @@ async def search_flights(request) -> object:
         cached = _flight_cache.get(key)
         if cached and cached[0] > time.monotonic():
             return cached[1]
-        view = await live_flights.search(request, WEBSITE_SEARCH_VIEWER)
-        _remember_lowest(request, view)
+        # The Travelian Test fares, only while the Super Admin's website switch is on (travelian#432; off by default): with it off
+        # this is the search call as it always was.
+        await suppliers.current()
+        if suppliers.test_surface_on(group_holds.WEBSITE_ROLE):
+            view = await live_flights.search(request, WEBSITE_SEARCH_VIEWER, include_test=True)
+            _remember_lowest(request, travelian_test.without_test(view))  # the fare calendar never learns a test price
+        else:
+            view = await live_flights.search(request, WEBSITE_SEARCH_VIEWER)
+            _remember_lowest(request, view)
         # Never past the search's own expiry: the cached answer keeps its expires_at (issue #395).
         ttl = min(settings.public_search_cache_seconds, (view.expires_at - datetime.now(timezone.utc)).total_seconds() - 60)
         if view.status == "complete" and ttl > 0:
@@ -608,13 +616,25 @@ async def book_payment_test(request: PublicGroupBookingRequest, actor_user_id: s
     return PublicBookingCreated(reference=reference, access_token=token, booking=await booking_view(reference))
 
 
+async def _is_test_group(ticket_id) -> bool:
+    from app.services.group_ticketing import TicketNotFound, find_ticket
+
+    try:
+        return (await find_ticket(str(ticket_id))).vendor == TEST_PROVIDER
+    except TicketNotFound:
+        return False
+
+
 async def book_group(request: PublicGroupBookingRequest) -> PublicBookingCreated:
     hold_request = GroupHoldRequest(
         ticket_id=request.ticket_id, adults=request.adults, children=request.children, infants=request.infants, contact=request.contact,
         passengers=request.passengers, fare_terms_acknowledged=request.fare_terms_acknowledged, selling_price_per_adult=None,
     )
     # Children or infants: always a request (owner, 12 Dec 2026); the seats are confirmed by staff, nothing is held or paid here.
-    live = settings.public_group_booking_enabled and not (request.children or request.infants)
+    test = await _is_test_group(request.ticket_id)  # travelian#432: the test group is always held, and paid by bank transfer only
+    if test and request.payment_method != "bank_transfer":
+        raise PublicError(409, "This test flight is paid by bank transfer only. Choose bank transfer.", "method_unavailable")
+    live = (settings.public_group_booking_enabled or test) and not (request.children or request.infants)
     if live and request.payment_method == "jazzcash" and not (await payment_methods()).jazzcash:
         raise PublicError(409, "JazzCash isn't available yet. Choose card or bank transfer.", "method_unavailable")
     if live and request.payment_method == "bank_transfer" and not (await payment_methods()).bank_transfer:
@@ -676,6 +696,8 @@ def _flight_hold_allowed(quote) -> bool:
     """The website may hold this fare at the supplier: switched on, booking on for its provider, not a restricted airline."""
     from app.services import live_flights, restricted_airlines
 
+    if quote is not None and quote.provider == TEST_PROVIDER:
+        return True  # travelian#432: a test fare is held (no supplier), whatever the live booking switch says; its own switch is checked at the hold
     return (settings.public_flight_booking_enabled and quote is not None and live_flights.booking_enabled(quote.provider)
             and not any(restricted_airlines.segment_restricted(ref.segment) for ref in quote.refs))
 
@@ -684,6 +706,8 @@ def card_allowed(provider: str | None) -> bool:
     """Online payment (card / 1Link through PayFast, or card / Alfa Wallet / Alfalah account through Bank Alfalah) for every flight supplier, only while one
     of them may take payments (production, or its test mode switched on). Where the gateway
     can't issue a supplier's tickets yet (SooperFare), a paid booking goes to staff with a red alert."""
+    if provider == TEST_PROVIDER:  # travelian#432: a test flight is never charged to a card (PayFast and Alfalah are never used)
+        return False
     return (payfast.payments_allowed() and suppliers.on_now("payfast")) or (alfalah.payments_allowed() and suppliers.on_now("alfalah"))
 
 
@@ -709,6 +733,8 @@ async def flight_payment_options(search_id: str, fare_ids: list[str]) -> FlightP
     provider = refs[0].provider
     held = (settings.public_flight_booking_enabled and live_flights.booking_enabled(provider)
             and not any(restricted_airlines.segment_restricted(ref.segment) for ref in refs))
+    if provider == TEST_PROVIDER:  # travelian#432: held, paid by bank transfer only
+        return FlightPaymentOptions(held=True, card=False, alfalah=False, bank_transfer=(await payment_methods()).bank_transfer, jazzcash=False)
     if not held:
         return FlightPaymentOptions(held=False, card=False, bank_transfer=False, jazzcash=False)
     methods = await payment_methods()
@@ -749,6 +775,8 @@ async def _hold_flight(hold_request: HoldRequest, request: PublicFlightRequest, 
     from app.services import flight_holds
 
     method = request.payment_method
+    if quote.provider == TEST_PROVIDER and method != "bank_transfer":  # travelian#432: bank transfer only, never a card
+        raise PublicError(409, "This test flight is paid by bank transfer only. Choose bank transfer.", "method_unavailable")
     if method == "card" and not card_allowed(quote.provider):
         raise PublicError(409, "Card payment isn't available right now. Choose another payment method.", "method_unavailable")
     if method == "jazzcash" and not (await payment_methods()).jazzcash:
@@ -944,7 +972,7 @@ async def _booking_view(reference: str) -> tuple[PublicBookingView, str]:
     first = booking.itinerary[0] if booking.itinerary and isinstance(booking.itinerary[0], dict) else {}
     travelers = [f"{t.title} {t.first_name} {t.last_name}".strip() for t in (people.travelers if people else [])]
     tickets = [t.ticket_number for t in (people.travelers if people else []) if t.ticket_number] if status == "issued" else []
-    can_pay = (status == "held" and booking.payment_status != "paid" and card_allowed(None)
+    can_pay = (status == "held" and booking.payment_status != "paid" and card_allowed(TEST_PROVIDER if is_test_reference(booking.reference) else None)
                and not booking.price_change.get("accepted") is False and booking.booking_status == "held")
     return PublicBookingView(
         reference=booking.reference, status=status, payment_status=booking.payment_status,  # type: ignore[arg-type]
@@ -1057,6 +1085,8 @@ class CheckoutView(BaseModel):
 
 
 async def start_payment(reference: str, token: str) -> CheckoutView:
+    if is_test_reference(reference):  # travelian#432: a test booking never reaches PayFast
+        raise PublicError(409, "A test flight is paid by bank transfer, not by card.", "not_payable")
     view = await open_booking(reference, token)
     if not await payfast_on():  # UAT PayFast only with PAYFAST_ALLOW_UAT (test money)
         raise PublicError(503, "Online payment isn't available right now.", "payments_off")
@@ -1133,6 +1163,8 @@ def alfalah_return_url() -> str:
 
 async def start_alfalah_payment(reference: str, token: str) -> CheckoutView:
     """The APG checkout form for the amount due (plus the card fee). The browser posts `fields` to `action`."""
+    if is_test_reference(reference):  # travelian#432: a test booking never reaches Bank Alfalah
+        raise PublicError(409, "A test flight is paid by bank transfer, not by card.", "not_payable")
     view = await open_booking(reference, token)
     if not await alfalah_on():  # sandbox APG only with ALFALAH_ALLOW_SANDBOX (test money)
         raise PublicError(503, "Online payment isn't available right now.", "payments_off")

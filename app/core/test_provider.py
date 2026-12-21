@@ -9,6 +9,10 @@ from __future__ import annotations
 TEST_PROVIDER = "travelian_test"
 #: Only test bookings get this reference: "-" is not in a normal reference's random part.
 REFERENCE_PREFIX = "TRV-TEST-"
+#: supplier_settings rows (code, enabled) that keep the Super Admin's switches of where a test flight is shown (travelian#432). The
+#: admin panel's switch is the provider's own row (TEST_PROVIDER).
+TEST_AGENCY_SWITCH = "travelian_test_agency"
+TEST_WEBSITE_SWITCH = "travelian_test_website"
 
 
 def is_test_reference(reference: str | None) -> bool:

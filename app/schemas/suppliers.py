@@ -54,3 +54,18 @@ class SupplierOrder(BaseModel):
     product: Product
     codes: list[str] = Field(max_length=20, description="Every supplier of the product, in the new order.")
     expected: list[str] = Field(max_length=20, description="The order shown before the change.")
+
+
+class TestFlightSwitches(BaseModel):
+    """Where the Travelian Test flight (Rs 20 per passenger, flights and a test group) is shown (travelian#432). Super Admin only."""
+    admin_panel: bool = Field(description="Staff in the admin panel. On by default.")
+    agencies: bool = Field(description="Agency accounts that have the Travelian Test provider turned on for them. On by default.")
+    website: bool = Field(description="The public website, for real customers. Off by default.")
+
+
+class TestFlightSwitchesChange(BaseModel):
+    """Switches left out keep their value."""
+    model_config = ConfigDict(extra="forbid")
+    admin_panel: bool | None = None
+    agencies: bool | None = None
+    website: bool | None = None

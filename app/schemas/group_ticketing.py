@@ -52,7 +52,8 @@ class GroupTicket(BaseModel):
 
 
 #: How each group source is named to viewers with the supplier names permission.
-PROVIDER_NAMES = {"dhillu_sahi": "Dhillu & Sahi", "skypass": "Skypass", "al_haider": "Al Haider", "al_ayyan": "Al Ayyan"}
+PROVIDER_NAMES = {"dhillu_sahi": "Dhillu & Sahi", "skypass": "Skypass", "al_haider": "Al Haider", "al_ayyan": "Al Ayyan",
+                  "travelian_test": "Travelian Test"}
 
 
 class GroupSource(BaseModel):

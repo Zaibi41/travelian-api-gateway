@@ -12418,6 +12418,18 @@
             ],
             "description": "Only with the cost and margin permission."
           },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True on the Travelian test group (Rs 20 a seat, nothing real is booked): show a \"Test flight\" badge with text. Sent to everyone who is shown it; it names no supplier.",
+            "title": "Test"
+          },
           "testing": {
             "anyOf": [
               {
@@ -26459,6 +26471,74 @@
           "message"
         ],
         "title": "TestEmailResult",
+        "type": "object"
+      },
+      "TestFlightSwitches": {
+        "description": "Where the Travelian Test flight (Rs 20 per passenger, flights and a test group) is shown (travelian#432). Super Admin only.",
+        "properties": {
+          "admin_panel": {
+            "description": "Staff in the admin panel. On by default.",
+            "title": "Admin Panel",
+            "type": "boolean"
+          },
+          "agencies": {
+            "description": "Agency accounts that have the Travelian Test provider turned on for them. On by default.",
+            "title": "Agencies",
+            "type": "boolean"
+          },
+          "website": {
+            "description": "The public website, for real customers. Off by default.",
+            "title": "Website",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "admin_panel",
+          "agencies",
+          "website"
+        ],
+        "title": "TestFlightSwitches",
+        "type": "object"
+      },
+      "TestFlightSwitchesChange": {
+        "additionalProperties": false,
+        "description": "Switches left out keep their value.",
+        "properties": {
+          "admin_panel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Panel"
+          },
+          "agencies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agencies"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "title": "TestFlightSwitchesChange",
         "type": "object"
       },
       "TicketNamePreview": {
@@ -45487,6 +45567,96 @@
         "summary": "SooperFare raw: Void",
         "tags": [
           "sooperfare supplier"
+        ]
+      }
+    },
+    "/v1/admin/suppliers/test-flight": {
+      "get": {
+        "description": "Where the Travelian Test flight is shown: admin panel, agency accounts, public website.",
+        "operationId": "get_test_flight_switches_v1_admin_suppliers_test_flight_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestFlightSwitches"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Test Flight Switches",
+        "tags": [
+          "admin integrations"
+        ]
+      },
+      "put": {
+        "description": "Turn the test flight on or off for the admin panel, agency accounts and the public website, each on its own (travelian#432).\nSuper Admin only; every change is audited. Off removes it from new searches; test bookings already made keep working.",
+        "operationId": "change_test_flight_switches_v1_admin_suppliers_test_flight_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestFlightSwitchesChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestFlightSwitches"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Test Flight Switches",
+        "tags": [
+          "admin integrations"
         ]
       }
     },

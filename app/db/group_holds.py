@@ -21,7 +21,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from app.db import agencies, finance
+from app.core.test_provider import TEST_PROVIDER
+from app.db import agencies, finance, test_ledger
 from app.db.supplier_bookings import _event
 
 RELEASE_PENDING, RELEASE_DONE, RELEASE_FAILED = "pending", "released", "failed"
@@ -103,7 +104,8 @@ def _load(connection, reference: str, lock: bool) -> GroupBooking:
     ).mappings().one_or_none()
     if row is None or row["booking_status"] in ("hold_pending", "hold_failed"):
         raise GroupHoldRefused(404, "Group booking not found.", "not_found")
-    paid = connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments WHERE booking_id = :b"), {"b": row["id"]})
+    paid = (test_ledger.paid_minor(connection, row["id"]) if row["provider_id"] == TEST_PROVIDER  # travelian#432: a test booking's money
+            else connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments WHERE booking_id = :b"), {"b": row["id"]}))
     adults = row["adults"] if isinstance(row["adults"], int) else connection.scalar(
         text("SELECT count(*) FROM booking_travelers WHERE booking_id = :b"), {"b": row["id"]})
     return GroupBooking(row["id"], row["reference"], row["pnr"], row["provider_id"], row["booking_status"], row["issuance_status"],
