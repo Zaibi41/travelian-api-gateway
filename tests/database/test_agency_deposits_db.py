@@ -14,9 +14,13 @@ from app.services import deposit_receipt, notifications
 KEY1 = "payment-proof/deposits/00000000-0000-4000-8000-00000000000{n}.pdf"
 TODAY = date.today()
 SIGNED = []
+REAL_INSPECT = deposit_receipt.inspect
 
 
 class FakeS3:
+    def generate_presigned_post(self, Bucket, Key, Fields, Conditions, ExpiresIn):  # noqa: N803
+        return {"url": f"https://s3.example/{Bucket}", "fields": {**Fields, "key": Key}}
+
     def generate_presigned_url(self, op, Params, ExpiresIn):  # noqa: N803
         SIGNED.append((Params["Key"], ExpiresIn))
         return f"https://signed.example/{Params['Key']}?expires={ExpiresIn}"
@@ -43,7 +47,7 @@ def world(database, monkeypatch):
     payment_accounts.deactivate(inactive.id)
     who = {"current": "owner1"}
     app.dependency_overrides[require_authenticated_user] = lambda: AuthenticatedUser(issuer="https://test.invalid", subject=who["current"], client_id="c")
-    monkeypatch.setattr(deposit_receipt, "inspect", lambda key, client=None: ("application/pdf", 12345))
+    monkeypatch.setattr(deposit_receipt, "inspect", lambda key, agency_id=None, client=None: ("application/pdf", 12345))
     monkeypatch.setattr("app.services.assets.s3_client", lambda: FakeS3())
     sent = []
 
@@ -331,6 +335,25 @@ def test_the_database_guards_submitted_fields_and_status(world):
 
 def test_receipt_upload_route_signs_only_allowed_types(world, monkeypatch):
     http = as_user(world, "owner1")
-    monkeypatch.setattr(deposit_receipt, "sign_upload", lambda ct, client=None: deposit_receipt.SignedProofUpload("u", {"k": "v"}, f"payment-proof/deposits/{ct[-3:]}", 5242880))
+    monkeypatch.setattr(deposit_receipt, "sign_upload", lambda agency, ct, client=None: deposit_receipt.SignedProofUpload("u", {"k": "v"}, f"payment-proof/agencies/{agency}/deposits/{ct[-3:]}", 5242880))
     assert http.post("/v1/agency/deposits/receipt-upload", json={"content_type": "application/pdf"}).json()["max_bytes"] == 5 * 1024 * 1024
     assert http.post("/v1/agency/deposits/receipt-upload", json={"content_type": "text/html"}).status_code == 422
+
+
+def test_a_deposit_must_use_the_signed_in_agencys_own_receipt_folder(world, monkeypatch):
+    http, _, who, account, *_ = world
+    monkeypatch.setattr(deposit_receipt, "inspect", REAL_INSPECT)
+    monkeypatch.setattr("app.core.config.settings.assets_bucket", "bucket")
+    who["current"] = "owner1"
+    assert http.post("/v1/agency/deposits/receipt-upload", json={"content_type": "application/pdf"}).json()["asset_key"].startswith("payment-proof/agencies/ag-d1/deposits/")
+    for key in ("payment-proof/agencies/ag-d2/deposits/00000000-0000-4000-8000-000000000001.pdf", KEY1.format(n=1)):
+        response = http.post("/v1/agency/deposits", json=body(account, receipt_key=key))
+        assert response.status_code == 422 and response.json()["code"] == "invalid_key"
+
+
+def test_old_shared_receipts_still_open_for_the_owner_and_finance(world):
+    http, _, who, account, *_ = world
+    saved = submit(world).json()["deposit"]  # saved with an old-style key
+    assert http.get(f"/v1/agency/deposits/{saved['id']}/receipt-link").status_code == 200
+    assert as_user(world, "fin").get(f"/v1/admin/finance/deposits/{saved['id']}/receipt-link").status_code == 200
+    assert SIGNED[0][0] == SIGNED[1][0] == KEY1.format(n=1)

@@ -1,6 +1,8 @@
 """Agency deposit receipts (frontend issue 381) in PRIVATE S3, as payment slips and expense receipts are.
 
-Kept under payment-proof/deposits/<uuid>.<ext>: the server's IAM policy already allows upload and read under
+Kept in the agency's own folder: payment-proof/agencies/<agency_id>/deposits/<uuid>.<ext> (the agency id comes from the signed-in
+viewer on the server, never from the request). Deposits saved before that live under payment-proof/deposits/<uuid>.<ext>; those keys
+still open, but no new deposit may use them. The server's IAM policy already allows upload and read under
 payment-proof/* and the bucket policy keeps that prefix private (deploy/aws-setup.sh), so no AWS change is needed.
 - The agency's browser uploads straight to S3 with a one-time signed POST (10 minutes); S3 enforces the type and 1 byte .. 5 MB.
 - Before a deposit is saved, the gateway reads the object's real type and size from S3 (HeadObject).
@@ -10,6 +12,7 @@ payment-proof/* and the bucket policy keeps that prefix private (deploy/aws-setu
 from __future__ import annotations
 
 import logging
+import re
 from uuid import uuid4
 
 from app.core.config import settings
@@ -18,26 +21,55 @@ from app.services.payment_proof import ProofError, SignedProofUpload
 
 logger = logging.getLogger(__name__)
 
-FOLDER = "payment-proof/deposits"
+FOLDER = "payment-proof/deposits"  # legacy shared folder: read only
+AGENCIES = "payment-proof/agencies"
 TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
 MAX_BYTES = 5 * 1024 * 1024
 LINK_SECONDS = 300
+_AGENCY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
-def valid_key(key: str | None) -> bool:
-    if not key or not key.startswith(f"{FOLDER}/") or ".." in key or len(key) > 300:
-        return False
-    stem, _, extension = key[len(FOLDER) + 1:].rpartition(".")
+def agency_folder(agency_id: str) -> str:
+    if not isinstance(agency_id, str) or not _AGENCY.fullmatch(agency_id):
+        raise ProofError(403, "Your agency can't upload receipts right now.", "no_agency")
+    return f"{AGENCIES}/{agency_id}/deposits"
+
+
+def _file_ok(name: str) -> bool:
+    stem, _, extension = name.rpartition(".")
     return extension in TYPES.values() and len(stem) == 36 and "/" not in stem
 
 
-def sign_upload(content_type: str, client=None) -> SignedProofUpload:
+def valid_key(key: str | None, agency_id: str | None = None, *, saving: bool = False) -> bool:
+    """Reading (default): the old shared folder, or an agency folder (only agency_id's own when given; any when None, for Finance).
+    Saving: only the given agency's own folder, never the old shared folder or another agency's."""
+    if not key or ".." in key or len(key) > 300:
+        return False
+    if saving and agency_id is None:
+        return False
+    if agency_id is not None:
+        try:
+            own = agency_folder(agency_id)
+        except ProofError:
+            return False
+        if key.startswith(f"{own}/"):
+            return _file_ok(key[len(own) + 1:])
+        if saving:
+            return False
+    elif key.startswith(f"{AGENCIES}/"):
+        agency, _, rest = key[len(AGENCIES) + 1:].partition("/")
+        folder, _, name = rest.partition("/")
+        return bool(_AGENCY.fullmatch(agency)) and folder == "deposits" and _file_ok(name)
+    return key.startswith(f"{FOLDER}/") and _file_ok(key[len(FOLDER) + 1:])
+
+
+def sign_upload(agency_id: str | None, content_type: str, client=None) -> SignedProofUpload:
     extension = TYPES.get(content_type)
     if extension is None:
         raise ProofError(422, "Upload a JPG, PNG, WebP or PDF file.", "invalid_type")
     if not settings.assets_bucket:
         raise ProofError(503, "Receipt upload isn't available right now.", "uploads_off")
-    key = f"{FOLDER}/{uuid4()}.{extension}"
+    key = f"{agency_folder(agency_id)}/{uuid4()}.{extension}"
     try:
         post = (client or assets.s3_client()).generate_presigned_post(
             Bucket=settings.assets_bucket, Key=key, Fields={"Content-Type": content_type, "Cache-Control": "private, no-store"},
@@ -50,9 +82,9 @@ def sign_upload(content_type: str, client=None) -> SignedProofUpload:
     return SignedProofUpload(url=post["url"], fields=post["fields"], asset_key=key, max_bytes=MAX_BYTES)
 
 
-def inspect(key: str, client=None) -> tuple[str, int]:
-    """The uploaded object's real content type and size, checked against the rules."""
-    if not valid_key(key):
+def inspect(key: str, agency_id: str | None = None, client=None) -> tuple[str, int]:
+    """The uploaded object's real content type and size, checked against the rules. The key must be in the agency's own folder."""
+    if not valid_key(key, agency_id, saving=True):
         raise ProofError(422, "Upload the receipt first, then send the deposit.", "invalid_key")
     try:
         head = (client or assets.s3_client()).head_object(Bucket=settings.assets_bucket, Key=key)
@@ -72,8 +104,8 @@ def inspect(key: str, client=None) -> tuple[str, int]:
     return kind, size
 
 
-def signed_link(key: str, client=None) -> str:
-    if not valid_key(key):
+def signed_link(key: str, agency_id: str | None = None, client=None) -> str:
+    if not valid_key(key, agency_id):
         raise ProofError(404, "Receipt not found.", "not_found")
     try:
         return (client or assets.s3_client()).generate_presigned_url(
