@@ -7,6 +7,7 @@ from app.api.routes.admin_bookings import router as admin_bookings_router
 from app.api.routes.admin_dashboard import router as admin_dashboard_router
 from app.api.routes.agency_dashboard import router as agency_dashboard_router
 from app.api.routes.agency_bookings import router as agency_bookings_router
+from app.api.routes.agency_books import admin_router as agency_books_admin_router, router as agency_books_router
 from app.api.routes.agency_pricing import router as agency_pricing_router
 from app.api.routes.agency_logo import router as agency_logo_router
 from app.api.routes.agency_reports import router as agency_reports_router
@@ -88,6 +89,8 @@ router.include_router(agency_dashboard_router)
 router.include_router(agency_bookings_router)
 router.include_router(agency_logo_router)
 router.include_router(agency_wallet_router)
+router.include_router(agency_books_router)
+router.include_router(agency_books_admin_router)
 router.include_router(agency_deposits_router)
 router.include_router(agency_staff_router)
 router.include_router(agency_reports_router)
