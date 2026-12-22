@@ -115,3 +115,15 @@ def test_staff_get_only_the_screens_the_owner_switched_on(two, database):
     with pytest.raises(HTTPException):
         asyncio.run(routes.require(viewer, "accounts"))
     assert refused(books.set_staff_access, "ag-b", ACTOR, staff, {"accounts": True}) == "not_found"
+
+
+def test_a_sale_cannot_name_another_agencys_customer(two, database):
+    connection, _, _ = database
+    a, b = two
+    theirs = "55555555-4443-4443-8443-443443443443"
+    connection.execute(sa.text("INSERT INTO saved_people (id, owner_agency_id, first_name, last_name) VALUES (:i, :a, 'Sana', 'Raza')"),
+                       {"i": theirs, "a": b})
+    assert refused(books.add_sale, a, ACTOR, sale(customer_person_id=theirs), booking_reference=None, received_minor=0,
+                   account_id=None) == "invalid_customer"
+    own = books.add_sale(a, ACTOR, sale(), booking_reference=None, received_minor=0, account_id=None)
+    assert refused(books.update_sale, a, own, sale(customer_person_id=theirs)) == "invalid_customer"
