@@ -40,9 +40,13 @@ def _super_admin(connection, identity):
     return actor
 
 
-def _remove_user(connection, actor, user) -> None:
+def _remove_user(connection, actor, user, reason: str) -> None:
     if user["id"] == actor.id:
         raise HTTPException(403, "You can't delete your own account.")
+    # Never guess the sign-in name: a wrong one reads as "already gone" and would leave the account behind.
+    if not user["cognito_username"]:
+        raise HTTPException(409, f"{user['email'] or 'A user'} hasn't signed in since names were added, so their sign-in"
+                                 " account isn't known yet. Ask them to sign in once. Nothing was deleted.")
     # The audit log keeps the person's own sign-in entries; anything they did to other records keeps their account.
     if connection.scalar(text(
             "SELECT 1 FROM finance_audit_log WHERE actor_user_id = :id"
@@ -54,11 +58,15 @@ def _remove_user(connection, actor, user) -> None:
                       "DELETE FROM user_permissions WHERE user_id = :id",
                       "DELETE FROM users WHERE id = :id"):
         connection.execute(text(statement), {"id": user["id"]})
+    # The sign-in id stays in the log: app.db.users refuses it, so a session still open can't recreate the user.
+    audit(connection, Actor(actor.id, actor.role), "user_deleted", "user", user["id"],
+          before={"email": user["email"], "name": user["display_name"], "role": user["role"], "sub": user["cognito_sub"]},
+          reason=reason)
 
 
 def _delete_sign_in(users) -> None:
     for user in users:
-        cognito_admin.delete_user(user["cognito_username"] or user["cognito_sub"])
+        cognito_admin.delete_user(user["cognito_username"])
 
 
 def delete_user(identity, user_id, reason: str) -> None:
@@ -68,11 +76,9 @@ def delete_user(identity, user_id, reason: str) -> None:
         if user is None:
             raise HTTPException(404, "User not found.")
         try:
-            _remove_user(connection, actor, user)
+            _remove_user(connection, actor, user, reason)
         except IntegrityError:
             raise HTTPException(409, USER_HAS_RECORDS) from None
-        audit(connection, Actor(actor.id, actor.role), "user_deleted", "user", user["id"],
-              before={"email": user["email"], "name": user["display_name"], "role": user["role"]}, reason=reason)
         _delete_sign_in([user])
 
 
@@ -92,7 +98,7 @@ def delete_agency(identity, agency_id: str, reason: str) -> None:
             {"id": agency_id}).mappings().all()
         try:
             for user in users:
-                _remove_user(connection, actor, user)
+                _remove_user(connection, actor, user, reason)
             for table in ("agency_cognito_assignments", "agency_applications", "agency_events", "agency_integrations"):
                 connection.execute(text(f"DELETE FROM {table} WHERE agency_id = :id"), {"id": agency_id})
             connection.execute(text("DELETE FROM agencies WHERE id = :id"), {"id": agency_id})
