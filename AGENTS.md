@@ -1,5 +1,15 @@
 # Agent guidance
 
+## Removing users or agencies (live data)
+- Sign-in accounts live in AWS Cognito, not in the database. Deleting database rows alone leaves the account behind,
+  and signing up again with that email fails with "already exists".
+- Any removal of users must also delete their Cognito accounts (`cognito-idp admin-delete-user`).
+- Both deletes are permanent: back up the database, list exactly what will be deleted, and get the owner's approval
+  first. A database backup does not contain Cognito accounts.
+- Any delete button or delete endpoint for a user or agency must do both in one action: remove the database records and
+  the Cognito accounts. The gateway does this, never the frontend. If the Cognito delete fails, report it; never show
+  the deletion as complete.
+
 ## Identifier conventions
 
 - Generate new Travelian-owned public resource IDs in canonical, lowercase, hyphenated UUID format. Use `str(uuid4())` for newly created resources and `str(uuid5(...))` only when stable deterministic identity is required.
