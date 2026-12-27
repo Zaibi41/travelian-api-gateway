@@ -7,7 +7,6 @@ Revision ID: 0070_audit_actor_link
 Revises: 0069_agency_books
 """
 
-import sqlalchemy as sa
 from alembic import op
 
 revision = "0070_audit_actor_link"
@@ -17,9 +16,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    for key in sa.inspect(op.get_bind()).get_foreign_keys("finance_audit_log"):
-        if key["constrained_columns"] == ["actor_user_id"]:
-            op.drop_constraint(key["name"], "finance_audit_log", type_="foreignkey")
+    # PostgreSQL's default name for the key migration 0028 created; written out so offline SQL can be generated.
+    op.drop_constraint("finance_audit_log_actor_user_id_fkey", "finance_audit_log", type_="foreignkey")
 
 
 def downgrade() -> None:
