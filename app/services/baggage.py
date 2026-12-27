@@ -1,7 +1,7 @@
 """Baggage, one way everywhere (#36): the API, the itinerary PDF and the emails all format through here, and the
 website's src/lib/baggage.ts follows the same rules (tests/baggage_cases.json is the shared table of cases).
 
-Short form, hand carry first:  "7 kg" (hand carry only) · "7+20 kg" · "7+1×23 kg" · "7 kg + 1 pc"
+Short form, hand carry first:  "7 kg" (hand carry only) · "7+20 kg" · "7+23+23 kg" (two checked bags) · "7+1×23 kg" · "7 kg + 1 pc"
 Full words (tooltips, PDF, email): "7 kg hand carry + 20 kg checked" · "7 kg hand carry only, no checked bag"
 Unknown: "Baggage: check with airline". Never a raw supplier code. A hand carry is never assumed, except Southair's
 7 kg (SOUTHAIR_HAND_CARRY_KG): other suppliers without a hand-carry value show "20 kg checked".
@@ -23,11 +23,13 @@ _MAX_KG = 100  # anything heavier is not a baggage allowance we can trust
 @dataclass(frozen=True)
 class Baggage:
     """hand_kg: hand carry. Checked baggage is either a total weight (checked_kg) or pieces (pieces, optionally
-    piece_kg each). 0 checked kg or 0 pieces means no checked bag; None means not known."""
+    piece_kg each). 0 checked kg or 0 pieces means no checked bag; None means not known. bag_kgs: each bag's weight when
+    the supplier lists two or more (checked_kg is then their total)."""
     hand_kg: int | None = None
     checked_kg: int | None = None
     pieces: int | None = None
     piece_kg: int | None = None
+    bag_kgs: tuple[int, ...] | None = None
 
     @property
     def known(self) -> bool:
@@ -50,6 +52,10 @@ class Baggage:
             if hand is None:
                 return f"{piece} checked"
             return f"{hand}+{piece}" if self.piece_kg else f"{hand} kg + {piece}"
+        if self.bag_kgs:
+            if hand is None:
+                return " + ".join(f"{kg} kg" for kg in self.bag_kgs) + " checked"
+            return "+".join(str(kg) for kg in (hand, *self.bag_kgs)) + " kg"
         if checked:
             return f"{hand}+{checked} kg" if hand is not None else f"{checked} kg checked"
         # No checked bag ("7 kg"), or checked not known ("7 kg hand carry": never read as "no checked bag").
@@ -65,6 +71,8 @@ class Baggage:
             noun = "piece" if self.pieces == 1 else "pieces"
             checked = f"{self.pieces} checked {noun}" + (f" of up to {self.piece_kg} kg each" if self.piece_kg and self.pieces > 1
                                                           else f" of up to {self.piece_kg} kg" if self.piece_kg else "")
+        elif self.bag_kgs:
+            checked = " + ".join(f"{kg} kg" for kg in self.bag_kgs) + " checked"
         elif self.checked_kg:
             checked = f"{self.checked_kg} kg checked"
         else:
@@ -104,6 +112,18 @@ _PLUS = re.compile(r"^(\d+)\s*\+\s*(\d+)\s*kgs?$", re.I)
 _PLUS_PIECES = re.compile(r"^(\d+)\s*\+\s*(\d+)\s*[x×]\s*(\d+)\s*kgs?$", re.I)
 _HAND_PLUS_PC = re.compile(r"^(\d+)\s*kgs?\s*\+\s*(\d+)\s*pcs?$", re.I)
 _WEIGHT = re.compile(r"^(\d+)\s*kgs?$", re.I)
+# Two or more checked bags: "7+23+23 kg" (hand carry first) and, in full words, "23 kg + 23 kg checked".
+_PLUS_BAGS = re.compile(r"^(\d+)((?:\s*\+\s*\d+){2,})\s*kgs?$", re.I)
+_BAGS_WORDS = re.compile(r"((?:\d+\s*kgs?\s*\+\s*)+\d+\s*kgs?)\s*checked", re.I)
+_BAG_LIST = re.compile(r"^\d+(?:\s*(?:kgs?)?\s*\+\s*\d+)+\s*(?:kgs?)?$", re.I)
+
+
+def _with_bags(hand_kg: int | None, text: str) -> Baggage:
+    """Checked bags listed one by one ("23+23"). Any weight that can't be trusted: the checked baggage is not known."""
+    weights = [_kg(number) for number in re.findall(r"\d+", text)]
+    if not weights or any(not weight for weight in weights) or sum(weights) > _MAX_KG * 2:
+        return Baggage(hand_kg=hand_kg)
+    return Baggage(hand_kg=hand_kg, checked_kg=sum(weights), bag_kgs=tuple(weights))
 
 
 def parse_text(text: str | None) -> Baggage:
@@ -118,6 +138,8 @@ def parse_text(text: str | None) -> Baggage:
         return Baggage(hand_kg=_kg(match[1]), pieces=int(match[2]))
     if match := _PLUS.match(value):  # our own short form "7+20 kg": hand carry first
         return Baggage(hand_kg=_kg(match[1]), checked_kg=_kg(match[2]))
+    if match := _PLUS_BAGS.match(value):
+        return _with_bags(_kg(match[1]), match[2])
     hand = _HAND.search(value)
     hand_kg = _kg(hand[1]) if hand else None
     if _NONE.match(value) or _NO_CHECKED.search(value):
@@ -126,6 +148,8 @@ def parse_text(text: str | None) -> Baggage:
         return Baggage(hand_kg=hand_kg, pieces=int(match[1]), piece_kg=_kg(match[2]))
     if match := _PIECES.search(value):
         return Baggage(hand_kg=hand_kg, pieces=int(match[1]), piece_kg=_kg(match[2]) if match[2] else None)
+    if match := _BAGS_WORDS.search(value):
+        return _with_bags(hand_kg, match[1])
     if match := _CHECKED.search(value):
         return Baggage(hand_kg=hand_kg, checked_kg=_kg(match[1]))
     if hand_kg is not None:
@@ -181,6 +205,8 @@ def from_group(checked: Any, hand_carry: Any) -> Baggage:
     The combined "20+7" strings are split by the vendor first (skypass.inventory.split_baggage)."""
     hand_kg = _kg(hand_carry)
     checked_kg = _kg(checked)
+    if checked_kg is None and _BAG_LIST.match(str(checked or "").strip()):
+        return _with_bags(hand_kg or None, str(checked))
     if checked_kg is None and checked not in (None, ""):
         parsed = parse_text(str(checked))
         return Baggage(hand_kg=hand_kg if hand_kg else parsed.hand_kg, checked_kg=parsed.checked_kg, pieces=parsed.pieces,
@@ -190,15 +216,22 @@ def from_group(checked: Any, hand_carry: Any) -> Baggage:
 
 def to_dict(baggage: Baggage) -> dict[str, int]:
     """What a booking stores (itinerary "baggage_parts"), so it is shown later without parsing text again."""
-    return {key: value for key, value in baggage.__dict__.items() if value is not None}
+    return {key: list(value) if isinstance(value, tuple) else value for key, value in baggage.__dict__.items() if value is not None}
 
 
 def from_dict(parts: Any) -> Baggage | None:
     if not isinstance(parts, dict):
         return None
     values = {key: parts.get(key) for key in ("hand_kg", "checked_kg", "pieces", "piece_kg")}
-    if any(value is not None and (not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= _MAX_KG) for value in values.values()):
+    limit = _MAX_KG * 2 if parts.get("bag_kgs") else _MAX_KG
+    if any(value is not None and (not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= limit) for value in values.values()):
         return None
+    bags = parts.get("bag_kgs")
+    if bags is not None and (not isinstance(bags, list) or not all(type(kg) is int and 0 < kg <= _MAX_KG for kg in bags)):
+        return None
+    if bags:  # checked_kg is the bags' total, which may pass one bag's limit
+        values["checked_kg"] = sum(bags)
+        values["bag_kgs"] = tuple(bags)
     return Baggage(**values)
 
 

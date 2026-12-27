@@ -55,7 +55,7 @@ def skypass_ticket():
     return _normalize_ticket(SkypassTicket.model_validate(SKYPASS_ROW)).tickets[0]
 
 
-@pytest.mark.parametrize("raw, expected", [("20+07", ("20", "7")), ("25+07 kg", ("25", "7")), ("0+7", ("0", "7")),
+@pytest.mark.parametrize("raw, expected", [("20+07", ("20", "7")), ("25+07 kg", ("25", "7")), ("0+7", ("0", "7")), ("23+23+07 KG", ("23+23", "7")), ("23+x+7", (None, None)),
                                            ("20", ("20", None)), ("", (None, None)), (None, (None, None))])
 def test_skypass_baggage_string_splits_into_checked_and_hand_carry(raw, expected):
     assert split_baggage(raw) == expected

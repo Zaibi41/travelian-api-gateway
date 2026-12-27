@@ -686,6 +686,26 @@ def list_sales(*, state: str | None = None, supplier: str | None = None, issued_
     return [_sale(r, passengers.get(r["id"], ())) for r in rows]
 
 
+def sale_with_history(number: int) -> tuple[Sale, list[dict]] | None:
+    """One entry by its number, and the audit log's events for it and the entries it corrected or was corrected by, oldest
+    first (frontend issue 472). Only who, what, when and why: the before and after values hold costs and are not read."""
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(text(_SALE_SELECT + " WHERE t.number = :n"), {"n": number}).mappings().one_or_none()
+        if row is None:
+            return None
+        sale = _sale(row, _passengers(connection, [row["id"]]).get(row["id"], ()))
+        events = connection.execute(text(
+            "WITH RECURSIVE earlier AS (SELECT id, corrects_sale_id FROM ticket_sale_entries WHERE id = :id"
+            "   UNION SELECT t.id, t.corrects_sale_id FROM ticket_sale_entries t JOIN earlier e ON t.id = e.corrects_sale_id),"
+            " chain AS (SELECT id FROM earlier"
+            "   UNION SELECT t.id FROM ticket_sale_entries t JOIN chain c ON t.corrects_sale_id = c.id)"
+            " SELECT l.at, l.action, l.actor_role, l.reason, coalesce(nullif(u.display_name, ''), u.email) AS actor_name, t.number"
+            " FROM finance_audit_log l JOIN ticket_sale_entries t ON t.id = l.entity_id LEFT JOIN users u ON u.id = l.actor_user_id"
+            " WHERE l.entity_type = 'ticket_sale' AND l.entity_id IN (SELECT id FROM chain) ORDER BY l.at, l.id"),
+            {"id": sale.id}).mappings().all()
+    return sale, [dict(event) for event in events]
+
+
 def _visible(connection, sale_id: str, own_user_id: str | None, states: tuple[str, ...]):
     """The entry, locked; own_user_id: a user without Finance may act only on entries they submitted (as they see only those)."""
     row = connection.execute(text("SELECT * FROM ticket_sale_entries WHERE id = :id FOR UPDATE"), {"id": sale_id}).mappings().one_or_none()

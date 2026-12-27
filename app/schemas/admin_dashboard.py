@@ -68,6 +68,7 @@ class DashboardSummary(BaseModel):
         False, description="True while the bookings table holds rows from a one-time import (sample/test data)."
     )
     generated_at: datetime
+    test_bookings: int | None = Field(None, description="Test bookings of the chosen product and provider: in no figure on the page. Omitted when there are none.")
     needs_action: NeedsAction
     business: BusinessResults
 

@@ -4956,6 +4956,18 @@
             "description": "The dashboard's Payment pending, on every tab: open holds not fully paid and not past their deadline, and Ticket Sale Entries sold with money still to collect.",
             "title": "Payment Pending"
           },
+          "test_bookings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Test bookings in the current filters: listed, but in no count. Omitted when there are none.",
+            "title": "Test Bookings"
+          },
           "unknown_issuance": {
             "anyOf": [
               {
@@ -8916,6 +8928,18 @@
             "default": "gateway_bookings",
             "title": "Source",
             "type": "string"
+          },
+          "test_bookings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Test bookings of the chosen product and provider: in no figure on the page. Omitted when there are none.",
+            "title": "Test Bookings"
           }
         },
         "required": [
@@ -22998,6 +23022,454 @@
           "adults"
         ],
         "title": "RoomRequest",
+        "type": "object"
+      },
+      "SaleDetail": {
+        "description": "One entry, read only (frontend issue 472). Purchased from needs the supplier names permission; cost and profit need\ncost and margin; neither is sent otherwise.",
+        "properties": {
+          "agency_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Name"
+          },
+          "airline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline"
+          },
+          "booked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Booked At"
+          },
+          "can_void": {
+            "default": false,
+            "title": "Can Void",
+            "type": "boolean"
+          },
+          "channel": {
+            "enum": [
+              "direct",
+              "b2b",
+              "other"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "corrected_by_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrected By Number"
+          },
+          "correction_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correction Reason"
+          },
+          "corrects_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrects Number"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer_name": {
+            "title": "Customer Name",
+            "type": "string"
+          },
+          "departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure At"
+          },
+          "due": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "editable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaleView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Super Admin, on a confirmed or pending entry: what the edit form starts from."
+          },
+          "final_pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Pnr"
+          },
+          "flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flight Number"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/SaleEvent"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued At"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "passengers": {
+            "items": {
+              "$ref": "#/components/schemas/SaleDetailPassenger"
+            },
+            "title": "Passengers",
+            "type": "array"
+          },
+          "payment_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Account"
+          },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
+          "profit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purchased_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchased From"
+          },
+          "received": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "rejected_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected Reason"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "sale": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "state": {
+            "enum": [
+              "confirmed",
+              "pending",
+              "rejected",
+              "reversed",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "title": "Submitted At",
+            "type": "string"
+          },
+          "supplier_booking_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Booking Ref"
+          },
+          "supplier_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "b2b_partner",
+                  "group_supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Type"
+          },
+          "ticket_status": {
+            "enum": [
+              "issued",
+              "on_hold",
+              "awaiting_final_pnr"
+            ],
+            "title": "Ticket Status",
+            "type": "string"
+          },
+          "ticketing_deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticketing Deadline"
+          },
+          "travel_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Travel Date"
+          }
+        },
+        "required": [
+          "number",
+          "state",
+          "ticket_status",
+          "channel",
+          "customer_name",
+          "passengers",
+          "submitted_at",
+          "sale",
+          "received",
+          "due",
+          "history"
+        ],
+        "title": "SaleDetail",
+        "type": "object"
+      },
+      "SaleDetailPassenger": {
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with the cost and margin permission."
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sale": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "ticket_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Number"
+          }
+        },
+        "required": [
+          "name",
+          "sale"
+        ],
+        "title": "SaleDetailPassenger",
+        "type": "object"
+      },
+      "SaleEvent": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By Name"
+          },
+          "by_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By Role"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "description": "The entry the event is on (a correction has its own number).",
+            "title": "Number",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "at",
+          "number",
+          "label"
+        ],
+        "title": "SaleEvent",
         "type": "object"
       },
       "SaleList": {
@@ -41020,6 +41492,65 @@
           }
         ],
         "summary": "Create Sale",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/entry/{number}": {
+      "get": {
+        "description": "As the list: Finance reads any entry; other staff only the ones they submitted. Agency and customer roles are refused.",
+        "operationId": "sale_detail_v1_admin_finance_ticket_sales_entry__number__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 2000000000,
+              "minimum": 1,
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sale Detail",
         "tags": [
           "admin finance"
         ]

@@ -3,6 +3,8 @@
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import sqlalchemy as sa
+
 from app.api.routes.admin_dashboard import ticket_sale_rows
 from app.core.field_visibility import ALL, NONE, BackOfficeUser, resolve_actions
 from app.db import finance, finance_ops as ops, payment_accounts, supplier_ledger as ledger
@@ -106,3 +108,85 @@ def test_bookings_list_holds_the_same_entries_as_the_dashboard_card(database):
     # Other cards: an entry is counted as the dashboard counts it; the card filter lists exactly what a card counts.
     assert flights.cards.all_bookings == 2 and flights.cards.unpaid == 1
     assert listing(FINANCE_VIEWER, product="flight", card="unpaid").total == flights.cards.unpaid
+
+
+def test_one_entry_read_only_with_its_history_and_only_what_the_viewer_may_see(database):
+    """Frontend issue 472: the details page a Bookings row opens."""
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.routes.finance_ops import sale_detail
+
+    ledger.set_opening(FIN, "airsial", 500_000 * RS, NOW - timedelta(days=2))
+    first = ops.create_sale(FIN, sale(pnr=None), finance_role=True)
+    corrected = ops.correct_sale(FIN, first.id, sale(pnr="EOTU4F", cost_minor=50_000 * RS), "Cost was wrong")
+
+    def read(viewer, number):
+        return asyncio.run(sale_detail(viewer, number))
+
+    view = read(FINANCE_VIEWER, corrected.number)
+    assert (view.number, view.pnr, view.corrects_number, view.state) == (corrected.number, "EOTU4F", first.number, "confirmed")
+    assert view.cost.amount_minor == 50_000 * RS and view.profit.amount_minor == 12_000 * RS and view.purchased_from
+    assert [e.label for e in view.history] == ["Saved and confirmed", "Reversed", "Saved as a correction"]
+    assert view.history[-1].reason == "Cost was wrong" and view.editable.id == corrected.id and view.can_void
+    old = read(FINANCE_VIEWER, first.number)
+    assert old.state == "reversed" and old.corrected_by_number == corrected.number and old.editable is None and not old.can_void
+    assert len(old.history) == 3
+
+    # The submitter without the cost and margin or supplier names permissions: neither is sent, nor any Edit or Void.
+    own = read(BackOfficeUser(FIN.user_id, "staff", NONE), corrected.number).model_dump(exclude_none=True)
+    assert not {"cost", "profit", "purchased_from", "supplier_type", "editable"} & set(own)
+    assert own["can_void"] is False and "cost" not in own["passengers"][0]
+    for viewer, number in ((OTHER_STAFF, corrected.number), (FINANCE_VIEWER, 999_999)):  # someone else's, and none
+        with pytest.raises(HTTPException) as error:
+            read(viewer, number)
+        assert error.value.status_code == 404
+    voided = ops.delete_sale(FIN, corrected.id, "Entered twice")
+    after = read(FINANCE_VIEWER, voided.number)
+    assert after.state == "deleted" and after.history[-1].label == "Voided" and not after.can_void
+
+
+def test_agency_roles_are_refused_the_entry(database):
+    """Frontend issue 472: agency owners and staff get nothing from the ticket sale addresses."""
+    from fastapi.testclient import TestClient
+
+    from app.core.authentication import AuthenticatedUser, require_authenticated_user
+    from app.main import app
+
+    connection, _, _ = database
+    roles = dict(connection.execute(sa.text("SELECT name, id FROM roles")).all())
+    connection.execute(sa.text("INSERT INTO agencies (id, name, status) VALUES ('ag-472', 'ag-472', 'active')"))
+    connection.execute(sa.text("INSERT INTO users (id, cognito_issuer, cognito_sub, role_id, email, display_name)"
+                               " VALUES ('owner-472', 'https://test.invalid', 'owner-472', :r, 'o@x.pk', 'Owner')"), {"r": roles["agency_owner"]})
+    connection.execute(sa.text("INSERT INTO agency_cognito_assignments (agency_id, issuer, subject, user_id)"
+                               " VALUES ('ag-472', 'https://test.invalid', 'owner-472', 'owner-472')"))
+    app.dependency_overrides[require_authenticated_user] = lambda: AuthenticatedUser(issuer="https://test.invalid", subject="owner-472", client_id="c")
+    try:
+        http = TestClient(app)
+        for path in ("/v1/admin/finance/ticket-sales", "/v1/admin/finance/ticket-sales/entry/1"):
+            assert http.get(path).status_code == 403, path
+    finally:
+        app.dependency_overrides.pop(require_authenticated_user, None)
+
+
+def test_test_bookings_are_counted_apart_not_in_the_cards(database):
+    """Frontend issue 469: the pages say how many test bookings they leave out."""
+    from dataclasses import replace
+
+    from app.services import admin_bookings
+
+    ledger.set_opening(FIN, "airsial", 500_000 * RS, NOW - timedelta(days=2))
+    ops.create_sale(FIN, sale(), finance_role=True)
+    real = ticket_sale_rows(FINANCE_VIEWER)
+    rows = real + [replace(real[0], booking_id="TRV-TEST-X", provider="travelian_test")]
+    query = admin_bookings.BookingListQuery(product=None, period="all", date_type="created", q=None, booking_status=None, payment_status=None,
+                                            issuance_status=None, provider=None, agency=None, card=None, limit=50, offset=0)
+    listed = admin_bookings.build_list(rows, query, NOW, 2, ALL)
+    counted = figures.build_counted_summary(rows, figures.DashboardQuery(), NOW, 2, True)
+    if not rows[-1].is_test:
+        raise AssertionError("the row must be a test booking")
+    assert (listed.total, listed.cards.all_bookings, listed.cards.test_bookings) == (2, 1, 1)
+    assert (counted.business.total_bookings, counted.test_bookings) == (1, 1)
+    assert figures.build_counted_summary(real, figures.DashboardQuery(), NOW, 2, True).test_bookings is None

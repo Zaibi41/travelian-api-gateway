@@ -82,8 +82,8 @@ def _query(viewer: BackOfficeUser, period: Period = "all", product: Product | No
 @router.get("/dashboard/summary", response_model=DashboardSummary, response_model_exclude_none=True)
 async def dashboard_summary(viewer: Viewer, period: Period = "all", product: Product | None = None, provider: ProviderParam = None):
     query = _query(viewer, period, product, provider)
-    bookings = await run_in_threadpool(_read_bookings, viewer)
-    return await run_in_threadpool(lambda: figures.build_summary(
+    bookings = await run_in_threadpool(_read_bookings, viewer, True)
+    return await run_in_threadpool(lambda: figures.build_counted_summary(
         bookings, query, _now(),
         window_hours=settings.dashboard_expiring_hold_hours,
         can_see_margin=viewer.visibility.cost_and_margin, profit_loader=_finance_profits,

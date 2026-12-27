@@ -251,6 +251,8 @@ def build_list(
         names = {(b.provider or "").strip() for b in tab} - {""}
         options.providers = [FilterOption(value=n.lower(), label=n) for n in sorted(names, key=str.lower)]
 
+    cards = build_cards(counted, query.product, now, window_hours)
+    cards.test_bookings = (len(in_filters) - len(counted)) or None  # travelian#469: the page says they aren't counted
     items = []
     for b in page:
         item = BookingListItem(
@@ -265,7 +267,7 @@ def build_list(
 
     return BookingList(
         contains_sample_data=any(is_sample(b) for b in bookings),
-        cards=build_cards(counted, query.product, now, window_hours),
+        cards=cards,
         filter_options=options, total=len(rows), limit=query.limit, offset=query.offset, items=items,
     )
 

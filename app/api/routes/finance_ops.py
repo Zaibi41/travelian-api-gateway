@@ -424,6 +424,100 @@ async def list_sales(viewer: Annotated[BackOfficeUser, Depends(require_back_offi
     return SaleList(items=[_sale_view(s) for s in items], can_confirm=_is_finance(viewer), can_edit=viewer.role in FULL_ACCESS_ROLES)
 
 
+HISTORY_LABELS = {
+    "ticket_sale_recorded": "Saved and confirmed", "ticket_sale_submitted": "Submitted", "ticket_sale_confirmed": "Confirmed",
+    "ticket_sale_rejected": "Rejected", "ticket_sale_final_pnr_recorded": "Final PNR recorded", "ticket_sale_supplier_paid": "Supplier paid",
+    "ticket_sale_corrected": "Edited", "ticket_sale_reversed": "Reversed", "ticket_sale_correction_recorded": "Saved as a correction",
+    "ticket_sale_voided": "Voided", "ticket_sale_deleted": "Voided",
+}
+
+
+class SaleEvent(BaseModel):
+    at: datetime
+    number: int = Field(description="The entry the event is on (a correction has its own number).")
+    label: str
+    by_name: str | None = None
+    by_role: str | None = None
+    reason: str | None = None
+
+
+class SaleDetailPassenger(BaseModel):
+    name: str
+    ticket_number: str | None = None
+    sale: BookingMoney
+    cost: BookingMoney | None = Field(None, description="Only with the cost and margin permission.")
+
+
+class SaleDetail(BaseModel):
+    """One entry, read only (frontend issue 472). Purchased from needs the supplier names permission; cost and profit need
+    cost and margin; neither is sent otherwise."""
+    number: int
+    state: Literal["confirmed", "pending", "rejected", "reversed", "deleted"]
+    ticket_status: Literal["issued", "on_hold", "awaiting_final_pnr"]
+    channel: Literal["direct", "b2b", "other"]
+    agency_name: str | None = None
+    customer_name: str
+    passengers: list[SaleDetailPassenger]
+    pnr: str | None = None
+    final_pnr: str | None = None
+    route: str | None = None
+    travel_date: date | None = None
+    departure_at: datetime | None = None
+    airline: str | None = None
+    flight_number: str | None = None
+    supplier_booking_ref: str | None = None
+    booked_at: datetime | None = None
+    issued_at: datetime | None = None
+    ticketing_deadline: datetime | None = None
+    submitted_at: datetime
+    purchased_from: str | None = None
+    supplier_type: Literal["own_airline_id", "b2b_partner", "group_supplier"] | None = None
+    cost: BookingMoney | None = None
+    sale: BookingMoney
+    received: BookingMoney
+    due: BookingMoney
+    profit: BookingMoney | None = None
+    payment_account: str | None = None
+    notes: str | None = None
+    rejected_reason: str | None = None
+    correction_reason: str | None = None
+    corrects_number: int | None = None
+    corrected_by_number: int | None = None
+    history: list[SaleEvent]
+    editable: SaleView | None = Field(None, description="Super Admin, on a confirmed or pending entry: what the edit form starts from.")
+    can_void: bool = False
+
+
+@router.get("/ticket-sales/entry/{number}", response_model=SaleDetail, response_model_exclude_none=True, responses={404: {}})
+async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_office)], number: int = PathParam(ge=1, le=2_000_000_000)) -> SaleDetail:
+    """As the list: Finance reads any entry; other staff only the ones they submitted. Agency and customer roles are refused."""
+    found = await run_in_threadpool(ops.sale_with_history, number)
+    if found is None or (not _is_finance(viewer) and found[0].submitted_by_user_id != viewer.user_id):
+        raise HTTPException(404, "Ticket sale not found.")
+    s, events = found
+    names, margin = viewer.visibility.supplier_names, viewer.visibility.cost_and_margin
+    full = viewer.role in FULL_ACCESS_ROLES
+    return SaleDetail(
+        number=s.number, state=s.state, ticket_status=s.ticket_status, channel=s.channel, agency_name=s.agency_name,  # type: ignore[arg-type]
+        customer_name=s.passenger_name, pnr=s.pnr, final_pnr=s.final_pnr, route=s.route, travel_date=s.travel_date,
+        departure_at=s.departure_at, airline=s.airline, flight_number=s.flight_number, supplier_booking_ref=s.supplier_booking_ref,
+        booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline, submitted_at=s.submitted_at,
+        passengers=[SaleDetailPassenger(name=p.name, ticket_number=p.ticket_number, sale=money(p.sale_minor),  # type: ignore[arg-type]
+                                        cost=money(p.cost_minor) if margin else None) for p in s.passengers],
+        purchased_from=(s.supplier_name or "Travelian — Direct (no platform)") if names else None,
+        supplier_type=s.supplier_type if names else None,  # type: ignore[arg-type]
+        cost=money(s.cost_minor) if margin else None, sale=money(s.sale_minor), received=money(s.received_minor),  # type: ignore[arg-type]
+        due=money(s.due_minor), profit=money(s.profit_minor) if margin else None, payment_account=s.payment_account,  # type: ignore[arg-type]
+        notes=s.notes, rejected_reason=s.rejected_reason, correction_reason=s.correction_reason,
+        corrects_number=s.corrects_number, corrected_by_number=s.corrected_by_number,
+        history=[SaleEvent(at=e["at"], number=e["number"], label=HISTORY_LABELS.get(e["action"]) or e["action"].replace("_", " ").capitalize(),
+                           by_name=e["actor_name"], by_role=e["actor_role"], reason=e["reason"]) for e in events
+                 if names or e["action"] != "ticket_sale_supplier_paid"],
+        editable=_sale_view(s) if full and s.state in ("confirmed", "pending") else None,
+        can_void=full and s.state in ("confirmed", "pending", "rejected"),
+    )
+
+
 class RejectRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 

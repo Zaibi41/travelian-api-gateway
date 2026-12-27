@@ -506,6 +506,44 @@
    },
    "short": "Baggage: check with airline",
    "detail": "Baggage: check with airline"
+  },
+  {
+   "source": "parts",
+   "input": {
+    "hand_kg": 7,
+    "checked_kg": 46,
+    "bag_kgs": [
+     23,
+     23
+    ]
+   },
+   "short": "7+23+23 kg",
+   "detail": "7 kg hand carry + 23 kg + 23 kg checked"
+  },
+  {
+   "source": "text",
+   "input": {
+    "text": "7+23+23 kg"
+   },
+   "short": "7+23+23 kg",
+   "detail": "7 kg hand carry + 23 kg + 23 kg checked"
+  },
+  {
+   "source": "text",
+   "input": {
+    "text": "7 kg hand carry + 23 kg + 23 kg checked"
+   },
+   "short": "7+23+23 kg",
+   "detail": "7 kg hand carry + 23 kg + 23 kg checked"
+  },
+  {
+   "source": "group",
+   "input": {
+    "checked": "23+23",
+    "hand_carry": "7"
+   },
+   "short": "7+23+23 kg",
+   "detail": "7 kg hand carry + 23 kg + 23 kg checked"
   }
  ]
 }
