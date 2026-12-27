@@ -36,6 +36,8 @@ class LedgerEntry(BaseModel):
 class WalletView(BaseModel):
     currency: Literal["PKR"] = "PKR"
     balance_minor: int
+    unpaid_holds_count: int = 0
+    unpaid_holds_minor: int = Field(0, description="Still due on running holds. Shown only: not reserved from the balance.")
     entries: list[LedgerEntry]
 
 
@@ -50,9 +52,10 @@ class WalletPayment(BaseModel):
 async def agency_wallet(viewer: Viewer):
     try:
         balance, entries = await run_in_threadpool(wallets.agency_statement, viewer.agency_id)
+        count, due = (await run_in_threadpool(wallets.unpaid_holds, viewer.agency_id)).get(viewer.agency_id, (0, 0))
     except wallets.Refused as error:
         return JSONResponse({"detail": error.message, "code": error.code}, status_code=error.status)
-    return WalletView(balance_minor=balance, entries=[
+    return WalletView(balance_minor=balance, unpaid_holds_count=count, unpaid_holds_minor=due, entries=[
         LedgerEntry(at=e.at, kind=e.kind, amount_minor=e.amount_minor, balance_minor=e.balance_minor, reference=e.reference, reason=e.reason)
         for e in reversed(entries)])
 

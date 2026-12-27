@@ -112,3 +112,14 @@ def test_account_ledger_lines_carry_pnr_passengers_and_ticket_numbers_for_search
     connection.execute(sa.text("UPDATE bookings SET product = 'group' WHERE reference = :r"), {"r": ref})
     (row,) = wallets.account_ledger("ag-w1")
     assert row["pnrs"] == ["XYZ789"]
+
+
+def test_unpaid_holds_are_counted_for_display_and_reserve_nothing(database):
+    """travelian#497: running holds that are not paid show what is still due; expired holds do not; the balance is as before."""
+    connection, _, _ = database
+    ref = setup(connection, 1_000_000, total_minor=1_000_000)
+    setup(connection, 0, total_minor=700_000, hold_expires_at=datetime.now(timezone.utc) - timedelta(hours=1))
+    assert wallets.unpaid_holds() == {"ag-w1": (1, 1_000_000)}
+    assert wallets.unpaid_holds("ag-w2") == {}
+    wallets.pay_booking("ag-w1", ref, "user-w1")  # nothing was reserved: the whole balance can still pay
+    assert wallets.unpaid_holds("ag-w1") == {} and balance(connection) == 0
