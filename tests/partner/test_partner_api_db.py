@@ -21,7 +21,7 @@ from app.schemas.flights import FlightSearchRequest
 from app.services import group_ticketing, hotel_search, live_flights, suppliers
 from app.vendors.hotels.hotelbeds.client import HotelbedsNotConfigured
 
-from tests.database.conftest import database  # noqa: F401 - fixture
+from tests.database.conftest import database, migrated_schema  # noqa: F401 - fixtures
 from tests.partner import tokens
 from tests.ratehawk import fixtures as ratehawk
 from tests.sooperfare.test_agency_visibility import sooperfare_fake
