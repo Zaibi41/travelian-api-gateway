@@ -552,6 +552,23 @@
             "title": "Amount Minor",
             "type": "integer"
           },
+          "charge_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reissue",
+                  "void",
+                  "penalty"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#495: the airline's charge for a reissue, void or penalty.",
+            "title": "Charge Type"
+          },
           "reason": {
             "maxLength": 500,
             "minLength": 1,
@@ -19560,6 +19577,17 @@
           "selling": {
             "$ref": "#/components/schemas/BookingMoney"
           },
+          "servicing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reissue, void and penalty charges, included in supplier_charge (and taken off the profit)."
+          },
           "shortfall": {
             "anyOf": [
               {
@@ -27144,7 +27172,10 @@
             "enum": [
               "issuance",
               "manual",
-              "supplier_report"
+              "supplier_report",
+              "reissue",
+              "void",
+              "penalty"
             ],
             "title": "Source",
             "type": "string"

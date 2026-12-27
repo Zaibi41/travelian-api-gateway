@@ -1074,6 +1074,7 @@ def settle(actor: finance.Actor, reference: str, *, method: str, refund_id: str 
                                    {"n": f"Applied in full as credit (booking {booking['reference']}).", "t": now, "id": refund_id})
         # Charges: reverse what is recorded per supplier, then the billable amount for the supplier that billed.
         for provider, total in connection.execute(text("SELECT provider_id, SUM(amount_minor)::bigint FROM supplier_charges WHERE booking_id = :b"
+                                                       f" AND source NOT IN {finance.SERVICING_SQL}"  # travelian#495: stay on top of it
                                                        " GROUP BY provider_id HAVING SUM(amount_minor) <> 0"), {"b": booking["id"]}).all():
             connection.execute(text("INSERT INTO supplier_charges (id, booking_id, provider_id, amount_minor, currency, source, reason, recorded_by_user_id,"
                                     " recorded_at) VALUES (:id, :b, :p, :a, :c, 'manual', :r, :u, :t)"),

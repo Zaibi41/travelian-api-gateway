@@ -16,12 +16,17 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.test_provider import TEST_PROVIDER, is_test_reference
 from app.db import agencies, test_ledger
 
 REFUND_METHODS = ("bank_transfer", "jazzcash", "1link", "payfast", "alfalah")
 FEE_SOURCES = ("recorded", "estimated", "settlement")
+#: travelian#495: supplier_charges.source of an airline's charge or fee for a reissue, void or penalty (migration 0072).
+#: These are added to the booking's cost on top of what the ticket cost; the other sources are the ticket itself.
+SERVICING_SOURCES = ("reissue", "void", "penalty")
+SERVICING_SQL = "('reissue', 'void', 'penalty')"
 
 
 class FinanceRefused(Exception):
@@ -240,12 +245,17 @@ def record_issue_charges(connection, booking_id: str, actor_user_id: str | None)
 
 
 def add_supplier_charge(reference: str, actor: Actor, *, amount_minor: int, reason: str, traveler_position: int | None = None,
-                        supplier_reference: str | None = None) -> SupplierCharge:
-    """Finance records (or corrects, with a negative amount) what the supplier charged. A reason is required."""
+                        supplier_reference: str | None = None, charge_type: str | None = None) -> SupplierCharge:
+    """Finance records (or corrects, with a negative amount) what the supplier charged. A reason is required.
+    charge_type (travelian#495): a reissue, void or penalty charge, kept as its own entry; the original sale is not changed
+    and nothing is charged to the customer or agency."""
     if amount_minor == 0:
         raise FinanceRefused(422, "Enter an amount other than zero.", "invalid_amount")
     if not reason or not reason.strip():
         raise FinanceRefused(422, "Say why this charge is recorded.", "reason_required")
+    if charge_type is not None and charge_type not in SERVICING_SOURCES:
+        raise FinanceRefused(422, "Choose reissue, void or penalty.", "invalid_type")
+    source = charge_type or "manual"
     with agencies.application_engine().begin() as connection:
         booking = _booking(connection, reference, lock=True)
         if is_test_reference(booking.reference):
@@ -259,16 +269,38 @@ def add_supplier_charge(reference: str, actor: Actor, *, amount_minor: int, reas
         total = connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM supplier_charges WHERE booking_id = :b"), {"b": booking.id})
         if total + amount_minor < 0:
             raise FinanceRefused(409, "The charges on this booking can't go below zero.", "below_zero")
+        provider_id = booking.provider_id
+        if charge_type:
+            recorded = connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0)::bigint FROM supplier_charges WHERE booking_id = :b AND source = :s"),
+                                         {"b": booking.id, "s": charge_type})
+            if recorded + amount_minor < 0:
+                raise FinanceRefused(409, f"The {charge_type} charges on this booking can't go below zero.", "below_zero")
+            provider_id = _billing_supplier(connection, booking.id) or provider_id  # the supplier whose balance pays for this ticket
         charge_id = str(uuid4())
-        connection.execute(text(
-            "INSERT INTO supplier_charges (id, booking_id, traveler_id, provider_id, amount_minor, currency, source, supplier_reference, reason,"
-            " recorded_by_user_id) VALUES (:id, :b, :t, :p, :a, :c, 'manual', :sref, :reason, :u)"),
-            {"id": charge_id, "b": booking.id, "t": traveler_id, "p": booking.provider_id, "a": amount_minor, "c": booking.currency,
-             "sref": (supplier_reference or "").strip() or None, "reason": reason.strip(), "u": actor.user_id})
+        try:
+            connection.execute(text(
+                "INSERT INTO supplier_charges (id, booking_id, traveler_id, provider_id, amount_minor, currency, source, supplier_reference, reason,"
+                " recorded_by_user_id) VALUES (:id, :b, :t, :p, :a, :c, :src, :sref, :reason, :u)"),
+                {"id": charge_id, "b": booking.id, "t": traveler_id, "p": provider_id, "a": amount_minor, "c": booking.currency, "src": source,
+                 "sref": (supplier_reference or "").strip() or None, "reason": reason.strip(), "u": actor.user_id})
+        except IntegrityError as error:
+            if "ck_supplier_charges_source" not in str(error):
+                raise
+            raise FinanceRefused(503, "Reissue, void and penalty charges need the latest Finance update on the server (migration 0072).",
+                                 "not_migrated") from None
         audit(connection, actor, "supplier_charge_recorded", "supplier_charge", charge_id, booking_id=booking.id,
               before={"charges_total_minor": total}, after={"amount_minor": amount_minor, "charges_total_minor": total + amount_minor,
-                                                            "source": "manual"}, reason=reason.strip())
+                                                            "source": source}, reason=reason.strip())
     return next(c for c in supplier_charges_for(booking.id) if c.id == charge_id)
+
+
+def _billing_supplier(connection, booking_id: str) -> str | None:
+    """The supplier named on the booking's supplier billable amount (migration 0037), if any."""
+    from app.db import online_attempts
+
+    if not online_attempts.has_finance_ops(connection):
+        return None
+    return connection.scalar(text("SELECT supplier_id FROM booking_supplier_billing WHERE booking_id = :b"), {"b": booking_id})
 
 
 def supplier_charges_for(booking_id: str, connection=None) -> list[SupplierCharge]:

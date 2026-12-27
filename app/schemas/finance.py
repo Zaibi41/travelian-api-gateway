@@ -52,7 +52,7 @@ class SupplierChargeView(BaseModel):
     traveler_position: int | None = None
     traveler_name: str | None = None
     amount: BookingMoney
-    source: Literal["issuance", "manual", "supplier_report"]
+    source: Literal["issuance", "manual", "supplier_report", "reissue", "void", "penalty"]
     supplier_reference: str | None = None
     reason: str | None = None
     recorded_by_user_id: str | None = None
@@ -64,6 +64,7 @@ class AddSupplierChargeRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
     traveler_position: int | None = Field(None, ge=0)
     supplier_reference: str | None = Field(None, max_length=120)
+    charge_type: Literal["reissue", "void", "penalty"] | None = Field(None, description="travelian#495: the airline's charge for a reissue, void or penalty.")
 
 
 class PaymentFeeView(BaseModel):
@@ -126,6 +127,7 @@ class ProfitView(BaseModel):
     fees_charged: BookingMoney = Field(description="Fees the customer paid on top of the fare (card fee).")
     supplier_charge: BookingMoney | None = Field(None, description="Null when not known.")
     supplier_charge_basis: Literal["billable", "recorded", "quoted", "not_known"]
+    servicing: BookingMoney | None = Field(None, description="Reissue, void and penalty charges, included in supplier_charge (and taken off the profit).")
     payment_fees: BookingMoney
     refunds: BookingMoney
     shortfall: BookingMoney | None = Field(None, description="D57: accepted payment difference (less received than the total).")
