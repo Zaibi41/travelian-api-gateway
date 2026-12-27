@@ -1235,7 +1235,8 @@ def pending_tickets(now: datetime) -> list[PendingTicket]:
                    COALESCE(NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), ''), a.name) AS customer,
                    COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0)::bigint AS paid,
                    COALESCE((SELECT s.amount_minor FROM booking_payment_shortfalls s WHERE s.booking_id = b.id), 0)::bigint AS accepted,
-                   EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id) AS has_charge
+                   EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id
+                          AND s.source NOT IN ('reissue', 'void', 'penalty')) AS has_charge
             FROM bookings b LEFT JOIN booking_customers c ON c.booking_id = b.id LEFT JOIN agencies a ON a.id = b.agency_id
             WHERE b.product IN ('flight', 'group') AND b.booking_status = ANY(:open) AND b.import_source IS NULL
               AND COALESCE(b.currency, 'PKR') = 'PKR'
