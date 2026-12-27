@@ -41,9 +41,32 @@
             ],
             "title": "Note"
           },
+          "passengers": {
+            "description": "Passenger names, for searching.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Passengers",
+            "type": "array"
+          },
+          "pnrs": {
+            "description": "The booking's PNR and final PNR, for searching.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Pnrs",
+            "type": "array"
+          },
           "reference": {
             "title": "Reference",
             "type": "string"
+          },
+          "ticket_numbers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ticket Numbers",
+            "type": "array"
           }
         },
         "required": [
