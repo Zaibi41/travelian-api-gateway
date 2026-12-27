@@ -357,3 +357,11 @@ def test_old_shared_receipts_still_open_for_the_owner_and_finance(world):
     assert http.get(f"/v1/agency/deposits/{saved['id']}/receipt-link").status_code == 200
     assert as_user(world, "fin").get(f"/v1/admin/finance/deposits/{saved['id']}/receipt-link").status_code == 200
     assert SIGNED[0][0] == SIGNED[1][0] == KEY1.format(n=1)
+
+
+def test_a_receipt_in_the_agencys_own_folder_is_saved(world):
+    """Frontend issue 442: the key the receipt upload signs today must pass the table's check."""
+    key = f"{deposit_receipt.agency_folder('ag-d1')}/00000000-0000-4000-8000-000000000009.pdf"
+    response = submit(world, receipt_key=key)
+    assert response.status_code == 201, response.text
+    assert response.json()["deposit"]["status"] == "pending"
