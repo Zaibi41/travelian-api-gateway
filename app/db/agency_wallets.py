@@ -291,9 +291,30 @@ def account_ledger(agency_id: str) -> list[dict]:
               FROM agency_wallet_entries e WHERE e.agency_id = :a AND e.kind = 'adjustment' AND e.reference LIKE 'REFUND-%'
             ORDER BY 1, 2
         """), {"a": agency_id}).mappings().all() if available(connection) else []
+        found = _who_flies(connection, scope, agency_id) if rows else {}
     out, balance = [], 0
     for row in rows:
         balance += int(row["debit"]) - int(row["credit"])
         out.append({"at": row["at"], "kind": row["kind"], "reference": row["reference"], "note": row["note"],
-                    "debit_minor": int(row["debit"]), "credit_minor": int(row["credit"]), "balance_minor": balance})
+                    "debit_minor": int(row["debit"]), "credit_minor": int(row["credit"]), "balance_minor": balance,
+                    **found.get(row["reference"], {"pnrs": [], "passengers": [], "ticket_numbers": []})})
+    return out
+
+
+def _who_flies(connection, scope: str, agency_id: str) -> dict[str, dict]:
+    """Per booking of this agency: its PNRs, passenger names and ticket numbers, so the statement can be searched."""
+    rows = connection.execute(text(f"""
+        SELECT b.reference, b.pnr, b.supplier_response ->> 'final_pnr' AS final_pnr, t.first_name, t.last_name, t.ticket_number
+          FROM bookings b LEFT JOIN booking_travelers t ON t.booking_id = b.id WHERE {scope}
+         ORDER BY b.reference, t.position
+    """), {"a": agency_id}).mappings().all()
+    out: dict[str, dict] = {}
+    for row in rows:
+        item = out.setdefault(row["reference"], {"pnrs": [p for p in dict.fromkeys((row["pnr"], row["final_pnr"])) if p],
+                                                 "passengers": [], "ticket_numbers": []})
+        name = " ".join(part for part in (row["first_name"], row["last_name"]) if part)
+        if name:
+            item["passengers"].append(name)
+        if row["ticket_number"]:
+            item["ticket_numbers"].append(row["ticket_number"])
     return out

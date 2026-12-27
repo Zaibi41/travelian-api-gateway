@@ -97,3 +97,14 @@ def test_account_ledger_has_bookings_payments_cancellations_and_refunds_with_a_r
     assert foreign["reference"] not in {r["reference"] for r in rows}
     assert rows[-1]["balance_minor"] == (1_000_000 + 400_000) - 1_000_000 - 400_000 + 1_000_000
     assert wallets.account_ledger("ag-w2") == []
+
+
+def test_account_ledger_lines_carry_pnr_passengers_and_ticket_numbers_for_searching(database):
+    connection, _, _ = database
+    ref = setup(connection, 0, total_minor=1_000_000)
+    connection.execute(sa.text("UPDATE bookings SET pnr = 'ABC123', supplier_response = '{\"final_pnr\": \"XYZ789\"}' WHERE reference = :r"), {"r": ref})
+    connection.execute(sa.text("DELETE FROM booking_travelers WHERE booking_id = (SELECT id FROM bookings WHERE reference = :r)"), {"r": ref})
+    connection.execute(sa.text("INSERT INTO booking_travelers (id, booking_id, position, passenger_type, title, first_name, last_name, ticket_number, id_type, date_of_birth, selling_minor, cost_minor)"
+                               " SELECT gen_random_uuid()::text, id, 1, 'ADT', 'MS', 'Ayesha', 'Khan', '214-1234567890', 'PSPT', DATE '1990-01-01', 1000000, 900000 FROM bookings WHERE reference = :r"), {"r": ref})
+    (row,) = wallets.account_ledger("ag-w1")
+    assert (row["pnrs"], row["passengers"], row["ticket_numbers"]) == (["ABC123", "XYZ789"], ["Ayesha Khan"], ["214-1234567890"])

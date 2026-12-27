@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Path
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.routes.agency_dashboard import Viewer
 from app.core.config import settings
@@ -81,6 +81,9 @@ class AccountEntry(BaseModel):
     debit_minor: int
     credit_minor: int
     balance_minor: int
+    pnrs: list[str] = Field(default_factory=list, description="The booking's PNR and final PNR, for searching.")
+    passengers: list[str] = Field(default_factory=list, description="Passenger names, for searching.")
+    ticket_numbers: list[str] = Field(default_factory=list)
 
 
 class AccountLedger(BaseModel):
