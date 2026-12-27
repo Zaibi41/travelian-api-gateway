@@ -451,6 +451,7 @@ class SaleDetailPassenger(BaseModel):
 class SaleDetail(BaseModel):
     """One entry, read only (frontend issue 472). Purchased from needs the supplier names permission; cost and profit need
     cost and margin; neither is sent otherwise."""
+    id: str
     number: int
     state: Literal["confirmed", "pending", "rejected", "reversed", "deleted"]
     ticket_status: Literal["issued", "on_hold", "awaiting_final_pnr"]
@@ -498,7 +499,7 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
     names, margin = viewer.visibility.supplier_names, viewer.visibility.cost_and_margin
     full = viewer.role in FULL_ACCESS_ROLES
     return SaleDetail(
-        number=s.number, state=s.state, ticket_status=s.ticket_status, channel=s.channel, agency_name=s.agency_name,  # type: ignore[arg-type]
+        id=s.id, number=s.number, state=s.state, ticket_status=s.ticket_status, channel=s.channel, agency_name=s.agency_name,  # type: ignore[arg-type]
         customer_name=s.passenger_name, pnr=s.pnr, final_pnr=s.final_pnr, route=s.route, travel_date=s.travel_date,
         departure_at=s.departure_at, airline=s.airline, flight_number=s.flight_number, supplier_booking_ref=s.supplier_booking_ref,
         booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline, submitted_at=s.submitted_at,

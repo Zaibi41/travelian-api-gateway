@@ -23177,6 +23177,10 @@
             "title": "History",
             "type": "array"
           },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
           "issued_at": {
             "anyOf": [
               {
@@ -23360,6 +23364,7 @@
           }
         },
         "required": [
+          "id",
           "number",
           "state",
           "ticket_status",
