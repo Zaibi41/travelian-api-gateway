@@ -2,11 +2,13 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.routes import router
 from app.api.routes.operations import router as operations_router
+from app.core.cognito_admin import SignInWithoutAccount
 from app.core.config import settings
 from app.core.parameter_store import load_parameter_store_settings
 from app.core.robots import NoIndexMiddleware
@@ -89,5 +91,12 @@ if settings.cors_allowed_origins:
     )
 # Added last, so it is outermost: CORS preflights and error responses get the header too.
 app.add_middleware(NoIndexMiddleware)
+
+
+@app.exception_handler(SignInWithoutAccount)
+async def sign_in_without_account(_: Request, error: SignInWithoutAccount) -> JSONResponse:
+    return JSONResponse({"detail": error.detail, "code": error.code}, status_code=error.status_code)
+
+
 app.include_router(operations_router)
 app.include_router(router, prefix=settings.api_prefix)

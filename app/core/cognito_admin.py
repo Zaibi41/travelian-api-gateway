@@ -20,6 +20,17 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
+class SignInWithoutAccount(HTTPException):
+    """An invite for an email that has a sign-in in the user pool but no Travelian user (travelian#473): every caller
+    checks the users table first. The answer carries `code` so it can be told apart from other 409s."""
+
+    code = "sign_in_without_account"
+
+    def __init__(self) -> None:
+        super().__init__(409, "This email still has an old sign-in, with no Travelian user. Ask an administrator to remove it,"
+                              " then try again. If the person signed up themselves, ask them to sign in once, then add them again.")
+
+
 def pool() -> tuple[str, str]:
     match = re.fullmatch(r"https://cognito-idp\.([a-z0-9-]+)\.amazonaws\.com/([A-Za-z0-9_-]+)", settings.cognito_issuer or "")
     if not match:
@@ -120,7 +131,7 @@ def invite_user(email: str, name: str, temporary: str | None = None) -> tuple[st
             logger.warning("Cognito invite refused by AWS (%s): IAM permission missing", code)
             raise HTTPException(503, "Inviting isn't set up on the server yet (AWS permission AdminCreateUser).") from None
         if code == "UsernameExistsException":
-            raise HTTPException(409, "This email already has a Travelian account. Ask the person to sign in once, then add them again.") from None
+            raise SignInWithoutAccount() from None
         if code in ("InvalidParameterException", "InvalidPasswordException"):
             raise HTTPException(422, "Cognito didn't accept this email or name. Check them and try again.") from None
         if code == "LimitExceededException":

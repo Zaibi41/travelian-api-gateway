@@ -33,3 +33,9 @@ Overview counts only local profiles and stored agency/application records, label
 Role changes/deactivation are effective on subsequent local authorization checks even with an older signed token. They do not mutate Cognito, revoke its sessions or change machine integrations automatically. Existing public search routes remain public. All booking dispatch remains blocked. History shows API user-administration events; bootstrap and agency-approval role events remain in `user_role_events`.
 
 The full [OTA feature gap review](../research/ota-api-gap-review.md) separates implemented APIs from proposed work and contract blockers.
+
+## Old sign-in without a user (travelian#473)
+
+An invite for an email that still has a sign-in account but no Travelian user answers 409 with
+`code: "sign_in_without_account"`. To list every such account (read only, needs `cognito-idp:ListUsers`):
+`python -m app.cli.orphan_sign_ins`.
