@@ -5,6 +5,8 @@ on:
   pull_request:
     branches:
       - main
+    # Documentation-only changes have nothing to test.
+    paths-ignore: ['docs/**', '*.md']
 
 permissions:
   contents: read
