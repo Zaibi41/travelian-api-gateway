@@ -19407,6 +19407,130 @@
         "title": "PendingDepositCount",
         "type": "object"
       },
+      "PendingTicketList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PendingTicketView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total_due": {
+            "$ref": "#/components/schemas/BookingMoney"
+          }
+        },
+        "required": [
+          "items",
+          "total_due"
+        ],
+        "title": "PendingTicketList",
+        "type": "object"
+      },
+      "PendingTicketView": {
+        "properties": {
+          "customer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer"
+          },
+          "due": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "hold_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the hold or ticketing deadline ends (on hold only).",
+            "title": "Hold Until"
+          },
+          "kind": {
+            "enum": [
+              "booking",
+              "ticket_sale"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "no_supplier_charge": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omitted without the cost and margin permission.",
+            "title": "No Supplier Charge"
+          },
+          "on_hold": {
+            "title": "On Hold",
+            "type": "boolean"
+          },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "unpaid": {
+            "title": "Unpaid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "reference",
+          "on_hold",
+          "unpaid",
+          "total",
+          "due",
+          "since"
+        ],
+        "title": "PendingTicketView",
+        "type": "object"
+      },
       "PictureUploadRequest": {
         "properties": {
           "content_type": {
@@ -38289,6 +38413,39 @@
           }
         ],
         "summary": "Add Payment Fee",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/pending-tickets": {
+      "get": {
+        "description": "Flight and group tickets on hold, with no supplier charge, or unpaid; oldest first. Without the cost and margin\npermission the supplier-charge check is not sent, and a ticket listed only for it is left out.",
+        "operationId": "pending_tickets_v1_admin_finance_pending_tickets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingTicketList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pending Tickets",
         "tags": [
           "admin finance"
         ]

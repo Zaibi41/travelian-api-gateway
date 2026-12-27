@@ -1205,6 +1205,69 @@ def customer_dues() -> list[Due]:
     return sorted(dues, key=lambda d: d.since)
 
 
+# ================================================================================================ Pending tickets (travelian#496)
+@dataclass
+class PendingTicket:
+    kind: str  # booking | ticket_sale
+    reference: str
+    customer: str | None
+    pnr: str | None
+    route: str | None
+    on_hold: bool
+    no_supplier_charge: bool
+    due_minor: int
+    total_minor: int
+    since: datetime
+    hold_until: datetime | None
+
+
+def pending_tickets(now: datetime) -> list[PendingTicket]:
+    """One list of flight and group tickets that are on hold, have no supplier charge, or are unpaid. Read only.
+
+    Bookings: on hold = held / pending payment with the hold still running (a lapsed hold holds nothing and is left out); no
+    supplier charge = ticketed with no supplier_charges row; unpaid = as Customer Dues (less any accepted difference).
+    Test and imported bookings are left out. Ticket Sale Entries (saved ones): on hold by ticket status; no supplier charge =
+    a balance deduction still waiting for Finance to confirm the entry; unpaid = less received than the sale price."""
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text("""
+            SELECT b.reference, b.booking_status, b.hold_expires_at, b.created_at, b.total_minor,
+                   COALESCE(b.supplier_response ->> 'final_pnr', b.pnr) AS pnr,
+                   COALESCE(NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), ''), a.name) AS customer,
+                   COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0)::bigint AS paid,
+                   COALESCE((SELECT s.amount_minor FROM booking_payment_shortfalls s WHERE s.booking_id = b.id), 0)::bigint AS accepted,
+                   EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id) AS has_charge
+            FROM bookings b LEFT JOIN booking_customers c ON c.booking_id = b.id LEFT JOIN agencies a ON a.id = b.agency_id
+            WHERE b.product IN ('flight', 'group') AND b.booking_status = ANY(:open) AND b.import_source IS NULL
+              AND COALESCE(b.currency, 'PKR') = 'PKR'
+              AND NOT (b.booking_status IN ('held', 'pending_payment') AND b.hold_expires_at IS NOT NULL AND b.hold_expires_at <= :now)"""
+            f" AND {not_test_sql()}"),
+            {"open": list(OPEN_BOOKING_STATUSES), "now": now}).mappings().all()
+        sales = connection.execute(text("""
+            SELECT t.number, t.passenger_name, a.name AS agency, t.pnr, t.route, t.ticket_status, t.state, t.supplier_id,
+                   t.supplier_payment, t.sale_minor, t.received_minor, t.submitted_at, t.ticketing_deadline
+            FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id
+            WHERE t.state IN ('pending', 'confirmed')""")).mappings().all()
+    out: list[PendingTicket] = []
+    for r in rows:
+        item = PendingTicket(
+            "booking", r["reference"], r["customer"], r["pnr"], None,
+            on_hold=r["booking_status"] in ("held", "pending_payment"),
+            no_supplier_charge=r["booking_status"] == "ticket_issued" and not r["has_charge"],
+            due_minor=max((r["total_minor"] or 0) - r["paid"] - r["accepted"], 0), total_minor=r["total_minor"] or 0,
+            since=r["created_at"],
+            hold_until=r["hold_expires_at"] if r["booking_status"] in ("held", "pending_payment") else None)
+        out.append(item)
+    for t in sales:
+        out.append(PendingTicket(
+            "ticket_sale", f"TSE-{t['number']}", t["agency"] and f"{t['passenger_name']} ({t['agency']})" or t["passenger_name"],
+            t["pnr"], t["route"], on_hold=t["ticket_status"] == "on_hold",
+            no_supplier_charge=(t["state"] == "pending" and bool(t["supplier_id"]) and t["ticket_status"] in MOVES_MONEY
+                                and t["supplier_payment"] == "balance"),
+            due_minor=max(t["sale_minor"] - t["received_minor"], 0), total_minor=t["sale_minor"], since=t["submitted_at"],
+            hold_until=t["ticketing_deadline"] if t["ticket_status"] == "on_hold" else None))
+    return sorted((i for i in out if i.on_hold or i.no_supplier_charge or i.due_minor), key=lambda i: i.since)
+
+
 # ======================================================================================== Accounts (business / personal)
 @dataclass
 class AccountBalance:
