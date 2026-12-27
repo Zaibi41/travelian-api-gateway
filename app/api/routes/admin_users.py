@@ -6,6 +6,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.agency_security import require_local_admin
 from app.core.authentication import AuthenticatedUser
+from app.db import account_deletion
 from app.db import admin_users as store
 from app.services import staff_logins
 from app.schemas.admin_users import (
@@ -110,6 +111,12 @@ async def reset_authenticator(user_id: UUID, body: PasswordReset, user: Admin):
     """Lost phone: turns the user's authenticator app off; they set it up again at their next sign-in. The reason says
     how the person was checked. Audited."""
     return await run_in_threadpool(store.reset_authenticator, user, user_id, body.reason.strip())
+
+
+@router.post("/users/{user_id}/delete", status_code=204, responses={403: {}, 404: {}, 409: {}, 502: {}, 503: {}})
+async def delete_user(user_id: UUID, body: PasswordReset, user: Admin):
+    """Super Admin only: deletes the user and their sign-in account for good. Refused when they have work recorded."""
+    await run_in_threadpool(account_deletion.delete_user, user, user_id, body.reason.strip())
 
 
 @router.get("/users/{user_id}/history", response_model=list[UserAdminEvent])

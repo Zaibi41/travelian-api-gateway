@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.agency_security import require_agency_read, require_agency_write
 from app.core.authentication import AuthenticatedUser
-from app.db import agency_access
+from app.db import account_deletion, agency_access
 from app.db import agency_admin as store
 from app.services import agency_logins, agency_welcome
 from app.schemas.agency_applications import AgencyApplicationRequest, ContactEmail, ContactName, ContactPhone
@@ -163,6 +163,18 @@ async def change_profile(agency_id: AgencyId, body: AgencyProfileChange, viewer:
     """Super Admin only (checked in the store): name, contact person, email, phone and city. Wallet, bookings, users and
     sub-agencies are untouched. Each changed field is audited with its old and new value."""
     return await run_in_threadpool(store.change_profile, viewer, agency_id, body)
+
+
+class AgencyDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/{agency_id}/delete", status_code=204, responses={403: {}, 404: {}, 409: {}, 502: {}, 503: {}})
+async def delete_agency(agency_id: AgencyId, body: AgencyDelete, viewer: Writer):
+    """Super Admin only: deletes the agency, its users and their sign-in accounts for good. Refused when it has
+    bookings, money or other records."""
+    await run_in_threadpool(account_deletion.delete_agency, viewer, agency_id, body.reason.strip())
 
 
 @router.get("/{agency_id}/users", response_model=list[AgencyUser])

@@ -80,6 +80,27 @@ def reset_authenticator(username: str) -> None:
         raise HTTPException(503, "Authenticator reset isn't set up on the server yet.") from None
 
 
+def delete_user(username: str) -> None:
+    """Removes the sign-in account for good, so the email can sign up again. One that is already gone is fine.
+    Needs IAM permission `cognito-idp:AdminDeleteUser` on the pool."""
+    region, pool_id = pool()
+    missing = "Deleting isn't set up on the server yet (AWS permission AdminDeleteUser). Nothing was deleted."
+    try:
+        admin_client(region).admin_delete_user(UserPoolId=pool_id, Username=username)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        if code == "UserNotFoundException":
+            return
+        if code in ("AccessDeniedException", "UnrecognizedClientException", "InvalidClientTokenId"):
+            logger.warning("Cognito delete refused by AWS (%s): IAM permission missing", code)
+            raise HTTPException(503, missing) from None
+        logger.warning("Cognito delete failed: %s", code)
+        raise HTTPException(502, "The sign-in system didn't answer, so nothing was deleted. Try again.") from None
+    except BotoCoreError:
+        logger.warning("Cognito delete failed: no answer or no AWS credentials")
+        raise HTTPException(503, missing) from None
+
+
 def invite_user(email: str, name: str, temporary: str | None = None) -> tuple[str, str]:
     """Creates the person in the user pool; Cognito emails them a temporary password, and they choose their own at
     their first sign-in. The email is marked verified (Travelian staff typed it for them). Returns (username, sub).
