@@ -302,9 +302,10 @@ def account_ledger(agency_id: str) -> list[dict]:
 
 
 def _who_flies(connection, scope: str, agency_id: str) -> dict[str, dict]:
-    """Per booking of this agency: its PNRs, passenger names and ticket numbers, so the statement can be searched."""
+    """Per booking of this agency: its PNRs, passenger names and ticket numbers, so the statement can be searched.
+    A group booking's PNR is the supplier's and is never sent to an agency; its final PNR is."""
     rows = connection.execute(text(f"""
-        SELECT b.reference, b.pnr, b.supplier_response ->> 'final_pnr' AS final_pnr, t.first_name, t.last_name, t.ticket_number
+        SELECT b.reference, CASE WHEN b.product IS DISTINCT FROM 'group' THEN b.pnr END AS pnr, b.supplier_response ->> 'final_pnr' AS final_pnr, t.first_name, t.last_name, t.ticket_number
           FROM bookings b LEFT JOIN booking_travelers t ON t.booking_id = b.id WHERE {scope}
          ORDER BY b.reference, t.position
     """), {"a": agency_id}).mappings().all()

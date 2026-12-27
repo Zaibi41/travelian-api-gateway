@@ -108,3 +108,7 @@ def test_account_ledger_lines_carry_pnr_passengers_and_ticket_numbers_for_search
                                " SELECT gen_random_uuid()::text, id, 1, 'ADT', 'MS', 'Ayesha', 'Khan', '214-1234567890', 'PSPT', DATE '1990-01-01', 1000000, 900000 FROM bookings WHERE reference = :r"), {"r": ref})
     (row,) = wallets.account_ledger("ag-w1")
     assert (row["pnrs"], row["passengers"], row["ticket_numbers"]) == (["ABC123", "XYZ789"], ["Ayesha Khan"], ["214-1234567890"])
+    # A group booking's own PNR is the supplier's: only the final PNR reaches the agency.
+    connection.execute(sa.text("UPDATE bookings SET product = 'group' WHERE reference = :r"), {"r": ref})
+    (row,) = wallets.account_ledger("ag-w1")
+    assert row["pnrs"] == ["XYZ789"]
