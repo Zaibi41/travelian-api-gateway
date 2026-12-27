@@ -95,3 +95,22 @@ def test_delete_agency_removes_its_users_and_their_sign_in(setup):
     assert count(connection, "agencies", "id", "gone") == 0
     assert count(connection, "users", "id", ids["owner"]) == 0
     cognito.assert_called_once_with("owner")
+
+
+def test_unknown_sign_in_name_is_refused(setup):
+    client, connection, ids, _, cognito = setup
+    connection.execute(text("UPDATE users SET cognito_username=NULL WHERE id=:id"), {"id": ids["owner"]})
+    assert delete(client, f"/v1/admin/users/{ids['owner']}").status_code == 409
+    assert delete(client, "/v1/admin/agencies/gone").status_code == 409
+    cognito.assert_not_called()
+
+
+def test_open_session_cannot_recreate_a_deleted_user(setup):
+    client, connection, _, _, _ = setup
+    assert delete(client, "/v1/admin/agencies/gone").status_code == 204
+    nested = connection.begin_nested()
+    with pytest.raises(HTTPException) as refused:
+        ensure_user(connection, identity("owner"))
+    nested.rollback()
+    assert refused.value.status_code == 403
+    assert count(connection, "users", "cognito_sub", "owner") == 0

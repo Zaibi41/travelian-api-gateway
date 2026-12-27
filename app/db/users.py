@@ -18,12 +18,18 @@ class UserProfile(BaseModel):
 
 
 def ensure_user(connection, identity):
-    connection.execute(
+    added = connection.execute(
         text(
             "INSERT INTO users (id,cognito_issuer,cognito_sub) VALUES (:id,:issuer,:subject) ON CONFLICT (cognito_issuer,cognito_sub) DO NOTHING"
         ),
         {"id": str(uuid4()), "issuer": identity.issuer, "subject": identity.subject},
     )
+    # A token issued before the account was deleted stays valid for a while; it must not bring the user back.
+    # Raising rolls the insert back. Only checked when a row was just added.
+    if added.rowcount and connection.scalar(
+            text("SELECT 1 FROM finance_audit_log WHERE action='user_deleted' AND before->>'sub'=:subject LIMIT 1"),
+            {"subject": identity.subject}):
+        raise HTTPException(403, "This account was deleted.")
     row = (
         connection.execute(
             text(
