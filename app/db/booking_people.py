@@ -56,6 +56,7 @@ class AuditEvent:
     created_at: datetime
     details: dict[str, Any]
     actor_role: str | None = None
+    actor_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,8 @@ def read(reference: str) -> People | None:
         payments = ([booking_payments._payment(r) for r in test_ledger.payment_rows(connection, booking_id)]
                     if is_test_reference(reference) else booking_payments.list_for(connection, booking_id))
         events = connection.execute(
-            text("SELECT e.action, e.actor_user_id, e.created_at, e.details, r.name AS actor_role FROM booking_events e"
+            text("SELECT e.action, e.actor_user_id, e.created_at, e.details, r.name AS actor_role,"
+                 " coalesce(nullif(u.display_name, ''), u.email) AS actor_name FROM booking_events e"
                  " LEFT JOIN users u ON u.id = e.actor_user_id LEFT JOIN roles r ON r.id = u.role_id"
                  " WHERE e.booking_id = :b ORDER BY e.created_at, e.id"),
             {"b": booking_id},
@@ -97,7 +99,7 @@ def read(reference: str) -> People | None:
         customer=Customer(**row) if row else None,
         travelers=[Traveler(**t) for t in travelers],
         events=[AuditEvent(e["action"], e["actor_user_id"], e["created_at"],
-                           {k: v for k, v in (e["details"] or {}).items() if k in AUDIT_DETAIL_KEYS}, e["actor_role"]) for e in events],
+                           {k: v for k, v in (e["details"] or {}).items() if k in AUDIT_DETAIL_KEYS}, e["actor_role"], e["actor_name"]) for e in events],
         payments=payments,
     )
 

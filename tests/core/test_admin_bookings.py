@@ -307,7 +307,7 @@ PEOPLE = booking_people.People(
     travelers=[booking_people.Traveler(position=0, passenger_type="ADT", title="MR", first_name="Test", last_name="Passenger", id_type="PSPT",
                                        document_country="PAK", nationality="PAK", document_expiry=date(2027, 1, 15), infant_of_position=None,
                                        date_of_birth=date(1990, 1, 31), document_number="AB1234567")],
-    events=[booking_people.AuditEvent("hold_created", "u-1", NOW, {"label": "UAT test data", "pnr": "PNR2"}, "super_admin")],
+    events=[booking_people.AuditEvent("hold_created", "u-1", NOW, {"label": "UAT test data", "pnr": "PNR2"}, "super_admin", "Sample Person")],
 )
 
 
@@ -320,7 +320,7 @@ def test_detail_shows_the_customer_full_passenger_identity_and_audit_to_every_ba
         assert (passenger["document_number"], passenger["date_of_birth"], passenger["document_expiry"]) == ("AB1234567", "1990-01-31", "2027-01-15")
         assert passenger["document_validity"] == "expiring"  # 15 Jan 2027 is within 6 months of today (5 Nov 2026 in these tests)
         assert not [key for key in passenger if key.endswith("_masked")] and "can_reveal_identity" not in body and "•" not in str(body)
-        assert [(e["action"], e["actor_role"]) for e in body["audit"]] == [("hold_created", "super_admin")]
+        assert [(e["action"], e["actor_role"], e["actor_name"]) for e in body["audit"]] == [("hold_created", "super_admin", "Sample Person")]
         assert "passengers" not in body["sections_not_available"] and "audit" not in body["sections_not_available"]
     other = client(monkeypatch, viewer=STAFF, people={"TRV-2": PEOPLE}).get("/v1/admin/bookings/TRV-1").json()
     assert "passengers" in other["sections_not_available"] and "customer" not in other
