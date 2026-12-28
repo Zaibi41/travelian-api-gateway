@@ -154,7 +154,8 @@ def profit_view(data: store.BookingFinance) -> ProfitView:
 COST_ENTITIES = {"supplier_charge", "supplier_wallet"}
 #: Actions about a supplier amount, on entities that have other actions too: their free-text reason is left out.
 COST_ACTIONS = {"supplier_billable_set", "supplier_payment_settled", "supplier_refund_opened", "supplier_refund_status",
-                "supplier_opening_set", "ticket_sale_charge_recorded"}
+                "supplier_opening_set", "ticket_sale_charge_recorded",
+                "ticket_sale_charge_supplier_paid"}
 #: Keys removed from before/after at any depth, on every entry, so a new action is covered without being listed here.
 COST_KEY_PARTS = ("cost", "billable", "credit_used", "margin", "profit", "commission", "low_threshold")
 

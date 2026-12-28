@@ -294,7 +294,7 @@
                 "type": "null"
               }
             ],
-            "description": "Ticket Sale Entry supplier costs paid from it by bank transfer."
+            "description": "Ticket Sale Entry supplier costs and airline charges paid from it by bank transfer."
           },
           "top_ups_paid": {
             "$ref": "#/components/schemas/BookingMoney",
@@ -585,6 +585,32 @@
             ],
             "title": "Charge Type",
             "type": "string"
+          },
+          "paid_account_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "paid_by_bank only: the account it was already transferred from. Omit: it is owed until marked paid.",
+            "title": "Paid Account Id"
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With paid_account_id: the transaction reference.",
+            "title": "Paid Reference"
           },
           "reason": {
             "maxLength": 500,
@@ -7948,6 +7974,35 @@
           "correction_note"
         ],
         "title": "ChargePayerView",
+        "type": "object"
+      },
+      "ChargesPaidRequest": {
+        "properties": {
+          "account_id": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "reference": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Reference",
+            "type": "string"
+          },
+          "supplier_id": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Supplier Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "reference",
+          "supplier_id"
+        ],
+        "title": "ChargesPaidRequest",
         "type": "object"
       },
       "CheckoutView": {
@@ -19253,6 +19308,12 @@
           "amount": {
             "$ref": "#/components/schemas/BookingMoney"
           },
+          "charges": {
+            "default": false,
+            "description": "Airline charges not yet transferred (mark them paid with .../charges/supplier-paid).",
+            "title": "Charges",
+            "type": "boolean"
+          },
           "number": {
             "title": "Number",
             "type": "integer"
@@ -24368,6 +24429,23 @@
             },
             "title": "Charges",
             "type": "array"
+          },
+          "owed_to_supplier": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Charges still to be transferred to the supplier."
+          },
+          "paid_by_bank": {
+            "default": false,
+            "description": "A new charge is transferred to the supplier's bank, not taken from a balance.",
+            "title": "Paid By Bank",
+            "type": "boolean"
           }
         },
         "required": [
@@ -41202,7 +41280,7 @@
     },
     "/v1/admin/finance/supplier-payables": {
       "get": {
-        "description": "Unpaid to supplier: confirmed Ticket Sale Entries saved as \"Not paid yet\", until Finance marks them paid.",
+        "description": "Unpaid to supplier: confirmed Ticket Sale Entries saved as \"Not paid yet\", and airline charges still to be transferred,\nuntil Finance marks them paid.",
         "operationId": "supplier_payables_v1_admin_finance_supplier_payables_get",
         "responses": {
           "200": {
@@ -42288,6 +42366,63 @@
           }
         ],
         "summary": "Add Sale Charge",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/{sale_id}/charges/supplier-paid": {
+      "post": {
+        "description": "travelian#495: the airline charges owed to this supplier for the entry were transferred. Comes out of the account.",
+        "operationId": "mark_charges_paid_v1_admin_finance_ticket_sales__sale_id__charges_supplier_paid_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChargesPaidRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark Charges Paid",
         "tags": [
           "admin finance"
         ]

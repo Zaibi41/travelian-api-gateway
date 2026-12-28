@@ -856,17 +856,21 @@ class Payable:
     route: str | None
     amount_minor: int
     since: datetime
+    #: travelian#495: reissue, void and penalty charges still to be transferred (not the ticket's own cost).
+    charges: bool = False
 
 
 def supplier_payables() -> list[Payable]:
-    """Confirmed entries whose supplier hasn't been paid yet ("Not paid yet"), oldest first. On-hold tickets owe nothing."""
+    """Confirmed entries whose supplier hasn't been paid yet ("Not paid yet"), and their airline charges not yet transferred,
+    oldest first. On-hold tickets owe nothing."""
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(
             "SELECT t.id, t.number, t.supplier_id, s.name, t.passenger_name, t.pnr, t.route, t.cost_minor, t.confirmed_at"
             " FROM ticket_sale_entries t JOIN suppliers s ON s.id = t.supplier_id"
             " WHERE t.state = 'confirmed' AND t.supplier_payment = 'unpaid' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')"
             " ORDER BY t.confirmed_at, t.number")).all()
-    return [Payable(*r) for r in rows]
+        charges = servicing.owed_by_bank(connection)
+    return sorted([Payable(*r) for r in rows] + [Payable(**r, charges=True) for r in charges], key=lambda p: (p.since, p.number))
 
 
 def mark_supplier_paid(actor: finance.Actor, sale_id: str, *, account_id: str, reference: str) -> Sale:
@@ -1355,7 +1359,7 @@ class AccountBalance:
     booking_receipts_minor: int
     ticket_sale_receipts_minor: int
     top_ups_paid_minor: int
-    #: Ticket Sale Entry supplier costs paid from it by bank transfer (migration 0053).
+    #: Ticket Sale Entry supplier costs (migration 0053) and airline charges (0074) paid from it by bank transfer.
     supplier_payments_minor: int = 0
     #: Finance > Expenses paid from it, not voided (migration 0055).
     expenses_minor: int = 0
@@ -1376,18 +1380,23 @@ def account_balances(connection=None) -> list[AccountBalance]:
     """Sales received = bank-transfer / JazzCash booking payments recorded into the account + Ticket Sale Entry amounts
     received into it + approved agency deposits paid into it; supplier top-ups, Ticket Sale Entry supplier payments by bank
     transfer and expenses paid from it are taken out."""
-    sql = text("""
+    query = ("""
         SELECT a.id, a.label, a.method, a.bank_name, a.account_title, a.account_number, a.iban, a.ownership, a.active, a.opening_balance_minor,
           COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.account_id = a.id), 0)::bigint AS bookings,
           COALESCE((SELECT SUM(t.received_minor) FROM ticket_sale_entries t WHERE t.payment_account_id = a.id AND t.state = 'confirmed'), 0)::bigint AS sales,
           COALESCE((SELECT SUM(e.amount_minor) FROM supplier_wallet_entries e WHERE e.paid_from_account_id = a.id AND e.kind = 'top_up'), 0)::bigint AS top_ups,
           COALESCE((SELECT SUM(t.cost_minor) FROM ticket_sale_entries t WHERE t.supplier_paid_account_id = a.id AND t.state = 'confirmed'
-                    AND t.supplier_payment = 'bank_transfer' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')), 0)::bigint AS supplier_payments,
+                    AND t.supplier_payment = 'bank_transfer' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')), 0)::bigint
+          + {charge_transfers} AS supplier_payments,
           COALESCE((SELECT SUM(x.amount_minor) FROM expenses x WHERE x.payment_account_id = a.id AND x.state = 'active'), 0)::bigint AS expenses,
           COALESCE((SELECT SUM(d.amount_minor) FROM agency_deposits d WHERE d.account_id = a.id AND d.status = 'approved'), 0)::bigint AS agency_deposits
         FROM payment_accounts a ORDER BY a.ownership, a.active DESC, a.label""")
 
     def read(conn):
+        transfers = "0"
+        if servicing.available(conn):  # travelian#495: airline charges transferred to a supplier's bank
+            transfers = "COALESCE((SELECT SUM(v.amount_minor) FROM servicing_transfers v WHERE v.payment_account_id = a.id), 0)::bigint"
+        sql = text(query.format(charge_transfers=transfers))
         return [AccountBalance(r["id"], r["label"], r["method"], r["bank_name"], r["account_title"], r["account_number"], r["iban"], r["ownership"],
                                r["active"], r["opening_balance_minor"], r["bookings"], r["sales"], r["top_ups"],
                                r["supplier_payments"], r["expenses"], r["agency_deposits"]) for r in conn.execute(sql).mappings().all()]

@@ -430,6 +430,7 @@ HISTORY_LABELS = {
     "ticket_sale_rejected": "Rejected", "ticket_sale_final_pnr_recorded": "Final PNR recorded", "ticket_sale_supplier_paid": "Supplier paid",
     "ticket_sale_corrected": "Edited", "ticket_sale_reversed": "Reversed", "ticket_sale_correction_recorded": "Saved as a correction",
     "ticket_sale_voided": "Voided", "ticket_sale_deleted": "Voided", "ticket_sale_charge_recorded": "Airline charge recorded",
+    "ticket_sale_charge_supplier_paid": "Airline charge paid to supplier",
 }
 
 
@@ -466,6 +467,8 @@ class SaleServicing(BaseModel):
     charges: list[SaleChargeView]
     charge_payer: ChargePayerView
     can_record: bool = Field(description="A confirmed, ticketed entry.")
+    paid_by_bank: bool = Field(False, description="A new charge is transferred to the supplier's bank, not taken from a balance.")
+    owed_to_supplier: BookingMoney | None = Field(None, description="Charges still to be transferred to the supplier.")
 
 
 class AddSaleChargeRequest(BaseModel):
@@ -473,6 +476,9 @@ class AddSaleChargeRequest(BaseModel):
     amount_minor: int = Field(ge=-100_000_000_000, le=100_000_000_000, description="Negative to correct an earlier charge.")
     reason: str = Field(min_length=1, max_length=500)
     supplier_reference: str | None = Field(None, max_length=120)
+    paid_account_id: str | None = Field(None, max_length=36, description=(
+        "paid_by_bank only: the account it was already transferred from. Omit: it is owed until marked paid."))
+    paid_reference: str | None = Field(None, max_length=120, description="With paid_account_id: the transaction reference.")
 
 
 class SaleDetail(BaseModel):
@@ -528,7 +534,7 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
     names, margin = viewer.visibility.supplier_names, viewer.visibility.cost_and_margin
     full = viewer.role in FULL_ACCESS_ROLES
     if not _sees_charges(viewer):  # travelian#495: their reasons are about supplier charges
-        events = [e for e in events if e["action"] != "ticket_sale_charge_recorded"]
+        events = [e for e in events if not e["action"].startswith("ticket_sale_charge_")]
     return SaleDetail(
         id=s.id, number=s.number, state=s.state, ticket_status=s.ticket_status, channel=s.channel, agency_name=s.agency_name,  # type: ignore[arg-type]
         customer_name=s.passenger_name, pnr=s.pnr, final_pnr=s.final_pnr, route=s.route, travel_date=s.travel_date,
@@ -544,7 +550,7 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
         corrects_number=s.corrects_number, corrected_by_number=s.corrected_by_number,
         history=[SaleEvent(at=e["at"], number=e["number"], label=HISTORY_LABELS.get(e["action"]) or e["action"].replace("_", " ").capitalize(),
                            by_name=e["actor_name"], by_role=e["actor_role"], reason=e["reason"]) for e in events
-                 if names or e["action"] != "ticket_sale_supplier_paid"],
+                 if names or e["action"] not in ("ticket_sale_supplier_paid", "ticket_sale_charge_supplier_paid")],
         editable=_sale_view(s) if full and s.state in ("confirmed", "pending") else None,
         can_void=full and s.state in ("confirmed", "pending", "rejected"),
         servicing_charged=money(s.customer_charges_minor) if s.customer_charges_minor else None,
@@ -567,7 +573,8 @@ async def _sale_servicing(viewer: BackOfficeUser, sale_id: str) -> SaleServicing
                                 charged_to=c.payer if c.passed_on_minor else None, charged_to_name=c.agency_name if c.passed_on_minor else None,
                                 reason=c.reason, supplier_reference=c.supplier_reference, recorded_at=c.recorded_at) for c in info.charges],
         charge_payer=ChargePayerView(payer=info.payer.kind, name=info.payer.name, note=info.note, correction_note=info.correction_note),
-        can_record=info.can_record)
+        can_record=info.can_record, paid_by_bank=info.bank_supplier_name is not None,
+        owed_to_supplier=money(info.owed_minor) if info.owed_minor else None)
 
 
 @router.post("/ticket-sales/{sale_id}/charges", response_model=SaleServicing, status_code=201,
@@ -579,7 +586,8 @@ async def add_sale_charge(viewer: Annotated[BackOfficeUser, Depends(require_fina
     if not viewer.visibility.cost_and_margin:
         raise HTTPException(403, "Recording supplier charges needs the cost and margin permission.")
     await _call(servicing.add_entry_charge, sale_id, actor(viewer), charge_type=body.charge_type, amount_minor=body.amount_minor,
-                reason=body.reason, supplier_reference=body.supplier_reference)
+                reason=body.reason, supplier_reference=body.supplier_reference, paid_account_id=body.paid_account_id,
+                paid_reference=body.paid_reference)
     return await _sale_servicing(viewer, sale_id)  # type: ignore[return-value]
 
 
@@ -765,6 +773,18 @@ async def mark_supplier_paid(viewer: Annotated[BackOfficeUser, Depends(require_s
     return _sale_view(await _call(ops.mark_supplier_paid, actor(viewer), sale_id, account_id=body.account_id, reference=body.reference))
 
 
+class ChargesPaidRequest(SupplierPaidRequest):
+    supplier_id: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/ticket-sales/{sale_id}/charges/supplier-paid", status_code=204, responses={404: {}, 409: {}, 422: {}})
+async def mark_charges_paid(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)], body: ChargesPaidRequest,
+                            sale_id: str = PathParam(max_length=36)) -> None:
+    """travelian#495: the airline charges owed to this supplier for the entry were transferred. Comes out of the account."""
+    await _call(servicing.mark_charges_paid, actor(viewer), sale_id, supplier_id=body.supplier_id, account_id=body.account_id,
+                reference=body.reference)
+
+
 class PayableView(BaseModel):
     sale_id: str
     number: int
@@ -775,6 +795,7 @@ class PayableView(BaseModel):
     route: str | None = None
     amount: BookingMoney
     since: datetime
+    charges: bool = Field(False, description="Airline charges not yet transferred (mark them paid with .../charges/supplier-paid).")
 
 
 class PayableList(BaseModel):
@@ -784,11 +805,12 @@ class PayableList(BaseModel):
 
 @router.get("/supplier-payables", response_model=PayableList)
 async def supplier_payables(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)]) -> PayableList:
-    """Unpaid to supplier: confirmed Ticket Sale Entries saved as "Not paid yet", until Finance marks them paid."""
+    """Unpaid to supplier: confirmed Ticket Sale Entries saved as "Not paid yet", and airline charges still to be transferred,
+    until Finance marks them paid."""
     items = await run_in_threadpool(ops.supplier_payables)
     return PayableList(items=[PayableView(sale_id=p.sale_id, number=p.number, supplier_id=p.supplier_id, supplier_name=p.supplier_name,
                                           passenger_name=p.passenger_name, pnr=p.pnr, route=p.route, amount=money(p.amount_minor),  # type: ignore[arg-type]
-                                          since=p.since) for p in items],
+                                          since=p.since, charges=p.charges) for p in items],
                        total=money(sum(p.amount_minor for p in items)))  # type: ignore[arg-type]
 
 
@@ -1091,7 +1113,7 @@ class AccountView(BaseModel):
     opening_balance: BookingMoney
     sales_received: BookingMoney = Field(description="Booking payments recorded into it + Ticket Sale Entry amounts received into it.")
     top_ups_paid: BookingMoney = Field(description="Supplier top-ups paid from it.")
-    supplier_payments: BookingMoney | None = Field(None, description="Ticket Sale Entry supplier costs paid from it by bank transfer.")
+    supplier_payments: BookingMoney | None = Field(None, description="Ticket Sale Entry supplier costs and airline charges paid from it by bank transfer.")
     expenses: BookingMoney | None = Field(None, description="Finance > Expenses paid from it (not voided).")
     agency_deposits: BookingMoney | None = Field(None, description="Approved agency deposits paid into it.")
     current_balance: BookingMoney

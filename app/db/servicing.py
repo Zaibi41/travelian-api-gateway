@@ -167,7 +167,7 @@ def _split(charges: list[Charge], charge_type: str, amount_minor: int, payer: Pa
 
 def _insert(connection, actor: finance.Actor, *, booking_id: str | None, ticket_sale_id: str | None, supplier_charge_id: str | None,
             charge_type: str, amount_minor: int, payer: Payer, passed_on_minor: int, reference: str, supplier_id: str | None,
-            supplier_reference: str | None, reason: str) -> str:
+            supplier_reference: str | None, reason: str, bank_supplier_id: str | None = None) -> str:
     """One servicing_charges row, moving the agency's wallet when the agency pays. Raises (nothing saved) if it can't."""
     from app.db import agency_wallets
 
@@ -183,11 +183,11 @@ def _insert(connection, actor: finance.Actor, *, booking_id: str | None, ticket_
     charge_id = str(uuid4())
     connection.execute(text(
         "INSERT INTO servicing_charges (id, booking_id, ticket_sale_id, supplier_charge_id, charge_type, amount_minor, payer, passed_on_minor,"
-        " agency_id, wallet_entry_id, supplier_id, supplier_reference, reason, recorded_by_user_id)"
-        " VALUES (:id, :b, :t, :sc, :ty, :a, :payer, :p, :ag, :w, :sup, :sref, :reason, :u)"),
+        " agency_id, wallet_entry_id, supplier_id, bank_supplier_id, supplier_reference, reason, recorded_by_user_id)"
+        " VALUES (:id, :b, :t, :sc, :ty, :a, :payer, :p, :ag, :w, :sup, :bank, :sref, :reason, :u)"),
         {"id": charge_id, "b": booking_id, "t": ticket_sale_id, "sc": supplier_charge_id, "ty": charge_type, "a": amount_minor, "payer": payer_kind,
          "p": passed_on_minor, "ag": payer.agency_id if payer_kind == "agency" else None, "w": wallet_entry_id, "sup": supplier_id,
-         "sref": supplier_reference, "reason": reason, "u": actor.user_id})
+         "bank": bank_supplier_id, "sref": supplier_reference, "reason": reason, "u": actor.user_id})
     return charge_id
 
 
@@ -195,11 +195,13 @@ def _rupees(minor: int) -> str:
     return f"Rs {minor / 100:,.0f}" if minor % 100 == 0 else f"Rs {minor / 100:,.2f}"
 
 
-def describe(connection, payer: Payer, *, supplier_name: str | None = None) -> tuple[str, str]:
+def describe(connection, payer: Payer, *, supplier_name: str | None = None, bank_supplier: str | None = None) -> tuple[str, str]:
     """(who pays a charge entered now, what a minus amount does): the screen shows these before saving."""
     from app.db import agency_wallets
 
     supplier = f" It is also taken from {supplier_name}'s balance." if supplier_name else ""
+    if bank_supplier:
+        supplier = f" Travelian transfers it to {bank_supplier}'s bank; no prepaid balance changes."
     if not available(connection):
         who = f"{payer.name or 'The customer'} should pay this" if payer.kind != "travelian" else "Travelian pays this"
         later = ": passing it on needs database update 0074, so for now nothing is charged to anyone and it is Travelian's cost."
@@ -255,6 +257,10 @@ class EntryServicing:
     supplier_name: str | None
     note: str
     correction_note: str
+    #: The supplier a new charge is paid to by bank transfer (the entry was paid by bank transfer, or isn't paid yet).
+    bank_supplier_name: str | None = None
+    #: Charges on this entry still to be transferred to a supplier's bank.
+    owed_minor: int = 0
 
 
 def _entry(connection, sale_id: str, *, lock: bool = False):
@@ -275,6 +281,60 @@ def _balance_supplier(connection, row) -> str | None:
     return row["supplier_id"] if row["supplier_id"] and (row["supplier_payment"] or "balance") == "balance" else None
 
 
+def _bank_supplier(row) -> str | None:
+    """The supplier a new charge is transferred to by bank: this ticket was paid that way, or not paid yet."""
+    return row["supplier_id"] if row["supplier_id"] and row["supplier_payment"] in ("bank_transfer", "unpaid") else None
+
+
+#: What charges still have to be transferred, per (current confirmed entry, supplier). A correction keeps them: each charge and
+#: transfer is followed forward to the entry that replaced it. Negative: more was transferred than the charges now add up to.
+_OWED = (
+    "WITH RECURSIVE moves AS ("
+    " SELECT ticket_sale_id, bank_supplier_id AS supplier_id, amount_minor, recorded_at FROM servicing_charges WHERE bank_supplier_id IS NOT NULL"
+    " UNION ALL SELECT ticket_sale_id, supplier_id, -amount_minor, NULL FROM servicing_transfers),"
+    " up(origin, id) AS (SELECT DISTINCT ticket_sale_id, ticket_sale_id FROM moves"
+    "  UNION SELECT u.origin, t.id FROM up u JOIN ticket_sale_entries t ON t.corrects_sale_id = u.id)"
+    " SELECT e.id AS sale_id, e.number, m.supplier_id, s.name AS supplier_name, e.passenger_name, e.pnr, e.route,"
+    "  SUM(m.amount_minor)::bigint AS amount_minor, MIN(m.recorded_at) AS since"
+    " FROM moves m JOIN up u ON u.origin = m.ticket_sale_id JOIN ticket_sale_entries e ON e.id = u.id AND e.state = 'confirmed'"
+    " JOIN suppliers s ON s.id = m.supplier_id WHERE (CAST(:sale AS text) IS NULL OR e.id = :sale)"
+    " GROUP BY e.id, e.number, m.supplier_id, s.name, e.passenger_name, e.pnr, e.route HAVING SUM(m.amount_minor) > 0"
+    " ORDER BY MIN(m.recorded_at), e.number")
+
+
+def owed_by_bank(connection, sale_id: str | None = None) -> list:
+    if not available(connection):
+        return []
+    return list(connection.execute(text(_OWED), {"sale": sale_id}).mappings().all())
+
+
+def _transfer(connection, actor: finance.Actor, *, sale_id: str, supplier_id: str, amount_minor: int, account_id: str | None,
+              reference: str | None) -> None:
+    """Records a bank transfer already made to the supplier: it comes out of that Travelian account."""
+    reference = (reference or "").strip()[:120]
+    if not reference:
+        raise Refused(422, "Enter the bank transfer's transaction reference.", "reference_required")
+    if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a"), {"a": account_id}):
+        raise Refused(422, "Choose the bank account the supplier was paid from.", "invalid_account")
+    connection.execute(text(
+        "INSERT INTO servicing_transfers (id, ticket_sale_id, supplier_id, amount_minor, payment_account_id, reference, recorded_by_user_id)"
+        " VALUES (:id, :t, :s, :a, :acc, :r, :u)"),
+        {"id": str(uuid4()), "t": sale_id, "s": supplier_id, "a": amount_minor, "acc": account_id, "r": reference, "u": actor.user_id})
+    finance.audit(connection, actor, "ticket_sale_charge_supplier_paid", "ticket_sale", sale_id,
+                  after={"supplier_paid_account_id": account_id, "reference": reference, "amount_minor": amount_minor})
+
+
+def mark_charges_paid(actor: finance.Actor, sale_id: str, *, supplier_id: str, account_id: str, reference: str) -> None:
+    """Finance: everything still owed to this supplier for the entry's charges has been transferred from this account."""
+    with agencies.application_engine().begin() as connection:
+        _entry(connection, sale_id, lock=True)
+        owed = next((r for r in owed_by_bank(connection, sale_id) if r["supplier_id"] == supplier_id), None)
+        if owed is None:
+            raise Refused(409, "Nothing is waiting to be paid to this supplier for this entry's charges.", "not_unpaid")
+        _transfer(connection, actor, sale_id=sale_id, supplier_id=supplier_id, amount_minor=owed["amount_minor"],
+                  account_id=account_id, reference=reference)
+
+
 def entry_servicing(sale_id: str, *, supplier_names: bool) -> EntryServicing | None:
     """None before migration 0074 (entries have nowhere to keep charges yet)."""
     with agencies.application_engine().begin() as connection:
@@ -285,12 +345,17 @@ def entry_servicing(sale_id: str, *, supplier_names: bool) -> EntryServicing | N
         name = connection.scalar(text("SELECT name FROM suppliers WHERE id = :s"), {"s": supplier_id}) if supplier_id else None
         payer = entry_payer(connection, row["channel"], row["agency_id"], row["passenger_name"])
         shown = (name if supplier_names else "the supplier") if supplier_id else None
+        bank_id = _bank_supplier(row)
+        bank = None
+        if bank_id:
+            bank = connection.scalar(text("SELECT name FROM suppliers WHERE id = :s"), {"s": bank_id}) if supplier_names else "the supplier"
         return EntryServicing(row["number"], for_entries(connection, [sale_id]).get(sale_id, []), payer, _takes_charges(row), name,
-                              *describe(connection, payer, supplier_name=shown))
+                              *describe(connection, payer, supplier_name=shown, bank_supplier=bank),
+                              bank_supplier_name=bank, owed_minor=sum(r["amount_minor"] for r in owed_by_bank(connection, sale_id)))
 
 
 def add_entry_charge(sale_id: str, actor: finance.Actor, *, charge_type: str, amount_minor: int, reason: str,
-                     supplier_reference: str | None = None) -> None:
+                     supplier_reference: str | None = None, paid_account_id: str | None = None, paid_reference: str | None = None) -> None:
     """A reissue, void or penalty charge on a confirmed, ticketed Ticket Sale Entry. The entry itself is not changed."""
     from app.db import supplier_ledger as ledger
 
@@ -312,11 +377,16 @@ def add_entry_charge(sale_id: str, actor: finance.Actor, *, charge_type: str, am
         if sum(c.amount_minor for c in recorded) + amount_minor < 0:
             raise Refused(409, f"The {charge_type} charges on this entry can't go below zero.", "below_zero")
         if amount_minor > 0:
-            supplier_id = _balance_supplier(connection, row)
-        else:  # give back to the balance the charge came from, even if the entry's supplier was corrected since
-            supplier_id = connection.scalar(text(
-                "SELECT supplier_id FROM servicing_charges WHERE id = ANY(:ids) AND supplier_id IS NOT NULL AND amount_minor > 0"
-                " ORDER BY recorded_at DESC LIMIT 1"), {"ids": [c.id for c in recorded]})
+            supplier_id, bank_id = _balance_supplier(connection, row), _bank_supplier(row)
+        else:  # reverse where the charge went, even if the entry's supplier was corrected since
+            first = connection.execute(text(
+                "SELECT supplier_id, bank_supplier_id FROM servicing_charges WHERE id = ANY(:ids) AND amount_minor > 0"
+                " ORDER BY recorded_at DESC LIMIT 1"), {"ids": [c.id for c in recorded]}).one_or_none()
+            supplier_id, bank_id = first or (None, None)
+        paid = bool(paid_account_id or (paid_reference or "").strip())
+        if paid and not (amount_minor > 0 and bank_id):
+            raise Refused(422, "A bank transfer can only be recorded with a new charge on a ticket paid by bank transfer or not paid yet.",
+                          "no_transfer")
         if supplier_id:
             ledger.lock(connection, supplier_id)
             if amount_minor > 0:
@@ -324,7 +394,11 @@ def add_entry_charge(sale_id: str, actor: finance.Actor, *, charge_type: str, am
         payer, passed = _split(charges, charge_type, amount_minor, entry_payer(connection, row["channel"], row["agency_id"], row["passenger_name"]))
         charge_id = _insert(connection, actor, booking_id=None, ticket_sale_id=sale_id, supplier_charge_id=None, charge_type=charge_type,
                             amount_minor=amount_minor, payer=payer, passed_on_minor=passed, reference=f"TSE-{row['number']}",
-                            supplier_id=supplier_id, supplier_reference=(supplier_reference or "").strip() or None, reason=reason)
+                            supplier_id=supplier_id, supplier_reference=(supplier_reference or "").strip() or None, reason=reason,
+                            bank_supplier_id=bank_id)
+        if paid:
+            _transfer(connection, actor, sale_id=sale_id, supplier_id=bank_id, amount_minor=amount_minor, account_id=paid_account_id,
+                      reference=paid_reference)
         finance.audit(connection, actor, "ticket_sale_charge_recorded", "ticket_sale", sale_id, reason=reason,
                       after={"charge_id": charge_id, "charge_type": charge_type, "amount_minor": amount_minor,
                              "payer": payer.kind if passed else "travelian", "passed_on_minor": passed})

@@ -163,3 +163,48 @@ def test_a_charge_never_takes_money_set_aside_for_a_held_booking(database, websi
         connection.scalar(sa.text("SELECT id FROM bookings WHERE reference = :r"), {"r": reference})).note
     charge(reference, 500)
     assert agency_wallets.statement(agency_id)[0].balance_minor == TOTAL
+
+
+def bank_of(account_id: str):
+    return next(a for a in ops.account_balances() if a.id == account_id)
+
+
+def test_a_charge_on_an_unpaid_ticket_is_owed_until_the_bank_transfer_is_recorded(database):
+    from app.db import supplier_ledger as ledger
+    ledger.set_opening(FIN, "sooperfare", 1_000 * RS, datetime(2026, 1, 1, tzinfo=timezone.utc))
+    account = payment_accounts.add("bank_transfer", "UBL Fees")
+    entry = ops.create_sale(FIN, sale(supplier_id="sooperfare", supplier_payment="unpaid"), finance_role=True)
+    entry_charge(entry.id, 5_000)  # above the prepaid balance: it isn't paid from it, so D52 doesn't apply
+    assert balance("sooperfare") == 1_000 * RS
+    assert [(p.charges, p.amount_minor) for p in ops.supplier_payables()] == [(False, 60_000 * RS), (True, 5_000 * RS)]
+    assert bank_of(account.id).supplier_payments_minor == 0
+    assert servicing.entry_servicing(entry.id, supplier_names=True).owed_minor == 5_000 * RS
+    entry_charge(entry.id, -1_000)  # a correction before the transfer lowers what is owed
+    corrected = ops.correct_sale(FIN, entry.id, sale(supplier_id="sooperfare", supplier_payment="unpaid", received_minor=1 * RS,
+                                                     payment_account_id=account.id), "Paid a rupee")
+    owed = [p for p in ops.supplier_payables() if p.charges]
+    assert [(p.sale_id, p.amount_minor) for p in owed] == [(corrected.id, 4_000 * RS)]
+    servicing.mark_charges_paid(FIN, corrected.id, supplier_id="sooperfare", account_id=account.id, reference="FT-9")
+    assert not [p for p in ops.supplier_payables() if p.charges]
+    assert bank_of(account.id).supplier_payments_minor == 4_000 * RS and balance("sooperfare") == 1_000 * RS
+    assert refused_code(servicing.mark_charges_paid, FIN, corrected.id, supplier_id="sooperfare", account_id=account.id,
+                        reference="FT-10") == "not_unpaid"
+
+
+def test_a_charge_already_transferred_is_recorded_against_that_account(database):
+    account = payment_accounts.add("bank_transfer", "UBL Fees")
+    paid = ops.create_sale(FIN, sale(supplier_id="sooperfare", supplier_payment="bank_transfer", supplier_paid_account_id=account.id,
+                                     supplier_paid_reference="FT-1"), finance_role=True)
+
+    def add(rupees: int, **bank):
+        servicing.add_entry_charge(paid.id, FIN, charge_type="penalty", amount_minor=rupees * RS, reason="Airline fee", **bank)
+
+    assert refused_code(add, 500, paid_account_id=account.id) == "reference_required"
+    add(500, paid_account_id=account.id, paid_reference="FT-2")
+    assert bank_of(account.id).supplier_payments_minor == 60_500 * RS and not ops.supplier_payables()
+    assert refused_code(add, -500, paid_account_id=account.id, paid_reference="FT-3") == "no_transfer"
+    add(-500)  # the charge is reversed; the transfer that happened stays on the account
+    assert bank_of(account.id).supplier_payments_minor == 60_500 * RS and not ops.supplier_payables()
+    from_balance = ops.create_sale(FIN, sale(supplier_id=None), finance_role=True)
+    assert refused_code(servicing.add_entry_charge, from_balance.id, FIN, charge_type="void", amount_minor=RS, reason="x",
+                        paid_account_id=account.id, paid_reference="FT-4") == "no_transfer"
