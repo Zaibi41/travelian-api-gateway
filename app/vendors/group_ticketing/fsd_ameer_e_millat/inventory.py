@@ -16,9 +16,13 @@ Credentials and tokens are never logged or returned.
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import time
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -30,7 +34,13 @@ from app.schemas.group_ticketing import GroupInventory, GroupLeg, GroupTicket
 from app.vendors.group_ticketing.legs import mark_return
 from app.vendors.group_ticketing.skypass.inventory import split_baggage
 
+logger = logging.getLogger(__name__)
+
 NAME = "fsd_ameer_e_millat"
+#: The city of every airport code (the file the itinerary PDF uses), read the other way round here.
+AIRPORT_CITIES = Path(__file__).resolve().parents[3] / "data" / "airport_cities.json"
+#: The supplier's own misspellings, and cities that the file lists for more than one airport (or spells another way).
+CITY_AIRPORTS = {"RIAYDH": "RUH", "DUBAI": "DXB", "DOHA": "DOH", "ABU DHABI": "AUH", "MADINAH": "MED", "MADINA": "MED", "MEDINA": "MED"}
 #: The login form's field for the account's email. The collection's request sends `email`; its written description says
 #: `username`. If the supplier rejects `email`, change this one constant.
 LOGIN_EMAIL_FIELD = "email"
@@ -98,8 +108,28 @@ def _clock(value: str | None) -> str | None:
     return value[:5] if value and len(value) >= 5 and value[2] == ":" else None
 
 
-def _code(value: str | None) -> str | None:
-    return (value or "").strip().upper() or None
+@lru_cache(maxsize=1)
+def _codes_by_city() -> tuple[frozenset[str], dict[str, str]]:
+    """All airport codes, and city name -> code for the names that only one airport has."""
+    cities = json.loads(AIRPORT_CITIES.read_text(encoding="utf-8"))
+    found: dict[str, list[str]] = {}
+    for code, city in cities.items():
+        found.setdefault(city.upper(), []).append(code)
+    return frozenset(cities), {city: codes[0] for city, codes in found.items() if len(codes) == 1}
+
+
+def _airport(value: str | None, unknown: set[str]) -> str | None:
+    """The supplier sends city names ("LAHORE"); routes are filtered by airport code ("LHE"). A code is kept, and so is
+    a name with no certain airport (it is noted in `unknown`, never guessed)."""
+    name = " ".join((value or "").split()).upper()
+    if not name:
+        return None
+    codes, by_city = _codes_by_city()
+    if code := CITY_AIRPORTS.get(name) or by_city.get(name):
+        return code
+    if name not in codes:
+        unknown.add(name)
+    return name
 
 
 def _flight_number(value: str | None) -> str | None:
@@ -142,7 +172,7 @@ def _departed(group: FsdGroup, details: list[FsdDetail], now: datetime) -> bool:
 
 def normalize(rows: list[dict[str, Any]], airlines: dict[str, str] | None = None) -> list[GroupInventory]:
     now, airlines = _now(), airlines or {}
-    groups = []
+    groups, unknown = [], set()
     for row in rows:
         group = FsdGroup.model_validate(row)
         details = sorted(group.details, key=lambda detail: _seats(detail.sr) or 0)
@@ -150,7 +180,7 @@ def normalize(rows: list[dict[str, Any]], airlines: dict[str, str] | None = None
             continue
         checked, hand = split_baggage(group.baggage)
         legs = [GroupLeg(
-            direction="outbound", flight_number=_flight_number(detail.flight_no), origin=_code(detail.origin), destination=_code(detail.destination),
+            direction="outbound", flight_number=_flight_number(detail.flight_no), origin=_airport(detail.origin, unknown), destination=_airport(detail.destination, unknown),
             departure_date=_day(detail.flight_date), departure_time=_clock(detail.dept_time), arrival_time=_clock(detail.arv_time),
             baggage=checked, hand_carry=hand, meal=group.meal,
         ) for detail in details]
@@ -169,6 +199,8 @@ def normalize(rows: list[dict[str, Any]], airlines: dict[str, str] | None = None
             subparts=[{"group_id": str(group.id), **leg.model_dump(exclude_none=True)} for leg in legs] or [{"group_id": str(group.id)}],
         )
         groups.append(GroupInventory(id=f"{NAME}:{group.id}", vendor=NAME, sector=sector or "", airline=name, tickets=[ticket]))
+    if unknown:
+        logger.warning("FSD Ameer-e-Millat city names with no airport code: %s", ", ".join(sorted(unknown)))
     return groups
 
 
