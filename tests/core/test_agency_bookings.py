@@ -77,3 +77,11 @@ def test_detail_only_has_allowlisted_fields(client):
     for hidden in ("provider", "supplier_payment", "audit", "payments", "chosen_account", "payment_slips", "payment_shortfall",
                    "sold_through", "customer_email_problems", "supplier_booking", "hotel_stay", "can_record_payments", "can_issue_tickets"):
         assert hidden not in body
+
+
+def test_the_customer_is_named_not_the_agency_itself(client, monkeypatch):
+    rows = [row(1, agency_name="My Agency", customer_name="Test Traveler"), row(2, agency_name="My Agency")]
+    monkeypatch.setattr(booking_store, "list_agency_dashboard_bookings", lambda agency_id: rows)
+    names = {item["booking_id"]: item["customer_or_agency"] for item in client.get("/v1/agency/bookings").json()["items"]}
+    assert names == {"B1": "Test Traveler", "B2": "My Agency"}
+    assert client.get("/v1/agency/bookings/B1").json()["customer_or_agency"] == "Test Traveler"

@@ -50,6 +50,14 @@ def _clean(value: str | None) -> str | None:
     return value.strip().lower() if value and value.strip() else None
 
 
+def _name_customers(items, bookings) -> None:
+    """The "Customer or agency" column names the customer here: the agency is the caller itself (travelian#470).
+    A booking with no saved customer keeps the agency's name."""
+    names = {booking.booking_id: booking.customer_name for booking in bookings}
+    for item in items:
+        item.customer_or_agency = names.get(item.booking_id) or item.customer_or_agency
+
+
 @router.get("", response_model=BookingList, response_model_exclude_none=True)
 async def list_agency_bookings(
     viewer: Viewer,
@@ -69,7 +77,9 @@ async def list_agency_bookings(
         payment_status=payment_status, issuance_status=issuance_status, provider=None, agency=None, card=card, limit=limit, offset=offset,
     )
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
-    return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, NONE)
+    result = service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, NONE)
+    _name_customers(result.items, bookings)
+    return result
 
 
 @router.get("/{booking_id}", response_model=AgencyBookingDetail, response_model_exclude_none=True, responses={404: {"description": "No such booking in this agency."}})
@@ -84,6 +94,7 @@ async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(
         logger.warning("Booking people read failed")
         people = None
     detail = service.build_detail(booking, NONE, people, today=_now().date(), can_record_payments=False, can_issue_tickets=False)
+    _name_customers([detail], [booking])
     return AgencyBookingDetail(**{name: getattr(detail, name) for name in AGENCY_DETAIL_FIELDS})
 
 
