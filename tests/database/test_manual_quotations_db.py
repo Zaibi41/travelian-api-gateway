@@ -366,3 +366,18 @@ def test_a_stored_row_that_fails_validation_does_not_break_the_list(api):
     assert listed.status_code == 200 and listed.json()["total"] == 2
     assert all("manual" not in item for item in listed.json()["items"])
     assert api.get(f"/v1/quotations/{good['id']}").status_code == 200
+
+
+def test_a_revised_markup_is_stored_as_priced_and_cannot_be_sent_twice(api):
+    made = create(api)
+    both = api.post(f"/v1/quotations/{made['id']}/revise", json={"manual": made["manual"], "markup_minor": 0})
+    assert both.status_code == 422 and both.json()["code"] == "two_markups" and store.get(made["id"]).revision == 1
+    # Rs 1 over four people rounds to 25 paisa each; 2 paisa rounds up to 1 each, so the stored markup is 4
+    revised = api.post(f"/v1/quotations/{made['id']}/revise", json={"markup_minor": 2}).json()
+    stored = store.get(made["id"])
+    lines = sum(line["count"] * line["price_minor"] for line in stored.price_lines)
+    assert stored.fare_minor + stored.markup_minor == lines == revised["total"]["amount_minor"]
+    assert stored.markup_minor == 4 and revised["manual"]["markup_minor"] == 2
+    # the amount received is checked against exactly what would be stored
+    api.post(f"/v1/quotations/{made['id']}/received", json={"received_minor": lines})
+    assert api.post(f"/v1/quotations/{made['id']}/revise", json={"markup_minor": 0}).json()["code"] == "received_too_large"

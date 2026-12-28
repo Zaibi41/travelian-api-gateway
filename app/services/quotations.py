@@ -675,12 +675,16 @@ async def revise(quotation: Quotation, viewer: BackOfficeUser, body: QuotationRe
         if body.manual is not None and body.manual.valid_until is not None and body.valid_until is None:
             if body.manual.valid_until != quotation.valid_until:  # sent back unchanged: keep it, even when it has passed
                 fields["valid_until"] = _valid_until(body.manual.valid_until)
-        changed = _manual_revision(quotation, body)
-        _check_amounts(changed.get("fare_minor", quotation.fare_minor), changed.get("markup_minor", quotation.markup_minor),
-                       changed.get("extra_lines", quotation.extra_lines), changed.get("discount_minor", quotation.discount_minor),
+        if body.manual is not None and body.markup_minor is not None:
+            raise QuotationError(422, "Send the markup inside manual, not beside it.", "two_markups")
+        # The typed markup is an input to pricing, never stored as is: the stored markup is what the priced lines add up to.
+        fields.pop("markup_minor", None)
+        stored = {**_manual_revision(quotation, body), **fields}
+        _check_amounts(stored.get("fare_minor", quotation.fare_minor), stored.get("markup_minor", quotation.markup_minor),
+                       stored.get("extra_lines", quotation.extra_lines), stored.get("discount_minor", quotation.discount_minor),
                        quotation.received_minor)
-        fare_minor = changed.pop("fare_minor", None)
-        return await run_in_threadpool(store.revise, quotation.id, fields={**changed, **fields}, fare_minor=fare_minor)
+        fare_minor = stored.pop("fare_minor", None)
+        return await run_in_threadpool(store.revise, quotation.id, fields=stored, fare_minor=fare_minor)
     if body.manual is not None:
         raise QuotationError(422, "Only a manual quotation can be edited this way.", "not_manual")
     fare_minor = None
