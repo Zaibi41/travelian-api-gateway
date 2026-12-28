@@ -9746,6 +9746,64 @@
         "title": "CustomerEmailProblem",
         "type": "object"
       },
+      "CustomerLinkCreated": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "url": {
+            "description": "The page's address. Shown only now: only a hash of its token is kept.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "title": "CustomerLinkCreated",
+        "type": "object"
+      },
+      "CustomerLinkState": {
+        "properties": {
+          "active": {
+            "description": "A link to this booking's customer page is on.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "title": "CustomerLinkState",
+        "type": "object"
+      },
       "CustomerNameCorrection": {
         "description": "Super Admin: correct the customer's name on a booking (travelian#225). Contact details: customer-contact.",
         "properties": {
@@ -22185,6 +22243,81 @@
         "title": "PublicQuotationView",
         "type": "object"
       },
+      "PublicTrip": {
+        "properties": {
+          "brand": {
+            "$ref": "#/components/schemas/TripBrand"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "enum": [
+                  "itinerary",
+                  "eticket"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What can be downloaded, if anything.",
+            "title": "Document"
+          },
+          "flights": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TripFlight"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "hotel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TripHotel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passengers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TripPassenger"
+            },
+            "title": "Passengers",
+            "type": "array"
+          },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "brand",
+          "reference",
+          "status"
+        ],
+        "title": "PublicTrip",
+        "type": "object"
+      },
       "QuotationAccept": {
         "properties": {
           "accept_price_change": {
@@ -30891,6 +31024,407 @@
           "cabin"
         ],
         "title": "Trip",
+        "type": "object"
+      },
+      "TripBrand": {
+        "properties": {
+          "agency": {
+            "description": "false: Travelian's own booking.",
+            "title": "Agency",
+            "type": "boolean"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agency's logo as a data: URL.",
+            "title": "Logo"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "required": [
+          "agency",
+          "name"
+        ],
+        "title": "TripBrand",
+        "type": "object"
+      },
+      "TripDocumentRequest": {
+        "properties": {
+          "format": {
+            "default": "pdf",
+            "enum": [
+              "pdf",
+              "png"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "token": {
+            "description": "From the part of the page address after '#'.",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "TripDocumentRequest",
+        "type": "object"
+      },
+      "TripFlight": {
+        "properties": {
+          "airline_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Code"
+          },
+          "airline_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Name"
+          },
+          "arrival_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrival Local"
+          },
+          "arrival_terminal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrival Terminal"
+          },
+          "baggage": {
+            "title": "Baggage",
+            "type": "string"
+          },
+          "cabin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cabin"
+          },
+          "departure_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure Local"
+          },
+          "departure_terminal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure Terminal"
+          },
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "destination_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination City"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "outbound",
+                  "return"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration"
+          },
+          "flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flight Number"
+          },
+          "leg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Multi-city: the flight's number in the trip.",
+            "title": "Leg"
+          },
+          "meal": {
+            "title": "Meal",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin City"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "baggage",
+          "meal"
+        ],
+        "title": "TripFlight",
+        "type": "object"
+      },
+      "TripHotel": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "board": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board"
+          },
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room"
+          },
+          "rooms": {
+            "title": "Rooms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "check_in",
+          "check_out",
+          "nights",
+          "rooms"
+        ],
+        "title": "TripHotel",
+        "type": "object"
+      },
+      "TripPassenger": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ticket_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Number"
+          },
+          "type": {
+            "enum": [
+              "Adult",
+              "Child",
+              "Infant"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "TripPassenger",
+        "type": "object"
+      },
+      "TripRequest": {
+        "properties": {
+          "token": {
+            "description": "From the part of the page address after '#'.",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "TripRequest",
         "type": "object"
       },
       "UpdatePaymentSettings": {
@@ -55619,6 +56153,186 @@
         ]
       }
     },
+    "/v1/customer-links/{booking_id}": {
+      "delete": {
+        "operationId": "turn_off_customer_link_v1_customer_links__booking_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerLinkState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not share bookings."
+          },
+          "404": {
+            "description": "No such booking."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Customer links are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Turn Off Customer Link",
+        "tags": [
+          "customer links"
+        ]
+      },
+      "get": {
+        "operationId": "customer_link_v1_customer_links__booking_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerLinkState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not share bookings."
+          },
+          "404": {
+            "description": "No such booking."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Customer links are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Customer Link",
+        "tags": [
+          "customer links"
+        ]
+      },
+      "post": {
+        "description": "A new link to the booking's customer page. A link made before for this booking stops working.",
+        "operationId": "create_customer_link_v1_customer_links__booking_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerLinkCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not share bookings."
+          },
+          "404": {
+            "description": "No such booking."
+          },
+          "409": {
+            "description": "Nothing to share: no travel dates, or the trip ended over 30 days ago."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Customer links are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Customer Link",
+        "tags": [
+          "customer links"
+        ]
+      }
+    },
     "/v1/group-ticketing/booking-details": {
       "post": {
         "operationId": "fetch_booking_details_v1_group_ticketing_booking_details_post",
@@ -59458,6 +60172,107 @@
           }
         ],
         "summary": "Site Config",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/trip": {
+      "post": {
+        "operationId": "public_trip_v1_public_trip_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicTrip"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "This page is not available."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Trip",
+        "tags": [
+          "public website"
+        ]
+      }
+    },
+    "/v1/public/trip/document": {
+      "post": {
+        "operationId": "public_trip_document_v1_public_trip_document_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripDocumentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {},
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "This page is not available."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Trip Document",
         "tags": [
           "public website"
         ]

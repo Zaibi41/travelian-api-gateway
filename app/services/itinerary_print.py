@@ -205,18 +205,20 @@ def _flight(segment: dict, width: float) -> KeepTogether:
 
 def _passengers(doc: base.Itinerary, width: float) -> Table:
     issued = doc.state == "issued"
-    head = ["Name", "Type", "Passport"] + (["Ticket no."] if issued else [])
+    passport = doc.show_passport
+    head = ["Name", "Type"] + (["Passport"] if passport else []) + (["Ticket no."] if issued else [])
     rows = [[_p(text, bold=True, color=colors.white) for text in head]]
     for traveler in doc.travelers:
         name = " ".join(part for part in (title_text(traveler.title), traveler.first_name, traveler.last_name) if part)
-        row = [_p(name, bold=True), _p(base.TYPE_LABEL.get(traveler.passenger_type, traveler.passenger_type)),
-               _p(mask(traveler.passport) if traveler.passport else "-")]
+        row = [_p(name, bold=True), _p(base.TYPE_LABEL.get(traveler.passenger_type, traveler.passenger_type))]
+        if passport:
+            row.append(_p(mask(traveler.passport) if traveler.passport else "-"))
         if issued:
             row.append(_p(traveler.ticket_number or "-"))
         rows.append(row)
     if not doc.travelers:
         rows.append([_p("Travelers not recorded", color=MUTED)] + [""] * (len(head) - 1))
-    shares = [1.8, 0.8, 1.15] + ([1.65] if issued else [])
+    shares = [1.8, 0.8] + ([1.15] if passport else []) + ([1.65] if issued else [])
     # One background across the whole header row and no rounded corners, so nothing can notch it between two columns.
     table = Table(rows, colWidths=[width * share / sum(shares) for share in shares], repeatRows=1)
     table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("BOX", (0, 1), (-1, -1), 0.8, LINE), ("LINEBELOW", (0, 1), (-1, -1), 0.8, LINE),
