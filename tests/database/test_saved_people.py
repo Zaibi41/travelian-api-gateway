@@ -431,6 +431,44 @@ def test_a_saved_customer_is_loaded_and_a_changed_phone_updates_it(db):
     assert connection.scalar(text("SELECT phone FROM saved_people WHERE id = :p"), {"p": customer.id}) == "3009998887"
 
 
+def test_customers_sharing_the_default_phone_and_email_are_saved_as_separate_records(db):
+    """travelian#538: customers are matched by passport or CNIC only; the agency's default contact is shared by many."""
+    connection, metadata = db
+    shared = ("92", "3009876543", "desk@example.invalid")
+    customer = lambda name, number: store.HoldCustomer("Same", name, *shared, document=passport(number))  # noqa: E731
+    first = save(connection, metadata, pnr="SHR001", actor_user_id=ACTOR)
+    second = save(connection, metadata, pnr="SHR002", actor_user_id=ACTOR)
+    third = save(connection, metadata, pnr="SHR003", actor_user_id=ACTOR)
+    one = store.save_from_hold(None, ACTOR, first, customer("One", "AA1111111"), [])[0]
+    two = store.save_from_hold(None, ACTOR, second, customer("Two", "BB2222222"), [])[0]
+    namesake = store.save_from_hold(None, ACTOR, third, customer("One", "CC3333333"), [])[0]  # same name and contact, another passport
+    assert [o.status for o in (one, two, namesake)] == ["saved", "saved", "saved"]
+    assert len({one.person_id, two.person_id, namesake.person_id}) == 3
+    fourth = save(connection, metadata, pnr="SHR004", actor_user_id=ACTOR)
+    again = store.save_from_hold(None, ACTOR, fourth, customer("One", "aa-1111111"), [])[0]
+    assert (again.status, again.person_id) == ("linked", one.person_id)
+
+
+def test_a_document_saved_on_another_name_never_links_or_duplicates(db):
+    connection, metadata = db
+    person(document=passport())
+    reference = save(connection, metadata, pnr="DOC001", actor_user_id=ACTOR)
+    outcome = store.save_from_hold(None, ACTOR, reference,
+                                   store.HoldCustomer("Someone", "Else", "92", "3001234567", "x@example.invalid", document=passport()), [])[0]
+    assert (outcome.status, outcome.code) == ("conflict", "document_belongs_to_another_person")
+    assert connection.scalar(text("SELECT count(*) FROM saved_people")) == 1
+
+
+def test_one_agency_never_matches_another_agencys_passport(db):
+    connection, metadata = db
+    person("ag-2", document=passport())
+    reference = save(connection, metadata, pnr="AGY001", actor_user_id=ACTOR)
+    outcome = store.save_from_hold("ag-1", ACTOR, reference,
+                                   store.HoldCustomer("Test", "Passenger", "92", "3001234567", "x@example.invalid", document=passport()), [])[0]
+    assert outcome.status == "saved"
+    assert connection.scalar(text("SELECT count(*) FROM saved_people")) == 2
+
+
 def test_saving_failure_never_fails_the_hold(db):
     with patch.object(store, "save_from_hold", side_effect=RuntimeError("boom")):
         view = hold([ADULT])
