@@ -263,11 +263,11 @@ class EntryServicing:
     owed_minor: int = 0
 
 
-def _entry(connection, sale_id: str, *, lock: bool = False):
+def _entry(connection, sale_id: str, *, lock: bool = False, voided: bool = False):
     row = connection.execute(text(
         "SELECT id, number, channel, agency_id, passenger_name, state, ticket_status, supplier_id, supplier_payment FROM ticket_sale_entries"
         " WHERE id = :id" + (" FOR UPDATE" if lock else "")), {"id": sale_id}).mappings().one_or_none()
-    if row is None or row["state"] == "deleted":
+    if row is None or (row["state"] == "deleted" and not voided):
         raise Refused(404, "Ticket sale not found.", "not_found")
     return row
 
@@ -296,7 +296,7 @@ _OWED = (
     "  UNION SELECT u.origin, t.id FROM up u JOIN ticket_sale_entries t ON t.corrects_sale_id = u.id)"
     " SELECT e.id AS sale_id, e.number, m.supplier_id, s.name AS supplier_name, e.passenger_name, e.pnr, e.route,"
     "  SUM(m.amount_minor)::bigint AS amount_minor, MIN(m.recorded_at) AS since"
-    " FROM moves m JOIN up u ON u.origin = m.ticket_sale_id JOIN ticket_sale_entries e ON e.id = u.id AND e.state = 'confirmed'"
+    " FROM moves m JOIN up u ON u.origin = m.ticket_sale_id JOIN ticket_sale_entries e ON e.id = u.id AND e.state IN ('confirmed', 'deleted')"
     " JOIN suppliers s ON s.id = m.supplier_id WHERE (CAST(:sale AS text) IS NULL OR e.id = :sale)"
     " GROUP BY e.id, e.number, m.supplier_id, s.name, e.passenger_name, e.pnr, e.route HAVING SUM(m.amount_minor) > 0"
     " ORDER BY MIN(m.recorded_at), e.number")
@@ -327,7 +327,7 @@ def _transfer(connection, actor: finance.Actor, *, sale_id: str, supplier_id: st
 def mark_charges_paid(actor: finance.Actor, sale_id: str, *, supplier_id: str, account_id: str, reference: str) -> None:
     """Finance: everything still owed to this supplier for the entry's charges has been transferred from this account."""
     with agencies.application_engine().begin() as connection:
-        _entry(connection, sale_id, lock=True)
+        _entry(connection, sale_id, lock=True, voided=True)  # a voided entry's charges are still to be paid
         owed = next((r for r in owed_by_bank(connection, sale_id) if r["supplier_id"] == supplier_id), None)
         if owed is None:
             raise Refused(409, "Nothing is waiting to be paid to this supplier for this entry's charges.", "not_unpaid")
@@ -340,7 +340,7 @@ def entry_servicing(sale_id: str, *, supplier_names: bool) -> EntryServicing | N
     with agencies.application_engine().begin() as connection:
         if not available(connection):
             return None
-        row = _entry(connection, sale_id)
+        row = _entry(connection, sale_id, voided=True)
         supplier_id = _balance_supplier(connection, row)
         name = connection.scalar(text("SELECT name FROM suppliers WHERE id = :s"), {"s": supplier_id}) if supplier_id else None
         payer = entry_payer(connection, row["channel"], row["agency_id"], row["passenger_name"])
@@ -369,7 +369,7 @@ def add_entry_charge(sale_id: str, actor: finance.Actor, *, charge_type: str, am
     with agencies.application_engine().begin() as connection:
         if not available(connection):
             raise Refused(503, "Charges on ticket sales need the latest Finance update on the server (migration 0074).", "not_migrated")
-        row = _entry(connection, sale_id, lock=True)
+        row = _entry(connection, sale_id, lock=True, voided=True)  # voided: refused below, as not chargeable
         if not _takes_charges(row):
             raise Refused(409, "Only a confirmed, ticketed entry can take a reissue, void or penalty charge.", "not_chargeable")
         charges = for_entries(connection, [sale_id]).get(sale_id, [])

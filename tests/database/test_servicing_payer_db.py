@@ -123,9 +123,9 @@ def test_a_customers_ticket_sale_charge_is_due_leaves_profit_alone_and_follows_a
     account = payment_accounts.add("bank_transfer", "UBL TSE")
     corrected = ops.correct_sale(FIN, entry.id, sale(supplier_id=None, received_minor=62_700 * RS, payment_account_id=account.id), "Paid")
     assert corrected.id != entry.id and corrected.due_minor == 0 and due(f"TSE-{corrected.number}") == 0
-    assert refused_code(ops.delete_sale, FIN, corrected.id, "wrong") == "has_charges"
     entry_charge(corrected.id, -700)
     assert ops.delete_sale(FIN, corrected.id, "wrong").state == "deleted"
+    assert due(f"TSE-{corrected.number}") == 0
 
 
 def test_an_agencys_ticket_sale_charge_uses_its_wallet_and_the_suppliers_balance(database):
@@ -208,3 +208,42 @@ def test_a_charge_already_transferred_is_recorded_against_that_account(database)
     from_balance = ops.create_sale(FIN, sale(supplier_id=None), finance_role=True)
     assert refused_code(servicing.add_entry_charge, from_balance.id, FIN, charge_type="void", amount_minor=RS, reason="x",
                         paid_account_id=account.id, paid_reference="FT-4") == "no_transfer"
+
+
+def test_voiding_keeps_a_customers_fee_charged_and_visible(database):
+    entry = ops.create_sale(FIN, sale(supplier_id=None, received_minor=0), finance_role=True)
+    entry_charge(entry.id, 700, "void")
+    voided = ops.delete_sale(FIN, entry.id, "Ticket voided")
+    assert (voided.state, voided.due_minor) == ("deleted", 700 * RS)
+    assert due(f"TSE-{entry.number}") == 700
+    info = servicing.entry_servicing(entry.id, supplier_names=True)
+    assert [c.amount_minor for c in info.charges] == [700 * RS] and not info.can_record
+    assert refused_code(entry_charge, entry.id, 100) == "not_chargeable"
+    assert ops.sales_profit(None, None) == (0, 0)
+
+
+def test_voiding_keeps_an_agencys_fee_in_its_wallet_and_the_supplier_records(database):
+    connection = database[0]
+    agency_id = agency(connection, wallet_rupees=1_000)
+    from app.db import supplier_ledger as ledger
+    ledger.set_opening(FIN, "sooperfare", 100_000 * RS, datetime(2026, 1, 1, tzinfo=timezone.utc))
+    entry = ops.create_sale(FIN, sale(channel="b2b", agency_id=agency_id, supplier_id="sooperfare"), finance_role=True)
+    entry_charge(entry.id, 700, "void")
+    ops.delete_sale(FIN, entry.id, "Ticket voided")
+    assert wallet_rupees() == 300 and balance("sooperfare") == 99_300 * RS  # the cost is given back, the fee stays
+    unpaid = ops.create_sale(FIN, sale(supplier_id="sooperfare", supplier_payment="unpaid"), finance_role=True)
+    entry_charge(unpaid.id, 50, "void")
+    ops.delete_sale(FIN, unpaid.id, "Ticket voided")
+    assert [(p.charges, p.amount_minor) for p in ops.supplier_payables()] == [(True, 50 * RS)]
+    account = payment_accounts.add("bank_transfer", "UBL Fees")
+    servicing.mark_charges_paid(FIN, unpaid.id, supplier_id="sooperfare", account_id=account.id, reference="FT-7")
+    assert bank_of(account.id).supplier_payments_minor == 50 * RS and not ops.supplier_payables()
+
+
+def test_voiding_keeps_travelians_own_cost_of_the_fee(database):
+    entry = ops.create_sale(FIN, sale(supplier_id=None), finance_role=True)
+    database[0].execute(sa.text(
+        "INSERT INTO servicing_charges (id, ticket_sale_id, charge_type, amount_minor, payer, passed_on_minor, reason)"
+        " VALUES ('borne-495', :t, 'void', :a, 'travelian', 0, 'fee')"), {"t": entry.id, "a": 90 * RS})
+    ops.delete_sale(FIN, entry.id, "Ticket voided")
+    assert ops.sales_profit(None, None) == (-90 * RS, 0)

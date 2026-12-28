@@ -334,6 +334,8 @@ class Sale:
 
     @property
     def due_minor(self) -> int:
+        if self.state == "deleted" and self.customer_charges_minor:  # voided: only the airline charges are still owed
+            return self.customer_charges_minor
         return max(self.sale_minor + self.customer_charges_minor - self.received_minor, 0)
 
 
@@ -669,18 +671,14 @@ def correct_sale(actor: finance.Actor, sale_id: str, sale: SaleInput, reason: st
 
 def delete_sale(actor: finance.Actor, sale_id: str, reason: str, action: str = "ticket_sale_voided") -> Sale:
     """Super Admin void. The row is kept (stored state "deleted"): it leaves the list and every balance (a confirmed, issued entry's
-    supplier deduction is given back, shown on that supplier's ledger). The audit log keeps the whole entry as it was."""
+    supplier deduction is given back, shown on that supplier's ledger). The audit log keeps the whole entry as it was.
+    Its reissue, void and penalty charges stay as recorded (travelian#495): a void fee remains charged and in the supplier,
+    bank and profit records."""
     reason = (reason or "").strip()
     if not reason:
         raise Refused(422, "Say why the entry is being voided.", "reason_required")
     with agencies.application_engine().begin() as connection:
         row = _locked(connection, sale_id, ("confirmed", "pending", "rejected"), "A corrected entry can't be voided; void the corrected one.")
-        totals: dict[str, int] = {}
-        for c in servicing.for_entries(connection, [sale_id]).get(sale_id, []):
-            totals[c.charge_type] = totals.get(c.charge_type, 0) + c.amount_minor
-        if any(totals.values()):  # travelian#495: voiding would leave their money moved with no entry behind it
-            raise Refused(409, "This entry has reissue, void or penalty charges. Reverse them (enter them with a minus) before voiding it.",
-                          "has_charges")
         if row["supplier_id"]:
             ledger.lock(connection, row["supplier_id"])
         connection.execute(text("UPDATE ticket_sale_entries SET state = 'deleted', reversed_at = :n, reversed_by_user_id = :u, correction_reason = :r"
@@ -1253,9 +1251,9 @@ def customer_dues() -> list[Due]:
               WHERE COALESCE(b.currency, 'PKR') = 'PKR' AND {not_test_sql()}
             ) h WHERE (open AND NOT imported) OR charged > 0"""), {"open": list(OPEN_BOOKING_STATUSES)}).mappings().all()
         sales = connection.execute(text("""
-            SELECT t.id, t.number, t.passenger_name, a.name AS agency, t.sale_minor, t.received_minor, t.submitted_at, p.label AS account
+            SELECT t.id, t.number, t.state, t.passenger_name, a.name AS agency, t.sale_minor, t.received_minor, t.submitted_at, p.label AS account
             FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN payment_accounts p ON p.id = t.payment_account_id
-            WHERE t.state = 'confirmed'""")).mappings().all()
+            WHERE t.state IN ('confirmed', 'deleted')""")).mappings().all()
         charges = servicing.for_entries(connection, [t["id"] for t in sales])
     dues: list[Due] = []
     for r in rows:
@@ -1267,11 +1265,12 @@ def customer_dues() -> list[Due]:
             received = r["paid"] if r["open"] and not r["imported"] else r["charged"] - due
             dues.append(Due("booking", r["reference"], r["customer"], total, received, due, r["created_at"], r["account"] if r["paid"] else None))
     for t in sales:
-        total = t["sale_minor"] + servicing.charged_to_customer(charges.get(t["id"], []))
-        if t["received_minor"] < total:
+        charged = servicing.charged_to_customer(charges.get(t["id"], []))
+        voided = t["state"] == "deleted"  # its sale and what was received left the books; a charge to the customer stays owed
+        total, received = (charged, 0) if voided else (t["sale_minor"] + charged, t["received_minor"])
+        if received < total:
             dues.append(Due("ticket_sale", f"TSE-{t['number']}", t["agency"] and f"{t['passenger_name']} ({t['agency']})" or t["passenger_name"],
-                            total, t["received_minor"], total - t["received_minor"], t["submitted_at"],
-                            t["account"] if t["received_minor"] else None))
+                            total, received, total - received, t["submitted_at"], t["account"] if received else None))
     return sorted(dues, key=lambda d: d.since)
 
 
@@ -1467,7 +1466,13 @@ def sales_profit(start: datetime | None, end: datetime | None) -> tuple[int, int
                                       " AND (CAST(:e AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) < :e)"),
                                  {"s": start, "e": end}).one()
         # travelian#495: less the reissue, void and penalty charges on those entries that nobody else pays.
-        borne = sum(servicing.borne_by_travelian(found) for found in servicing.for_entries(connection, list(row[2] or [])).values())
+        # A voided entry's sale is gone but its charges stay.
+        voided = connection.scalars(text("SELECT id FROM ticket_sale_entries WHERE state = 'deleted'"
+                                         " AND (CAST(:s AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) >= :s)"
+                                         " AND (CAST(:e AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) < :e)"),
+                                    {"s": start, "e": end}).all()
+        borne = sum(servicing.borne_by_travelian(found)
+                    for found in servicing.for_entries(connection, list(row[2] or []) + list(voided)).values())
     return row[0] - borne, row[1]
 
 

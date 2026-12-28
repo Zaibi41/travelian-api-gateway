@@ -554,7 +554,7 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
         editable=_sale_view(s) if full and s.state in ("confirmed", "pending") else None,
         can_void=full and s.state in ("confirmed", "pending", "rejected"),
         servicing_charged=money(s.customer_charges_minor) if s.customer_charges_minor else None,
-        servicing=await _sale_servicing(viewer, s.id) if s.state != "deleted" else None,
+        servicing=await _sale_servicing(viewer, s.id),
     )
 
 
