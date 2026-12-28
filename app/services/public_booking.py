@@ -1075,7 +1075,8 @@ def lookup_view(row: dict) -> LookupView:
         paid=PublicMoney(amount_minor=row["paid_minor"], currency=row["currency"]),
         hold_expires_at=row["hold_expires_at"] if status == "held" else None, legs=legs,
         travelers=[" ".join(filter(None, (t["title"], t["first_name"], t["last_name"]))) for t in row["travelers"]],
-        airline_pnr=(row["final_pnr"] or row["pnr"]) if issued else None,
+        # A group booking's pnr is the supplier's: only its final PNR is ever shown.
+        airline_pnr=(row["final_pnr"] if row["product"] == "group" else row["final_pnr"] or row["pnr"]) if issued else None,
         tickets=[t["ticket_number"] for t in row["travelers"] if t["ticket_number"]] if issued else [],
         next_steps=NEXT_STEPS["paid_not_ticketed" if row["booking_status"] == "paid_not_ticketed" else status],
     )
