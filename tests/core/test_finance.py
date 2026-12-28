@@ -189,3 +189,23 @@ def test_audit_log_keeps_what_is_not_cost(monkeypatch):
     first, second = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()["entries"]
     assert first["after"] == {"sale_minor": 200, "passengers": [["A B", "214-1", 200]]} and first["reason"] == "Wrong sale price"
     assert second["before"] == {"balance_minor": 5} and second["after"] == {"amount_minor": 6}
+
+
+@pytest.mark.parametrize("kind", sorted(["ticket_without_charge", "charge_differs_from_cost", "supplier_line_not_found",
+                                         "supplier_statement_differs", "bank_line_not_found"]))
+def test_audit_log_hides_supplier_mismatches_without_cost_grant(monkeypatch, kind):
+    """The same kinds the reconciliation screen keeps from viewers without cost and margin."""
+    from app.db import finance
+    from app.db.reconciliation import SUPPLIER_KINDS
+
+    entry = _audit_entry("mismatch_resolved", "recon_mismatch", {"status": "open", "kind": kind}, {"status": "resolved"},
+                         reason="Supplier charged 45770")
+    monkeypatch.setattr(finance, "list_audit", lambda **kw: ([entry], 1))
+    monkeypatch.setattr(finance, "audit_names", lambda entries: {})
+    monkeypatch.setattr(finance, "audit_people", lambda: [])
+    hidden = kind in SUPPLIER_KINDS
+    seen = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()["entries"][0]
+    assert (seen["reason"] is None, seen["before"] is None, seen["after"] is None) == (hidden, hidden, hidden)
+    app.dependency_overrides.clear()
+    full = _client(monkeypatch, "staff", {fv.FINANCE, fv.SEE_COST_AND_MARGIN}).get("/v1/admin/finance/audit-log").json()["entries"][0]
+    assert full["reason"] == "Supplier charged 45770" and full["before"]["kind"] == kind
