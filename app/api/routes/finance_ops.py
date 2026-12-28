@@ -13,7 +13,7 @@ Nothing here moves money or calls a supplier.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -841,6 +841,43 @@ async def customer_dues(viewer: Annotated[BackOfficeUser, Depends(require_financ
                                   due=money(d.due_minor), days_outstanding=max((today - (d.since + PKT_OFFSET).date()).days, 0),  # type: ignore[arg-type]
                                   payment_account=d.payment_account) for d in dues],
                    total_due=money(sum(d.due_minor for d in dues)))  # type: ignore[arg-type]
+
+
+# ================================================================================================ Pending tickets (travelian#496)
+class PendingTicketView(BaseModel):
+    kind: Literal["booking", "ticket_sale"]
+    reference: str
+    customer: str | None = None
+    pnr: str | None = None
+    route: str | None = None
+    on_hold: bool
+    no_supplier_charge: bool | None = Field(None, description="Omitted without the cost and margin permission.")
+    unpaid: bool
+    total: BookingMoney
+    due: BookingMoney
+    since: datetime
+    hold_until: datetime | None = Field(None, description="When the hold or ticketing deadline ends (on hold only).")
+
+
+class PendingTicketList(BaseModel):
+    items: list[PendingTicketView]
+    total_due: BookingMoney
+
+
+@router.get("/pending-tickets", response_model=PendingTicketList)
+async def pending_tickets(viewer: Annotated[BackOfficeUser, Depends(require_finance)]) -> PendingTicketList:
+    """Flight and group tickets on hold, with no supplier charge, or unpaid; oldest first. Without the cost and margin
+    permission the supplier-charge check is not sent, and a ticket listed only for it is left out."""
+    cost = viewer.visibility.cost_and_margin
+    rows = await run_in_threadpool(ops.pending_tickets, datetime.now(timezone.utc))
+    if not cost:
+        rows = [r for r in rows if r.on_hold or r.due_minor]
+    return PendingTicketList(
+        items=[PendingTicketView(kind=r.kind, reference=r.reference, customer=r.customer, pnr=r.pnr, route=r.route, on_hold=r.on_hold,  # type: ignore[arg-type]
+                                 no_supplier_charge=r.no_supplier_charge if cost else None, unpaid=r.due_minor > 0,
+                                 total=money(r.total_minor), due=money(r.due_minor), since=r.since, hold_until=r.hold_until)  # type: ignore[arg-type]
+               for r in rows],
+        total_due=money(sum(r.due_minor for r in rows)))  # type: ignore[arg-type]
 
 
 # ================================================================================================ Expenses (#251)
