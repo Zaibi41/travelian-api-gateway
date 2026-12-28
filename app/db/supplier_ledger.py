@@ -118,9 +118,15 @@ def _movements(connection, s: Supplier, since: datetime | None) -> tuple[int, in
     sales = connection.execute(text(
         f"SELECT COALESCE(SUM(cost_minor), 0)::bigint, max({SALE_AT}) FROM ticket_sale_entries"
         " WHERE supplier_id = :p AND state = 'confirmed' AND " + DEDUCTS_SQL + after.format(col=SALE_AT)), p).one()
+    # travelian#495: reissue, void and penalty charges on Ticket Sale Entries (a booking's are supplier_charges above).
+    servicing = (0, None)
+    if connection.scalar(text("SELECT to_regclass('servicing_charges') IS NOT NULL")):
+        servicing = connection.execute(text(
+            "SELECT COALESCE(SUM(amount_minor), 0)::bigint, max(recorded_at) FROM servicing_charges WHERE supplier_id = :p"
+            + after.format(col="recorded_at")), p).one()
     topped = entries[0] + credits[0]
-    deducted = entries[1] + charges[0] + sales[0]
-    last = max((t for t in (entries[2], credits[1], charges[1], sales[1]) if t is not None), default=None)
+    deducted = entries[1] + charges[0] + sales[0] + servicing[0]
+    last = max((t for t in (entries[2], credits[1], charges[1], sales[1], servicing[1]) if t is not None), default=None)
     return topped, deducted, last
 
 
@@ -353,6 +359,12 @@ def ledger(supplier_id: str, limit: int = 500) -> tuple[Supplier, Balance, list[
         if s is None:
             raise finance.FinanceRefused(404, "Supplier not found.", "unknown_supplier")
         b = balance(connection, s)
+        # travelian#495: reissue, void and penalty charges on Ticket Sale Entries (from migration 0074).
+        servicing = "" if not connection.scalar(text("SELECT to_regclass('servicing_charges') IS NOT NULL")) else """
+              UNION ALL
+              SELECT v.recorded_at, 'ticket_sale', -v.amount_minor, v.supplier_reference, v.reason, NULL, t.number, v.recorded_by_user_id,
+                     v.charge_type, NULL, NULL, NULL
+              FROM servicing_charges v JOIN ticket_sale_entries t ON t.id = v.ticket_sale_id WHERE v.supplier_id = :p"""
         rows = connection.execute(text("""
             SELECT * FROM (
               SELECT e.recorded_at AS at, e.kind AS kind, e.amount_minor AS amount, e.reference AS ref, e.reason AS reason,
@@ -376,13 +388,13 @@ def ledger(supplier_id: str, limit: int = 500) -> tuple[Supplier, Balance, list[
               SELECT {sale_at}, 'ticket_sale_reversal', t.cost_minor, t.pnr, t.correction_reason, NULL, t.number, t.reversed_by_user_id, t.state,
                      NULL, NULL, {sale_at}
               FROM ticket_sale_entries t WHERE t.supplier_id = :p AND t.state IN ('reversed', 'deleted') AND t.confirmed_at IS NOT NULL
-                AND {deducts}
+                AND {deducts}{servicing}
               UNION ALL
               SELECT checked_at, 'balance_check', NULL, NULL, NULL, NULL, NULL, requested_by_user_id, NULL, NULL, balance_minor::text, NULL
               FROM supplier_balance_snapshots WHERE provider_id = :p
             ) h ORDER BY at, CASE kind WHEN 'top_up' THEN 0 WHEN 'adjustment' THEN 0 WHEN 'refund_credit' THEN 0 ELSE 1 END,
                          tse NULLS FIRST, CASE kind WHEN 'ticket_sale' THEN 0 WHEN 'ticket_sale_reversal' THEN 1 ELSE 2 END, kind LIMIT :limit"""
-                 .replace("{deducts}", DEDUCTS_SQL_T).replace("{sale_at}", SALE_AT_T)),
+                 .replace("{deducts}", DEDUCTS_SQL_T).replace("{sale_at}", SALE_AT_T).replace("{servicing}", servicing)),
             {"p": supplier_id, "limit": limit}).mappings().all()
         roles = _roles(connection, {r["by_user"] for r in rows if r["by_user"]})
     items: list[LedgerItem] = []
@@ -418,6 +430,8 @@ def _describe(r) -> tuple[str, dict[str, Any]]:
     if kind == "ticket_sale_reversal":
         how = "voided" if r["source"] == "deleted" else "reversed (corrected)"
         return (f"Ticket Sale Entry #{r['tse']} {how}" + (f": {r['reason']}" if r["reason"] else ""), {})
+    if kind == "ticket_sale" and r["source"] in ("reissue", "void", "penalty"):
+        return (f"Ticket Sale Entry #{r['tse']}: {r['source']} charge", {"source": r["source"]})
     if kind == "ticket_sale":
         return (f"Ticket Sale Entry #{r['tse']}" + (f" ({r['reason']})" if r["reason"] else ""), {})
     if kind == "booking_charge":
