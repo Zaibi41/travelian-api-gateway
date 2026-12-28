@@ -247,8 +247,8 @@ def record_issue_charges(connection, booking_id: str, actor_user_id: str | None)
 def add_supplier_charge(reference: str, actor: Actor, *, amount_minor: int, reason: str, traveler_position: int | None = None,
                         supplier_reference: str | None = None, charge_type: str | None = None) -> SupplierCharge:
     """Finance records (or corrects, with a negative amount) what the supplier charged. A reason is required.
-    charge_type (travelian#495): a reissue, void or penalty charge, kept as its own entry; the original sale is not changed
-    and nothing is charged to the customer or agency."""
+    charge_type (travelian#495): a reissue, void or penalty charge, kept as its own entry; the original sale is not changed.
+    Whoever the ticket was issued for pays it (app.db.servicing): an agency from its wallet, a customer in Customer Dues."""
     if amount_minor == 0:
         raise FinanceRefused(422, "Enter an amount other than zero.", "invalid_amount")
     if not reason or not reason.strip():
@@ -257,6 +257,11 @@ def add_supplier_charge(reference: str, actor: Actor, *, amount_minor: int, reas
         raise FinanceRefused(422, "Choose reissue, void or penalty.", "invalid_type")
     source = charge_type or "manual"
     with agencies.application_engine().begin() as connection:
+        from app.db import agency_wallets, servicing
+
+        pass_on = charge_type is not None and servicing.available(connection)
+        if pass_on and (agency_id := servicing.booking_agency_id(connection, reference)):
+            agency_wallets.lock_wallet(connection, agency_id)  # before the booking row, the order pay_booking takes them in
         booking = _booking(connection, reference, lock=True)
         if is_test_reference(booking.reference):
             raise FinanceRefused(409, "This is a test booking: it has no supplier charges.", "test_booking")
@@ -288,9 +293,16 @@ def add_supplier_charge(reference: str, actor: Actor, *, amount_minor: int, reas
                 raise
             raise FinanceRefused(503, "Reissue, void and penalty charges need the latest Finance update on the server (migration 0072).",
                                  "not_migrated") from None
+        passed_on = {}
+        if pass_on:
+            payer, passed = servicing.record_for_booking(
+                connection, actor, booking_id=booking.id, reference=booking.reference, currency=booking.currency, supplier_charge_id=charge_id,
+                charge_type=charge_type, amount_minor=amount_minor, reason=reason.strip(),
+                supplier_reference=(supplier_reference or "").strip() or None)
+            passed_on = {"payer": payer, "passed_on_minor": passed}
         audit(connection, actor, "supplier_charge_recorded", "supplier_charge", charge_id, booking_id=booking.id,
               before={"charges_total_minor": total}, after={"amount_minor": amount_minor, "charges_total_minor": total + amount_minor,
-                                                            "source": source}, reason=reason.strip())
+                                                            "source": source, **passed_on}, reason=reason.strip())
     return next(c for c in supplier_charges_for(booking.id) if c.id == charge_id)
 
 
@@ -537,6 +549,8 @@ class BookingFinance:
     charges: list[SupplierCharge] = field(default_factory=list)
     refunds: list[Refund] = field(default_factory=list)
     refundable_minor: int = 0
+    #: travelian#495: app.db.servicing.Charge rows (who reissue, void and penalty charges were passed on to).
+    servicing: list = field(default_factory=list)
 
 
 def booking_finance(reference: str) -> BookingFinance:
@@ -549,5 +563,8 @@ def booking_finance(reference: str) -> BookingFinance:
         payments = [dict(r) for r in connection.execute(text(
             "SELECT id, amount_minor, currency, method, received_into, reference, received_at FROM booking_payments WHERE booking_id = :b"
             " ORDER BY received_at"), {"b": booking.id}).mappings().all()]
+        from app.db import servicing
+
         return BookingFinance(booking, payments, fees_for(booking.id, connection), supplier_charges_for(booking.id, connection),
-                              refunds_for(booking.id, connection), refundable_minor(connection, booking.id))
+                              refunds_for(booking.id, connection), refundable_minor(connection, booking.id),
+                              servicing=servicing.for_booking(connection, booking.id))

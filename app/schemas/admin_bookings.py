@@ -517,6 +517,8 @@ class BookingDetail(BaseModel):
     payment_slips: list[BookingSlip] | None = Field(None, description="Customer payment slips. Omitted when none.")
     amount_paid: BookingMoney | None = Field(None, description="Sum of recorded payments.")
     amount_due: BookingMoney | None = Field(None, description="Total less recorded payments (and less an accepted difference, D57).")
+    servicing_charged: BookingMoney | None = Field(
+        None, description="travelian#495: reissue, void and penalty charges the customer owes, included in amount_due.")
     payment_shortfall: PaymentShortfall | None = Field(None, description="D57: accepted as paid with less received, and why.")
     can_accept_shortfall: bool = Field(False, description="Part paid, nothing accepted yet, and this viewer may record payments.")
     sold_through: str | None = Field(None, description="The reseller or channel the booking was sold through (not the customer).")

@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.test_provider import is_test_reference
-from app.db import agencies, payment_accounts, test_ledger
+from app.db import agencies, payment_accounts, servicing, test_ledger
 from app.db.supplier_bookings import _event
 
 METHODS = ("bank_transfer", "jazzcash", "1link")
@@ -75,7 +75,15 @@ def record_in(connection, reference: str, *, amount_minor: int, currency: str, m
         raise PaymentRefused(404, "Booking not found.")
     if booking["sandbox"]:
         raise PaymentRefused(409, "This is a test booking with no real seat: it can't take a payment.")
-    if booking["booking_status"] in CLOSED_STATUSES:
+    # travelian#495: a customer also owes the reissue, void and penalty charges, which even a closed booking can collect.
+    charged = servicing.booking_charged_to_customer(connection, booking["id"])
+    closed_due = 0
+    if charged and booking["booking_status"] in CLOSED_STATUSES:
+        held = connection.execute(text(
+            "SELECT (SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments WHERE booking_id = :b)::bigint"
+            " - (SELECT COALESCE(SUM(amount_minor), 0) FROM refunds WHERE booking_id = :b AND status = 'paid')::bigint"), {"b": booking["id"]}).scalar_one()
+        closed_due = max(charged - max(held, 0), 0)
+    if booking["booking_status"] in CLOSED_STATUSES and not closed_due:
         raise PaymentRefused(409, "This booking is closed and can't take a payment.")
     if booking["booking_status"] in ("held", "pending_payment") and booking["hold_over"]:
         # A hold past its time limit takes no payment, even before the expiry job marks it (Flights and Group).
@@ -92,7 +100,8 @@ def record_in(connection, reference: str, *, amount_minor: int, currency: str, m
         return _record_test(connection, booking, amount_minor=amount_minor, method=method, received_into=f"Test ledger: {received_into}",
                             payer_reference=payer_reference, received_at=received_at, actor_user_id=actor_user_id)
     paid = connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments WHERE booking_id = :b"), {"b": booking["id"]})
-    if paid + amount_minor > booking["total_minor"]:
+    over = amount_minor > closed_due if closed_due else paid + amount_minor > booking["total_minor"] + charged
+    if over:
         raise PaymentRefused(409, "This is more than the amount due on the booking.")
     payment_id = str(uuid4())
     payer_reference = payer_reference or f"TRV-PAY-{payment_id[:8].upper()}"
