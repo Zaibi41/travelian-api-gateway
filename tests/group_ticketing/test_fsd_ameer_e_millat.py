@@ -123,6 +123,31 @@ def test_a_return_pair_a_connection_and_a_departed_group():
     assert [leg.direction for leg in second.legs] == ["outbound", "outbound"] and second.sector == "ISB - RUH" and second.remaining == 5
 
 
+def flights(*routes, **changes):
+    return group(details=[{"sr": str(number), "flight_no": f"PK {number}", "flight_date": "2027-01-20", "origin": origin, "destination": destination,
+                           "seats": "9", "dept_time": "10:00:00", "arv_time": "12:00:00"} for number, (origin, destination) in enumerate(routes, 1)], **changes)
+
+
+def test_city_names_become_airport_codes(caplog):
+    rows = [flights(("LAHORE", "JEDDAH"), ("Jeddah", " lahore ")),
+            flights(("PESHAWAR", "MUSCAT"), ("MUSCAT", "JEDDAH"), id=2),
+            flights(("ISLAMABAD", "RIAYDH"), id=3),  # the supplier's own misspelling
+            flights(("FAISALABAD", "DUBAI"), id=4),
+            flights(("MULTAN", "DAMMAM"), id=5),
+            flights(("SIALKOT", "RIYADH"), id=6)]
+    listed = inventory.normalize(rows)
+    assert [item.sector for item in listed] == ["LHE - JED", "PEW - JED", "ISB - RUH", "LYP - DXB", "MUX - DMM", "SKT - RUH"]
+    assert [(leg.origin, leg.destination, leg.direction) for leg in listed[0].tickets[0].legs] == [("LHE", "JED", "outbound"), ("JED", "LHE", "return")]
+    assert "no airport code" not in caplog.text
+
+
+def test_an_unknown_city_name_is_kept_as_sent_and_logged_once(caplog):
+    # "Atlantis" is no city; "Hyderabad" has an airport in Pakistan and one in India, so neither is picked.
+    listed = inventory.normalize([flights(("ATLANTIS", "JEDDAH")), flights(("HYDERABAD", "ATLANTIS"), id=2)])
+    assert [item.sector for item in listed] == ["ATLANTIS - JED", "HYDERABAD - ATLANTIS"]
+    assert [record.getMessage() for record in caplog.records] == ["FSD Ameer-e-Millat city names with no airport code: ATLANTIS, HYDERABAD"]
+
+
 def test_a_group_with_a_wrong_shape_is_an_invalid_response_and_airline_names():
     with pytest.raises(FsdError) as error:
         fetch(fake([{"airline_id": "21"}])[0])
