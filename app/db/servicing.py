@@ -121,6 +121,59 @@ def borne_by_travelian(charges: list[Charge]) -> int:
     return sum(c.amount_minor - c.passed_on_minor for c in charges)
 
 
+def receipts_available(connection) -> bool:
+    return bool(connection.scalar(text("SELECT to_regclass('servicing_receipts') IS NOT NULL")))
+
+
+def fee_receipts(connection, sale_ids: list[str]) -> dict[str, tuple[int, str | None]]:
+    """{voided entry id: (paid by the customer against its fees, the account of the latest payment)}. Migration 0078."""
+    if not sale_ids or not receipts_available(connection):
+        return {}
+    rows = connection.execute(text(
+        "SELECT r.ticket_sale_id, SUM(r.amount_minor)::bigint, (array_agg(a.label ORDER BY r.recorded_at DESC))[1]"
+        " FROM servicing_receipts r JOIN payment_accounts a ON a.id = r.payment_account_id"
+        " WHERE r.ticket_sale_id = ANY(:ids) GROUP BY r.ticket_sale_id"), {"ids": sale_ids}).all()
+    return {r[0]: (r[1], r[2]) for r in rows}
+
+
+def record_fee_payment(actor: finance.Actor, sale_id: str, *, amount_minor: int, account_id: str, reference: str | None = None) -> None:
+    """The customer's payment of the fees on a voided Ticket Sale Entry, into one of Travelian's accounts. The entry is not
+    changed. (An entry that isn't voided records money received by editing it.)"""
+    if amount_minor <= 0:
+        raise Refused(422, "Enter the amount received.", "invalid_amount")
+    with agencies.application_engine().begin() as connection:
+        if not receipts_available(connection):
+            raise Refused(503, "Recording this payment needs the latest Finance update on the server (migration 0078).", "not_migrated")
+        row = _entry(connection, sale_id, lock=True, voided=True)
+        if row["state"] != "deleted":
+            raise Refused(409, "Only a voided entry takes a fee payment here. Edit the entry to record money received.", "not_voided")
+        owed = charged_to_customer(for_entries(connection, [sale_id]).get(sale_id, [])) - fee_receipts(connection, [sale_id]).get(sale_id, (0, None))[0]
+        if owed <= 0:
+            raise Refused(409, "The customer owes nothing on this entry.", "nothing_due")
+        if amount_minor > owed:
+            raise Refused(422, f"The customer owes {_rupees(owed)}. Enter that or less.", "amount_too_high")
+        if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a AND active"), {"a": account_id}):
+            raise Refused(422, "Choose the account the money was received into.", "invalid_account")
+        reference = (reference or "").strip()[:120] or None
+        connection.execute(text(
+            "INSERT INTO servicing_receipts (id, ticket_sale_id, amount_minor, payment_account_id, reference, recorded_by_user_id)"
+            " VALUES (:id, :t, :a, :acc, :r, :u)"),
+            {"id": str(uuid4()), "t": sale_id, "a": amount_minor, "acc": account_id, "r": reference, "u": actor.user_id})
+        finance.audit(connection, actor, "ticket_sale_fee_payment_recorded", "ticket_sale", sale_id,
+                      after={"payment_account_id": account_id, "reference": reference, "amount_minor": amount_minor})
+
+
+def transferred_minor(connection, sale_id: str) -> int:
+    """What has been transferred to suppliers' banks for this entry's charges, including the entries it corrected."""
+    if not available(connection):
+        return 0
+    return connection.scalar(text(
+        "WITH RECURSIVE chain(id) AS (SELECT CAST(:id AS varchar) UNION SELECT t.corrects_sale_id FROM chain c"
+        " JOIN ticket_sale_entries t ON t.id = c.id WHERE t.corrects_sale_id IS NOT NULL)"
+        " SELECT COALESCE(SUM(v.amount_minor), 0)::bigint FROM servicing_transfers v JOIN chain c ON c.id = v.ticket_sale_id"),
+        {"id": sale_id})
+
+
 def booking_charged_to_customer(connection, booking_id: str) -> int:
     return charged_to_customer(for_booking(connection, booking_id))
 
@@ -261,6 +314,8 @@ class EntryServicing:
     bank_supplier_name: str | None = None
     #: Charges on this entry still to be transferred to a supplier's bank.
     owed_minor: int = 0
+    #: A voided entry whose fees can still be reversed with a minus amount (no new charge).
+    can_correct: bool = False
 
 
 def _entry(connection, sale_id: str, *, lock: bool = False, voided: bool = False):
@@ -349,9 +404,17 @@ def entry_servicing(sale_id: str, *, supplier_names: bool) -> EntryServicing | N
         bank = None
         if bank_id:
             bank = connection.scalar(text("SELECT name FROM suppliers WHERE id = :s"), {"s": bank_id}) if supplier_names else "the supplier"
-        return EntryServicing(row["number"], for_entries(connection, [sale_id]).get(sale_id, []), payer, _takes_charges(row), name,
-                              *describe(connection, payer, supplier_name=shown, bank_supplier=bank),
-                              bank_supplier_name=bank, owed_minor=sum(r["amount_minor"] for r in owed_by_bank(connection, sale_id)))
+        charges = for_entries(connection, [sale_id]).get(sale_id, [])
+        note, correction_note = describe(connection, payer, supplier_name=shown, bank_supplier=bank)
+        transferred = transferred_minor(connection, sale_id)
+        if transferred:
+            correction_note += f" {_rupees(transferred)} already transferred to the supplier's bank stays on that account."
+        can_correct = row["state"] == "deleted" and sum(c.amount_minor for c in charges) > 0
+        if can_correct:
+            note = "This entry is voided: enter a minus amount to reverse a fee. No new charge can be added."
+        return EntryServicing(row["number"], charges, payer, _takes_charges(row), name, note, correction_note,
+                              bank_supplier_name=bank, owed_minor=sum(r["amount_minor"] for r in owed_by_bank(connection, sale_id)),
+                              can_correct=can_correct)
 
 
 def add_entry_charge(sale_id: str, actor: finance.Actor, *, charge_type: str, amount_minor: int, reason: str,
@@ -369,8 +432,8 @@ def add_entry_charge(sale_id: str, actor: finance.Actor, *, charge_type: str, am
     with agencies.application_engine().begin() as connection:
         if not available(connection):
             raise Refused(503, "Charges on ticket sales need the latest Finance update on the server (migration 0074).", "not_migrated")
-        row = _entry(connection, sale_id, lock=True, voided=True)  # voided: refused below, as not chargeable
-        if not _takes_charges(row):
+        row = _entry(connection, sale_id, lock=True, voided=True)
+        if not (_takes_charges(row) or (row["state"] == "deleted" and amount_minor < 0)):  # voided: a wrong fee can be reversed
             raise Refused(409, "Only a confirmed, ticketed entry can take a reissue, void or penalty charge.", "not_chargeable")
         charges = for_entries(connection, [sale_id]).get(sale_id, [])
         recorded = [c for c in charges if c.charge_type == charge_type]

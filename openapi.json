@@ -10630,6 +10630,41 @@
         "title": "FareView",
         "type": "object"
       },
+      "FeePaymentRequest": {
+        "properties": {
+          "account_id": {
+            "description": "The account the money was received into.",
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_minor": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 100000000000.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "amount_minor",
+          "account_id"
+        ],
+        "title": "FeePaymentRequest",
+        "type": "object"
+      },
       "FilterOption": {
         "properties": {
           "label": {
@@ -23831,6 +23866,12 @@
             ],
             "title": "Booked At"
           },
+          "can_record_fee_payment": {
+            "default": false,
+            "description": "Finance, voided entry whose customer still owes a fee.",
+            "title": "Can Record Fee Payment",
+            "type": "boolean"
+          },
           "can_void": {
             "default": false,
             "title": "Can Void",
@@ -23917,6 +23958,17 @@
               }
             ],
             "description": "Super Admin, on a confirmed or pending entry: what the edit form starts from."
+          },
+          "fee_received": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Voided entry: paid by the customer against its fees."
           },
           "final_pnr": {
             "anyOf": [
@@ -24709,6 +24761,12 @@
       "SaleServicing": {
         "description": "travelian#495: the entry's reissue, void and penalty charges and who pays a new one.",
         "properties": {
+          "can_correct": {
+            "default": false,
+            "description": "Voided, with fees: only a minus amount can be recorded.",
+            "title": "Can Correct",
+            "type": "boolean"
+          },
           "can_record": {
             "description": "A confirmed, ticketed entry.",
             "title": "Can Record",
@@ -43069,6 +43127,63 @@
           }
         ],
         "summary": "Delete Sale",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/{sale_id}/fee-payments": {
+      "post": {
+        "description": "travelian#495: the customer's payment of the fees on a voided entry. The entry is not changed. Audited.",
+        "operationId": "record_fee_payment_v1_admin_finance_ticket_sales__sale_id__fee_payments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeePaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Fee Payment",
         "tags": [
           "admin finance"
         ]
