@@ -152,7 +152,7 @@ def record_fee_payment(actor: finance.Actor, sale_id: str, *, amount_minor: int,
             raise Refused(409, "The customer owes nothing on this entry.", "nothing_due")
         if amount_minor > owed:
             raise Refused(422, f"The customer owes {_rupees(owed)}. Enter that or less.", "amount_too_high")
-        if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a AND active"), {"a": account_id}):
+        if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a AND active AND method <> 'cash'"), {"a": account_id}):
             raise Refused(422, "Choose the account the money was received into.", "invalid_account")
         reference = (reference or "").strip()[:120] or None
         connection.execute(text(
@@ -369,7 +369,7 @@ def _transfer(connection, actor: finance.Actor, *, sale_id: str, supplier_id: st
     reference = (reference or "").strip()[:120]
     if not reference:
         raise Refused(422, "Enter the bank transfer's transaction reference.", "reference_required")
-    if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a"), {"a": account_id}):
+    if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a AND method <> 'cash'"), {"a": account_id}):
         raise Refused(422, "Choose the bank account the supplier was paid from.", "invalid_account")
     connection.execute(text(
         "INSERT INTO servicing_transfers (id, ticket_sale_id, supplier_id, amount_minor, payment_account_id, reference, recorded_by_user_id)"

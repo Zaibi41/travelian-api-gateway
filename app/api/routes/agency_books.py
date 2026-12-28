@@ -53,6 +53,10 @@ async def require(viewer: AgencyViewer, *menus: str) -> None:
         raise HTTPException(403, "Ask your agency owner for access to this page.")
 
 
+async def _has_accounts(viewer: AgencyViewer) -> bool:
+    return (await run_in_threadpool(_menus, viewer))["accounts"]
+
+
 # ---------- shapes ----------
 
 class BooksAccess(BaseModel):
@@ -87,8 +91,9 @@ class BooksAccountList(BaseModel):
 
 
 class BooksAccountChoice(BaseModel):
-    id: str
+    id: str = Field(description='"cash": the agency has no cash account switched on; money received on a sale may still go to Cash.')
     name: str
+    kind: Literal["cash", "bank"]
 
 
 class BooksOptions(BaseModel):
@@ -160,6 +165,14 @@ class BooksNewSale(BooksSaleFields):
     booking_reference: str | None = Field(None, max_length=64)
     received_minor: Amount = 0
     account_id: str | None = Field(None, max_length=36)
+    cash_note: str | None = Field(None, max_length=200, description="Kept only when the money went into a cash account.")
+
+
+class BooksCashReceipt(BaseModel):
+    entry_date: date
+    amount_minor: int
+    account_name: str
+    note: str | None = None
 
 
 class BooksSale(BooksSaleFields):
@@ -171,6 +184,7 @@ class BooksSale(BooksSaleFields):
     received_minor: int
     due_minor: int
     profit_minor: int | None = None
+    cash_receipts: list[BooksCashReceipt] = Field(default_factory=list)
 
 
 class BooksSaleList(BaseModel):
@@ -305,10 +319,14 @@ async def set_staff_access(viewer: Viewer, body: BooksAccess, user_id: RowId):
 
 @router.get("/options", response_model=BooksOptions)
 async def options(viewer: Viewer):
-    """Account names (no balances) and expense categories, for the forms on any of the four screens."""
+    """Account names (no balances) and expense categories, for the forms on any of the four screens. Cash is always among
+    the accounts (travelian#546); the "cash" choice is only for money received on a ticket sale."""
     await require(viewer, *store.MENUS)
     rows = await _call(store.accounts, viewer.agency_id)
-    return BooksOptions(accounts=[BooksAccountChoice(id=a["id"], name=a["name"]) for a in rows if a["active"]], categories=list(store.CATEGORIES))
+    choices = [BooksAccountChoice(id=a["id"], name=a["name"], kind=a["kind"]) for a in rows if a["active"]]
+    if not any(c.kind == "cash" for c in choices):
+        choices.append(BooksAccountChoice(id=store.CASH_CHOICE, name="Cash", kind="cash"))
+    return BooksOptions(accounts=choices, categories=list(store.CATEGORIES))
 
 
 @router.get("/accounts", response_model=BooksAccountList)
@@ -397,9 +415,10 @@ async def add_sale(viewer: Viewer, body: BooksNewSale):
     reference = body.booking_reference
     if reference and reference not in {b.reference for b in await run_in_threadpool(_own_bookings, viewer)}:
         raise HTTPException(422, "Choose one of your bookings.")
-    values = body.model_dump(exclude={"booking_reference", "received_minor", "account_id"})
+    values = body.model_dump(exclude={"booking_reference", "received_minor", "account_id", "cash_note"})
     sale_id = await _call(store.add_sale, viewer.agency_id, viewer.user_id, values, booking_reference=reference,
-                          received_minor=body.received_minor, account_id=body.account_id)
+                          received_minor=body.received_minor, account_id=body.account_id, cash_note=body.cash_note,
+                          may_switch_on_cash=await _has_accounts(viewer))
     return BooksSale(**await _call(store.sale, viewer.agency_id, sale_id))
 
 
@@ -420,7 +439,7 @@ async def void_sale(viewer: Viewer, body: BooksReason, sale_id: RowId):
 @router.post("/sales/{sale_id}/payments", response_model=BooksSale, status_code=201)
 async def receive(viewer: Viewer, body: BooksPayment, sale_id: RowId):
     await require(viewer, "ticket_sales", "customer_dues")
-    await _call(store.receive, viewer.agency_id, viewer.user_id, sale_id, **body.model_dump())
+    await _call(store.receive, viewer.agency_id, viewer.user_id, sale_id, **body.model_dump(), may_switch_on_cash=await _has_accounts(viewer))
     return BooksSale(**await _call(store.sale, viewer.agency_id, sale_id))
 
 

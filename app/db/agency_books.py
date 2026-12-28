@@ -18,6 +18,8 @@ PKT = ZoneInfo("Asia/Karachi")
 CATEGORIES = ("salaries", "rent", "utilities", "software", "marketing", "legal", "other")
 MENUS = ("ticket_sales", "expenses", "accounts", "customer_dues")
 MAX_AMOUNT_MINOR = 100_000_000_000
+#: "Money went into" for an agency with no cash account yet (travelian#546): its Cash account is made on the first receipt.
+CASH_CHOICE = "cash"
 UPLOAD_VALID = timedelta(days=1)
 
 
@@ -163,6 +165,33 @@ def _usable_account(connection, agency_id: str, account_id: str, current: str | 
     return account_id
 
 
+def _receiving_account(connection, agency_id: str, actor: str, account_id: str, may_switch_on: bool) -> tuple[str, bool]:
+    """(account id, is it cash) for money received on a sale. CASH_CHOICE is the agency's own cash account: the one it has
+    else a new one. A Cash account that was switched off is switched on again only for someone with Accounts & Ledgers
+    (may_switch_on), so a receipt can't undo the owner's choice. Call under the agency lock, so there is never a second one."""
+    if account_id != CASH_CHOICE:
+        kind = connection.scalar(text("SELECT kind FROM agency_books_accounts WHERE id = :i AND agency_id = :a"),
+                                 {"i": account_id, "a": agency_id})
+        return account_id, kind == "cash"
+    row = connection.execute(text("SELECT id, active FROM agency_books_accounts WHERE agency_id = :a AND kind = 'cash'"
+                                  " ORDER BY active DESC, created_at LIMIT 1"), {"a": agency_id}).one_or_none()
+    if row is not None:
+        if not row.active:
+            if not may_switch_on:
+                raise Refused(422, "Your Cash account is switched off. Ask your agency owner to switch it on.", "cash_off")
+            connection.execute(text("UPDATE agency_books_accounts SET active = true WHERE id = :i"), {"i": row.id})
+        return row.id, True
+    name, number = "Cash", 1
+    while connection.execute(text("SELECT 1 FROM agency_books_accounts WHERE agency_id = :a AND lower(name) = lower(:n)"),
+                             {"a": agency_id, "n": name}).first():
+        number += 1
+        name = f"Cash {number}"
+    found = str(uuid4())
+    connection.execute(text("INSERT INTO agency_books_accounts (id, agency_id, kind, name, opening_balance_minor, created_by_user_id)"
+                            " VALUES (:i, :a, 'cash', :n, 0, :u)"), {"i": found, "a": agency_id, "n": name, "u": actor})
+    return found, True
+
+
 # ---------- money movements ----------
 
 _ENTRY_SELECT = """SELECT e.id, e.kind, e.amount_minor, e.entry_date, e.category, e.description, e.state, e.void_reason,
@@ -295,6 +324,18 @@ _SALE_SELECT = """SELECT s.id, s.number, s.sold_on, s.passenger_name, s.customer
   FROM agency_books_sales s LEFT JOIN saved_people p ON p.id = s.customer_person_id"""
 
 
+def _cash_receipts(connection, agency_id: str, sale_ids: list[str]) -> dict[str, list[dict]]:
+    """The active cash receipts of these sales with their notes, oldest first (shown on the entry)."""
+    found: dict[str, list[dict]] = {}
+    for row in connection.execute(text(
+            "SELECT e.sale_id, e.entry_date, e.amount_minor, a.name AS account_name, e.description AS note"
+            " FROM agency_books_entries e JOIN agency_books_accounts a ON a.id = e.account_id"
+            " WHERE e.agency_id = :a AND e.sale_id = ANY(:ids) AND e.state = 'active' AND a.kind = 'cash'"
+            " ORDER BY e.entry_date, e.created_at"), {"a": agency_id, "ids": sale_ids}).mappings():
+        found.setdefault(row["sale_id"], []).append({k: row[k] for k in ("entry_date", "amount_minor", "account_name", "note")})
+    return found
+
+
 def _sale(row) -> dict:
     out = dict(row)
     out["received_minor"] = int(out["received_minor"])
@@ -309,15 +350,17 @@ def sales(agency_id: str, *, date_from: date | None = None, date_to: date | None
     with _db() as connection:
         rows = connection.execute(text(_SALE_SELECT + " WHERE " + " AND ".join(where) + " ORDER BY s.sold_on DESC, s.number DESC"),
                                   params).mappings().all()
-    return [_sale(row) for row in rows]
+        cash = _cash_receipts(connection, agency_id, [row["id"] for row in rows])
+    return [{**_sale(row), "cash_receipts": cash.get(row["id"], [])} for row in rows]
 
 
 def sale(agency_id: str, sale_id: str) -> dict:
     with _db() as connection:
         row = connection.execute(text(_SALE_SELECT + " WHERE s.id = :i AND s.agency_id = :a"), {"i": sale_id, "a": agency_id}).mappings().one_or_none()
+        cash = _cash_receipts(connection, agency_id, [sale_id])
     if row is None:
         raise Refused(404, "Ticket sale not found.", "not_found")
-    return _sale(row)
+    return {**_sale(row), "cash_receipts": cash.get(sale_id, [])}
 
 
 def dues(agency_id: str, *, date_from: date | None = None, date_to: date | None = None) -> list[dict]:
@@ -359,7 +402,7 @@ def _lock_agency(connection, agency_id: str) -> None:
 
 
 def add_sale(agency_id: str, actor: str, values: dict, *, booking_reference: str | None, received_minor: int,
-             account_id: str | None) -> str:
+             account_id: str | None, cash_note: str | None = None, may_switch_on_cash: bool = False) -> str:
     """booking_reference must already be checked to be this agency's booking."""
     sale_id = str(uuid4())
     with _db() as connection:
@@ -380,8 +423,9 @@ def add_sale(agency_id: str, actor: str, values: dict, *, booking_reference: str
         if received_minor:
             if not account_id:
                 raise Refused(422, "Choose the account the money went into.", "invalid_account")
+            account_id, cash = _receiving_account(connection, agency_id, actor, account_id, may_switch_on_cash)
             _insert_entry(connection, agency_id, actor, kind="sale_receipt", account_id=account_id, amount_minor=received_minor,
-                          entry_date=values["sold_on"], description=None, sale_id=sale_id)
+                          entry_date=values["sold_on"], description=_clean(cash_note, 200, "cash note") if cash else None, sale_id=sale_id)
     return sale_id
 
 
@@ -405,11 +449,13 @@ def update_sale(agency_id: str, sale_id: str, values: dict) -> None:
                                 " updated_at = clock_timestamp() WHERE id = :id"), {"id": sale_id, **{f: values[f] for f in _SALE_FIELDS}})
 
 
-def receive(agency_id: str, actor: str, sale_id: str, *, amount_minor: int, account_id: str, received_on: date, note: str | None) -> None:
+def receive(agency_id: str, actor: str, sale_id: str, *, amount_minor: int, account_id: str, received_on: date, note: str | None,
+            may_switch_on_cash: bool = False) -> None:
     with _db() as connection:
         row = _locked_sale(connection, agency_id, sale_id)
         if amount_minor > row["sale_minor"] - row["received_minor"]:
             raise Refused(422, "That is more than what's due on this sale.", "over_received")
+        account_id, _ = _receiving_account(connection, agency_id, actor, account_id, may_switch_on_cash)
         _insert_entry(connection, agency_id, actor, kind="sale_receipt", account_id=account_id, amount_minor=amount_minor,
                       entry_date=received_on, description=_clean(note, 500, "note"), sale_id=sale_id)
 

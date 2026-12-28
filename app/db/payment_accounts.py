@@ -16,6 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from app.db import agencies
 
 METHODS = ("bank_transfer", "jazzcash", "1link")
+#: Travelian's own cash (travelian#546, migration 0083): only "Customer paid into" on a Ticket Sale Entry. It is left out of
+#: list_accounts and every other account choice, so it is never offered to customers or agencies.
+CASH = "cash"
 
 
 @dataclass(frozen=True)
@@ -77,7 +80,7 @@ _SELECT = f"SELECT {_COLUMNS} FROM payment_accounts"
 
 
 def list_accounts(include_inactive: bool = False) -> list[Account]:
-    where = "" if include_inactive else " WHERE active"
+    where = f" WHERE method <> '{CASH}'" + ("" if include_inactive else " AND active")
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(f"{_SELECT}{where} ORDER BY method, lower(label)")).mappings().all()
     return [Account(**row) for row in rows]
@@ -118,7 +121,7 @@ def deactivate(account_id: str) -> Account:
     """Stop offering the account for new payments. Past payments keep it (booking_payments.account_id
     and received_into are untouched); accounts are never deleted."""
     with agencies.application_engine().begin() as connection:
-        row = connection.execute(text("UPDATE payment_accounts SET active = false, deactivated_at = now() WHERE id = :id AND active "
+        row = connection.execute(text("UPDATE payment_accounts SET active = false, deactivated_at = now() WHERE id = :id AND active AND method <> 'cash' "
                                       f"RETURNING {_COLUMNS}"), {"id": account_id}).mappings().one_or_none()
     if not row:
         raise AccountError("No active account with that id.", 404)
@@ -128,7 +131,7 @@ def deactivate(account_id: str) -> Account:
 def reactivate(account_id: str) -> Account:
     try:
         with agencies.application_engine().begin() as connection:
-            row = connection.execute(text("UPDATE payment_accounts SET active = true, deactivated_at = NULL WHERE id = :id AND NOT active "
+            row = connection.execute(text("UPDATE payment_accounts SET active = true, deactivated_at = NULL WHERE id = :id AND NOT active AND method <> 'cash' "
                                           f"RETURNING {_COLUMNS}"), {"id": account_id}).mappings().one_or_none()
     except IntegrityError:
         raise AccountError("An active account with this name and method already exists.", 409) from None
@@ -153,10 +156,21 @@ def update_details(account_id: str, *, bank_name: str | None, account_title: str
             " qr_asset_key = CASE WHEN CAST(:qr AS text) IS NOT NULL THEN CAST(:qr AS text) WHEN CAST(:remove_qr AS boolean) THEN NULL ELSE qr_asset_key END,"
             " logo_asset_key = CASE WHEN CAST(:logo AS text) IS NOT NULL THEN CAST(:logo AS text) WHEN CAST(:remove_logo AS boolean) THEN NULL ELSE logo_asset_key END,"
             " account_number = COALESCE(:number, account_number), iban = COALESCE(:iban, iban)"
-            f" WHERE id = :id RETURNING {_COLUMNS}"), {**values, "id": account_id, "remove_qr": remove_qr, "remove_logo": remove_logo}).mappings().one_or_none()
+            f" WHERE id = :id AND method <> 'cash' RETURNING {_COLUMNS}"), {**values, "id": account_id, "remove_qr": remove_qr, "remove_logo": remove_logo}).mappings().one_or_none()
     if not row:
         raise AccountError("No account with that id.", 404)
     return Account(**row)
+
+
+def cash_account(connection, actor_user_id: str | None) -> tuple[str, str]:
+    """(id, label) of Travelian's Cash account, made the first time it is needed (travelian#546)."""
+    find = text("SELECT id, label FROM payment_accounts WHERE method = 'cash' AND active ORDER BY created_at LIMIT 1")
+    row = connection.execute(find).one_or_none()
+    if row is None:
+        connection.execute(text("INSERT INTO payment_accounts (id, method, label, created_by_user_id) VALUES (:id, 'cash', 'Cash', :a)"
+                                " ON CONFLICT DO NOTHING"), {"id": str(uuid4()), "a": actor_user_id})
+        row = connection.execute(find).one()
+    return row[0], row[1]
 
 
 def active_for_payment(connection, account_id: str, method: str) -> Account | None:

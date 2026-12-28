@@ -137,7 +137,7 @@ def submit(actor: finance.Actor, agency_id: str, *, account_id: str, amount_mino
     reference, note = _clean(reference, note, amount_minor, paid_on)
     with agencies.application_engine().begin() as connection:
         _require(connection)
-        if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :id AND active"), {"id": account_id}):
+        if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :id AND active AND method <> 'cash'"), {"id": account_id}):
             raise Refused(422, "Choose the Travelian account you paid into from the list.", "unknown_account")
         if connection.scalar(text("SELECT 1 FROM agency_deposits WHERE receipt_key = :k"), {"k": receipt_key}):
             raise Refused(409, "This receipt was already used for a deposit. Upload it again.", "receipt_used")

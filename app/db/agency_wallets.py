@@ -136,7 +136,7 @@ def add_entry_in(connection, actor: finance.Actor, agency_id: str, *, kind: str,
     _require(connection)
     lock_wallet(connection, agency_id)
     before = wallet(connection, agency_id)
-    if account_id and not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :id"), {"id": account_id}):
+    if account_id and not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :id AND method <> 'cash'"), {"id": account_id}):
         raise Refused(422, "Choose the account from the list.", "unknown_account")
     if before.balance_minor + amount_minor < 0:
         raise Refused(409, f"That would take {before.agency_name}'s wallet below zero. Nothing was saved.", "negative_balance")

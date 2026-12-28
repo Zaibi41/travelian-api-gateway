@@ -155,7 +155,7 @@ def import_payfast(file_name: str, content: bytes, column_map: dict[str, Any], l
 def import_bank(account_id: str, file_name: str, content: bytes, column_map: dict[str, Any], lines: list[Line], actor: finance.Actor) -> ImportResult:
     suggested = unmatched = added = 0
     with agencies.application_engine().begin() as connection:
-        account = connection.execute(text("SELECT id, method, label FROM payment_accounts WHERE id = :a"), {"a": account_id}).mappings().one_or_none()
+        account = connection.execute(text("SELECT id, method, label FROM payment_accounts WHERE id = :a AND method <> 'cash'"), {"a": account_id}).mappings().one_or_none()
         if account is None or account["method"] not in ("bank_transfer", "jazzcash", "1link"):
             raise ReconRefused(422, "Choose the receiving account this statement belongs to.")
         import_id = _start_import(connection, "bank", account_id, None, file_name, content, column_map, len(lines), actor)

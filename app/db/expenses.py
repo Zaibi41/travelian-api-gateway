@@ -77,7 +77,7 @@ def _check(connection, e: ExpenseInput, *, current_account: str | None = None) -
         raise Refused(422, "Enter the amount in rupees.", "invalid_amount")
     if e.spent_on > _now().astimezone(PKT).date():
         raise Refused(422, "The date can't be in the future.", "future_date")
-    active = connection.scalar(text("SELECT active FROM payment_accounts WHERE id = :a"), {"a": e.payment_account_id})
+    active = connection.scalar(text("SELECT active FROM payment_accounts WHERE id = :a AND method <> 'cash'"), {"a": e.payment_account_id})
     # An expense being edited may keep an account that has since been deactivated.
     if active is None or (not active and e.payment_account_id != current_account):
         raise Refused(422, "Choose the account it was paid from.", "invalid_account")
