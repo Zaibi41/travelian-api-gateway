@@ -168,7 +168,7 @@ def test_migration_0079_marks_existing_group_quotations(database):
     search = make()
     group = store.insert(agency_id=None, user_id="u1", customer_name=None, search_request={**REQUEST, "product": "group"}, itinerary=FLIGHTS,
                          currency="PKR", fare_minor=100, markup_minor=0, valid_until=NOW + timedelta(hours=1))
-    command.downgrade(config, "0081_booking_customer_links")
+    command.downgrade(config, "0080_pnr_time_limit_invoice")
     command.upgrade(config, "head")
     sources = dict(connection.execute(sa.text("SELECT id, source FROM quotations WHERE id IN (:a, :b)"), {"a": search.id, "b": group.id}).all())
     assert sources == {search.id: "search", group.id: "group"}

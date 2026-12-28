@@ -16,7 +16,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0079_manual_quotations"
-down_revision = "0081_booking_customer_links"
+down_revision = "0080_pnr_time_limit_invoice"
 branch_labels = None
 depends_on = None
 
