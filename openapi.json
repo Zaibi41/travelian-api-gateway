@@ -4537,6 +4537,17 @@
             ],
             "title": "Phone"
           },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
           "quotation": {
             "anyOf": [
               {
@@ -4557,6 +4568,31 @@
             ],
             "title": "Stage",
             "type": "string"
+          },
+          "ticket_by": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ticketing time limit.",
+            "title": "Ticket By"
+          },
+          "ticket_remind_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hours before the limit the email is sent.",
+            "title": "Ticket Remind Hours"
           },
           "updated_at": {
             "format": "date-time",
@@ -4644,6 +4680,19 @@
             ],
             "title": "Phone"
           },
+          "pnr": {
+            "anyOf": [
+              {
+                "maxLength": 7,
+                "pattern": "^([A-Za-z0-9]{5,7})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
           "quotation_id": {
             "anyOf": [
               {
@@ -4667,6 +4716,38 @@
             ],
             "title": "Stage",
             "type": "string"
+          },
+          "ticket_by": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ticketing time limit, with its UTC offset.",
+            "title": "Ticket By"
+          },
+          "ticket_remind_hours": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  3,
+                  6,
+                  24,
+                  48
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hours before the limit; 24 when not sent.",
+            "title": "Ticket Remind Hours"
           }
         },
         "required": [
@@ -4754,6 +4835,19 @@
             ],
             "title": "Phone"
           },
+          "pnr": {
+            "anyOf": [
+              {
+                "maxLength": 7,
+                "pattern": "^([A-Za-z0-9]{5,7})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
           "quotation_id": {
             "anyOf": [
               {
@@ -4783,6 +4877,36 @@
               }
             ],
             "title": "Stage"
+          },
+          "ticket_by": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket By"
+          },
+          "ticket_remind_hours": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  3,
+                  6,
+                  24,
+                  48
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Remind Hours"
           }
         },
         "title": "BoardCardUpdate",
@@ -20831,6 +20955,16 @@
             "title": "Route",
             "type": "string"
           },
+          "ticketing_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PnrTimeLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "travel_date": {
             "anyOf": [
               {
@@ -20973,6 +21107,118 @@
         "title": "PnrFlight",
         "type": "object"
       },
+      "PnrInvoice": {
+        "additionalProperties": false,
+        "description": "An invoice made from the pasted text. A document only: nothing is recorded in books, wallets or bookings.",
+        "properties": {
+          "amount_due_minor": {
+            "anyOf": [
+              {
+                "maximum": 100000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent: the items' total less the discount.",
+            "title": "Amount Due Minor"
+          },
+          "bill_to_details": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Phone, email or address, as typed.",
+            "title": "Bill To Details"
+          },
+          "bill_to_name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Bill To Name",
+            "type": "string"
+          },
+          "discount_minor": {
+            "default": 0,
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "invoice_number": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.-]{0,39}$",
+            "title": "Invoice Number",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PnrInvoiceLine"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "text": {
+            "description": "The pasted booking text. Never stored or logged.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "invoice_number",
+          "bill_to_name",
+          "lines"
+        ],
+        "title": "PnrInvoice",
+        "type": "object"
+      },
+      "PnrInvoiceLine": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "description": "Paisa, as typed by the agent.",
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "description": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "amount_minor"
+        ],
+        "title": "PnrInvoiceLine",
+        "type": "object"
+      },
+      "PnrInvoiceNumber": {
+        "properties": {
+          "invoice_number": {
+            "title": "Invoice Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invoice_number"
+        ],
+        "title": "PnrInvoiceNumber",
+        "type": "object"
+      },
       "PnrLayover": {
         "properties": {
           "airport": {
@@ -21047,6 +21293,45 @@
           "text"
         ],
         "title": "PnrText",
+        "type": "object"
+      },
+      "PnrTimeLimit": {
+        "description": "The ticketing time limit read from the text (the earliest one).",
+        "properties": {
+          "date": {
+            "description": "YYYY-MM-DD, in Pakistan time.",
+            "title": "Date",
+            "type": "string"
+          },
+          "stated_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The time zone the text says (another zone is converted to Pakistan time; 'local time' is not). Absent: none is written, Pakistan time is assumed.",
+            "title": "Stated Zone"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HH:MM in Pakistan time. Absent when the text gives no time.",
+            "title": "Time"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "title": "PnrTimeLimit",
         "type": "object"
       },
       "PreviewPassenger": {
@@ -55515,6 +55800,84 @@
         ]
       }
     },
+    "/v1/agent-tools/pnr/invoice": {
+      "post": {
+        "description": "An invoice PDF for the converted text. An agency's carries its own name, logo and contact details; Travelian's also\nprints the bank accounts customers pay into. Nothing is recorded in books, wallets or bookings.",
+        "operationId": "pnr_invoice_file_v1_agent_tools_pnr_invoice_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PnrInvoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "The invoice."
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use agent tools."
+          },
+          "422": {
+            "description": "No flight was found in the text, or the amounts don't fit."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pnr Invoice File",
+        "tags": [
+          "agent tools"
+        ]
+      }
+    },
+    "/v1/agent-tools/pnr/invoice-number": {
+      "post": {
+        "description": "The caller's next invoice number (an agency has its own series, Travelian another).",
+        "operationId": "next_invoice_number_v1_agent_tools_pnr_invoice_number_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PnrInvoiceNumber"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use agent tools."
+          },
+          "503": {
+            "description": "Not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Next Invoice Number",
+        "tags": [
+          "agent tools"
+        ]
+      }
+    },
     "/v1/agent-tools/pnr/itinerary": {
       "post": {
         "description": "The converted text as an itinerary PDF or PNG: an agency's carries its own name, logo and contact details.",
@@ -56022,7 +56385,7 @@
             "description": "Role may not use the customer board."
           },
           "422": {
-            "description": "A missing name, a bad value, or a customer or quotation that isn't the caller's."
+            "description": "A missing name, a bad value, a passed time limit, or a customer or quotation that isn't the caller's."
           },
           "503": {
             "description": "The customer board is not available right now."

@@ -287,13 +287,14 @@ def _story(doc: base.Itinerary, now: datetime, width: float) -> list:
     return story
 
 
-def _document(buffer, doc: base.Itinerary, size, side: float, top: float, bottom: float) -> SimpleDocTemplate:
+def _document(buffer, doc: base.Itinerary, size, side: float, top: float, bottom: float,
+              subject: str = "Booking itinerary") -> SimpleDocTemplate:
     name = _brand_name(doc)
     return SimpleDocTemplate(buffer, pagesize=size, leftMargin=side, rightMargin=side, topMargin=top, bottomMargin=bottom,
-                             title=f"{name} {doc.reference}".strip(), author=name, subject="Booking itinerary", creator=name)
+                             title=f"{name} {doc.reference}".strip(), author=name, subject=subject, creator=name)
 
 
-def render(doc: base.Itinerary, now: datetime, story=_story) -> bytes:
+def render(doc: base.Itinerary, now: datetime, story=_story, subject: str = "Booking itinerary") -> bytes:
     """The A4 PDF, the footer pinned to the bottom of every page with 'Page 1 of N'."""
     page_w, _ = A4
     width = page_w - 2 * A4_SIDE - 12  # the frame's own 6pt padding on each side
@@ -326,7 +327,7 @@ def render(doc: base.Itinerary, now: datetime, story=_story) -> bytes:
             super().save()
 
     buffer = io.BytesIO()
-    _document(buffer, doc, A4, A4_SIDE, A4_TOP, A4_TOP + footer_h + 20).build(story(doc, now, width), canvasmaker=Numbered)
+    _document(buffer, doc, A4, A4_SIDE, A4_TOP, A4_TOP + footer_h + 20, subject).build(story(doc, now, width), canvasmaker=Numbered)
     return buffer.getvalue()
 
 
