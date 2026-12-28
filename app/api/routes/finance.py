@@ -74,8 +74,8 @@ async def audit_log(viewer: Annotated[BackOfficeUser, Depends(require_finance)],
     views = []
     for entry in entries:
         view = AuditEntryView(**entry.__dict__)
-        if hides_cost(entry.entity_type, entry.entity_id, entry.action) and not viewer.visibility.cost_and_margin:
-            view.before = view.after = None
+        if not viewer.visibility.cost_and_margin:
+            hide_cost(view)
         if not viewer.visibility.supplier_names:
             view.subject_supplier = None
         views.append(view)
@@ -148,15 +148,44 @@ def profit_view(data: store.BookingFinance) -> ProfitView:
                       shortfall=money(p.shortfall_minor, currency) if p.shortfall_minor else None, missing=list(p.missing))
 
 
-#: Audit entries whose before/after carry supplier cost; sent only with the cost and margin permission.
+# What the audit log leaves out without the cost and margin permission.
+#: Entries that are nothing but supplier cost or balances: no before, after or reason.
 COST_ENTITIES = {"supplier_charge", "supplier_wallet"}
-#: The same for actions on an entity whose other actions are not hidden (travelian#495: a Ticket Sale Entry's charges).
-COST_ACTIONS = {"ticket_sale_charge_recorded"}
+#: Actions about a supplier amount, on entities that have other actions too: their free-text reason is left out.
+COST_ACTIONS = {"supplier_billable_set", "supplier_payment_settled", "supplier_refund_opened", "supplier_refund_status",
+                "supplier_opening_set", "ticket_sale_charge_recorded"}
+#: Keys removed from before/after at any depth, on every entry, so a new action is covered without being listed here.
+COST_KEY_PARTS = ("cost", "billable", "credit_used", "margin", "profit", "commission", "low_threshold")
 
 
-def hides_cost(entity_type: str, entity_id: str | None, action: str | None = None) -> bool:
-    """Audit entries whose before/after carry supplier cost or balances (incl. low-balance alert levels)."""
-    return action in COST_ACTIONS or entity_type in COST_ENTITIES or (entity_type == "finance_setting" and (entity_id or "").startswith("low_balance_"))
+def _cost_keys(entity_type: str, action: str) -> tuple[str, ...]:
+    """Keys that are a cost or margin only on some entries: a plain amount on a supplier or ticket sale entry is what the
+    supplier is paid; on a pricing rule it is the markup."""
+    if entity_type == "ticket_sale" or entity_type.startswith("supplier"):
+        return ("amount_minor", "balance_minor", "passed_on_minor")
+    if entity_type == "pricing_rule" or action.startswith("agency_pricing_rule"):
+        return ("amount_minor", "percent_bp")
+    return ()
+
+
+def _without(value: Any, keys: tuple[str, ...]) -> Any:
+    if isinstance(value, list):
+        return [_without(item, keys) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out = {}
+    for key, item in value.items():
+        if key in keys or any(part in key for part in COST_KEY_PARTS):
+            continue
+        if key == "passengers" and isinstance(item, list):  # stored as [name, ticket number, cost, sale]
+            item = [[p[0], p[1], p[3]] if isinstance(p, list) and len(p) == 4 else p for p in item]
+        out[key] = _without(item, keys)
+    return out
+
+
+def hides_cost(entity_type: str, entity_id: str | None) -> bool:
+    """Audit entries whose before/after carry supplier cost or balances (incl. low-balance alert levels) throughout."""
+    return entity_type in COST_ENTITIES or (entity_type == "finance_setting" and (entity_id or "").startswith("low_balance_"))
 
 
 def _charge_payer(booking_id: str) -> ChargePayerView | None:
@@ -167,6 +196,17 @@ def _charge_payer(booking_id: str) -> ChargePayerView | None:
     except (HTTPException, SQLAlchemyError):  # supplementary: the booking's finance view still opens
         return None
     return ChargePayerView(payer=info.payer.kind, name=info.payer.name, note=info.note, correction_note=info.correction_note)
+
+
+def hide_cost(view: AuditEntryView) -> None:
+    """Take supplier cost, balances and margin out of an entry, for a viewer without the cost and margin permission."""
+    if hides_cost(view.entity_type, view.entity_id):
+        view.before = view.after = view.reason = None
+        return
+    keys = _cost_keys(view.entity_type, view.action)
+    view.before, view.after = _without(view.before, keys), _without(view.after, keys)
+    if view.action in COST_ACTIONS:
+        view.reason = None
 
 
 async def _booking_view(reference: str, viewer: BackOfficeUser) -> BookingFinanceView:
