@@ -184,7 +184,8 @@ class BookingPassenger(BaseModel):
 class BookingAuditEntry(BaseModel):
     action: str
     actor_user_id: str | None = None
-    actor_role: str | None = Field(None, description="The actor's role. User names aren't stored in the gateway yet.")
+    actor_role: str | None = Field(None, description="The actor's role.")
+    actor_name: str | None = Field(None, description="The actor's name, or email when they have no name. Back office only.")
     at: datetime
     details: dict[str, Any] = Field(description="Whitelisted, no personal data.")
 

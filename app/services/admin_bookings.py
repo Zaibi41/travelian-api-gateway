@@ -376,7 +376,8 @@ def build_detail(booking: BookingRow, visibility: FieldVisibility, people: Peopl
     if people and people.events:
         from app.services.group_holds import fare_terms_view  # late: group_holds imports this module's helpers
         detail.fare_terms = fare_terms_view(group_terms.acknowledgement(people.events))
-        detail.audit = [BookingAuditEntry(action=e.action, actor_user_id=e.actor_user_id, actor_role=e.actor_role, at=e.created_at, details=e.details)
+        detail.audit = [BookingAuditEntry(action=e.action, actor_user_id=e.actor_user_id, actor_role=e.actor_role, actor_name=e.actor_name,
+                                          at=e.created_at, details=e.details)
                         for e in people.events]
         from app.services.customer_emails import email_problems  # late: it imports the email templates
 

@@ -4041,6 +4041,18 @@
             "title": "Action",
             "type": "string"
           },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The actor's name, or email when they have no name. Back office only.",
+            "title": "Actor Name"
+          },
           "actor_role": {
             "anyOf": [
               {
@@ -4050,7 +4062,7 @@
                 "type": "null"
               }
             ],
-            "description": "The actor's role. User names aren't stored in the gateway yet.",
+            "description": "The actor's role.",
             "title": "Actor Role"
           },
           "actor_user_id": {
