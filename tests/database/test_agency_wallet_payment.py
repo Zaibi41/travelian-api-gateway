@@ -1,9 +1,12 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
 
-from app.db import agency_wallets as wallets
+from app.api.routes import finance_ops
+from app.db import agency_wallets as wallets, finance
 from tests.database.test_bookings import insert
 
 FUTURE = datetime.now(timezone.utc) + timedelta(days=2)
@@ -114,12 +117,125 @@ def test_account_ledger_lines_carry_pnr_passengers_and_ticket_numbers_for_search
     assert row["pnrs"] == ["XYZ789"]
 
 
-def test_unpaid_holds_are_counted_for_display_and_reserve_nothing(database):
-    """travelian#497: running holds that are not paid show what is still due; expired holds do not; the balance is as before."""
+def held(connection, total, *, hours_old, **booking):
+    """A running hold of ag-w1, made `hours_old` hours ago (money is set aside oldest hold first)."""
+    ref = setup(connection, 0, total_minor=total, **booking)
+    connection.execute(sa.text("UPDATE bookings SET created_at = now() - make_interval(hours => :h) WHERE reference = :r"), {"h": hours_old, "r": ref})
+    return ref
+
+
+def fund(connection, amount):
+    connection.execute(sa.text("INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reason, occurred_at)"
+                               " VALUES (gen_random_uuid()::text, 'ag-w1', 'adjustment', :m, 'test funds', now())"), {"m": amount})
+
+
+def free(booking=None):
+    with wallets.agencies.application_engine().begin() as c:
+        booking_id = booking and c.scalar(sa.text("SELECT id FROM bookings WHERE reference = :r"), {"r": booking})
+        return wallets.available_balance(c, "ag-w1", for_booking_id=booking_id)
+
+
+def summary():
+    with wallets.agencies.application_engine().begin() as c:
+        balance_minor = wallets.wallet(c, "ag-w1").balance_minor
+    found = wallets.holds_summary({"ag-w1": balance_minor}, "ag-w1").get("ag-w1", wallets.Holds())
+    return found.count, found.due_minor, found.held_minor
+
+
+def test_a_running_holds_amount_is_set_aside_with_no_ledger_entry(database):
     connection, _, _ = database
-    ref = setup(connection, 1_000_000, total_minor=1_000_000)
-    setup(connection, 0, total_minor=700_000, hold_expires_at=datetime.now(timezone.utc) - timedelta(hours=1))
-    assert wallets.unpaid_holds() == {"ag-w1": (1, 1_000_000)}
-    assert wallets.unpaid_holds("ag-w2") == {}
-    wallets.pay_booking("ag-w1", ref, "user-w1")  # nothing was reserved: the whole balance can still pay
-    assert wallets.unpaid_holds("ag-w1") == {} and balance(connection) == 0
+    held(connection, 700_000, hours_old=2)
+    fund(connection, 1_000_000)
+    setup(connection, 0, total_minor=600_000, hold_expires_at=datetime.now(timezone.utc) - timedelta(hours=1))  # expired: not set aside
+    assert summary() == (1, 700_000, 700_000) and free() == 300_000
+    assert balance(connection) == 1_000_000
+    assert connection.scalar(sa.text("SELECT count(*) FROM agency_wallet_entries")) == 1
+    assert wallets.holds_summary({}, "ag-w2") == {}
+
+
+def test_another_booking_cannot_spend_money_set_aside_but_the_holding_booking_can(database):
+    connection, _, _ = database
+    first = held(connection, 800_000, hours_old=2)
+    second = held(connection, 500_000, hours_old=1)
+    fund(connection, 1_000_000)
+    assert summary() == (2, 1_300_000, 1_000_000)  # short wallet: only what is there is set aside
+    assert (free(), free(first), free(second)) == (0, 800_000, 200_000)
+    with pytest.raises(wallets.Refused) as short:
+        wallets.pay_booking("ag-w1", second, "user-w1")
+    assert short.value.code == "insufficient_wallet" and "Rs 8,000 of it is set aside for other held bookings" in short.value.message
+    assert wallets.pay_booking("ag-w1", first, "user-w1")[:2] == (800_000, 200_000)
+    assert summary() == (1, 500_000, 200_000)  # used by the payment: only the other hold's share is left
+    fund(connection, 300_000)  # a later deposit completes it
+    assert summary() == (1, 500_000, 500_000)
+    assert wallets.pay_booking("ag-w1", second, "user-w1")[:2] == (500_000, 0)
+    assert summary() == (0, 0, 0)
+
+
+@pytest.mark.parametrize("release", ["booking_status = 'cancelled'", "booking_status = 'expired'", "hold_expires_at = now() - interval '1 minute'"])
+def test_set_aside_money_is_released_when_the_hold_is_cancelled_or_expires(database, release):
+    connection, _, _ = database
+    first = held(connection, 800_000, hours_old=2)
+    second = held(connection, 500_000, hours_old=1)
+    fund(connection, 800_000)
+    connection.execute(sa.text(f"UPDATE bookings SET {release} WHERE reference = :r"), {"r": first})
+    assert free() == 300_000
+    assert wallets.pay_booking("ag-w1", second, "user-w1")[0] == 500_000
+
+
+def test_a_staff_adjustment_cannot_take_money_set_aside(database):
+    connection, _, _ = database
+    held(connection, 800_000, hours_old=1)
+    fund(connection, 1_000_000)
+    actor = finance.Actor("user-w1", "super_admin")
+    def take(amount):
+        return wallets.add_entry(actor, "ag-w1", kind="adjustment", amount_minor=-amount, reference=None, reason="Correction",
+                                 occurred_at=datetime.now(timezone.utc) - timedelta(seconds=5), account_id=None)
+    with pytest.raises(wallets.Refused) as refused:
+        take(200_001)
+    assert refused.value.code == "held_for_bookings" and balance(connection) == 1_000_000
+    assert take(200_000).balance_minor == 800_000
+
+
+def test_two_payments_at_once_cannot_spend_the_same_money(database):
+    connection, _, _ = database
+    refs = [held(connection, 800_000, hours_old=hours) for hours in (2, 1)]
+    fund(connection, 1_000_000)
+
+    def pay(ref):
+        try:
+            return wallets.pay_booking("ag-w1", ref, "user-w1")[0]
+        except wallets.Refused as error:
+            return error.code
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(pay, refs))
+    assert results == [800_000, "insufficient_wallet"] and balance(connection) == 200_000
+
+
+def test_staff_see_held_and_available_per_agency(database):
+    connection, _, _ = database
+    held(connection, 800_000, hours_old=1)
+    fund(connection, 500_000)
+    listed = {w.agency_id: w for w in asyncio.run(finance_ops.agency_wallets(None)).wallets}
+    one, two = listed["ag-w1"], listed["ag-w2"]
+    assert (one.balance.amount_minor, one.unpaid_holds.amount_minor, one.held.amount_minor, one.available.amount_minor) == (500_000, 800_000, 500_000, 0)
+    assert two.held is None and two.available.amount_minor == 0
+    detail = asyncio.run(finance_ops.agency_wallet_statement(None, "ag-w1"))
+    assert detail.wallet.held.amount_minor == 500_000
+
+
+def test_the_low_balance_flag_and_count_use_the_available_amount(database):
+    connection, _, _ = database
+    ref = held(connection, 800_000, hours_old=1)
+    fund(connection, 1_000_000)
+    actor = finance.Actor("user-w1", "super_admin")
+
+    def flags(level):
+        changed = asyncio.run(finance_ops._agency_wallet_with_holds(wallets.set_low(actor, "ag-w1", level)))
+        listed = asyncio.run(finance_ops.agency_wallets(None))
+        return changed.low, next(w.low for w in listed.wallets if w.agency_id == "ag-w1"), listed.low_count
+
+    assert flags(500_000) == (True, True, 1)  # balance Rs 10,000 is above the level; the Rs 2,000 available is not
+    assert flags(200_000) == (False, False, 0)
+    connection.execute(sa.text("UPDATE bookings SET booking_status = 'cancelled' WHERE reference = :r"), {"r": ref})
+    assert flags(500_000) == (False, False, 0)

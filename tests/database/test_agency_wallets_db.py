@@ -59,7 +59,7 @@ def test_agency_wallet_deposit_adjustment_statement_and_never_below_zero(agency)
                                                                            ("adjustment", -5_000 * RS, 45_000 * RS)]
     assert entries[0].account == "UBL Business" and entries[0].by_role  # who recorded it (their role)
     low = wallets.set_low(FIN, agency, 60_000 * RS)
-    assert low.low is True
+    assert low.is_low(0) is True
     with pytest.raises(Exception):  # append-only
         with wallets.agencies.application_engine().begin() as c:
             c.execute(sa.text("DELETE FROM agency_wallet_entries"))

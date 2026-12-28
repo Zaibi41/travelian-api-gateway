@@ -1250,9 +1250,11 @@ class AgencyWalletView(BaseModel):
     deposits: BookingMoney
     last_deposit_at: datetime | None = None
     low_threshold: BookingMoney | None = None
-    low: bool | None = Field(None, description="Below its low-balance level; None when no level is set.")
+    low: bool | None = Field(None, description="Available amount below its low-balance level; None when no level is set.")
     unpaid_holds_count: int = 0
-    unpaid_holds: BookingMoney | None = Field(None, description="Still due on running holds. Shown only: not reserved from the balance.")
+    unpaid_holds: BookingMoney | None = Field(None, description="Still due on running holds.")
+    held: BookingMoney | None = Field(None, description="Set aside from the balance for running holds; None when there are none.")
+    available: BookingMoney = Field(description="Balance less what is set aside.")
 
 
 class AgencyWalletList(BaseModel):
@@ -1262,24 +1264,33 @@ class AgencyWalletList(BaseModel):
     pending_deposits: int | None = Field(None, description="Agency deposits waiting for Finance (the Wallets KPI). Left out when it can't be counted.")
 
 
-def _agency_wallet_view(w: wallets.Wallet, holds: tuple[int, int] = (0, 0)) -> AgencyWalletView:
+def _agency_wallet_view(w: wallets.Wallet, holds: wallets.Holds | None = None) -> AgencyWalletView:
+    holds = holds or wallets.Holds()
     return AgencyWalletView(agency_id=w.agency_id, agency_name=w.agency_name, agency_status=w.agency_status, balance=money(w.balance_minor),  # type: ignore[arg-type]
                             deposits=money(w.deposits_minor), last_deposit_at=w.last_deposit_at,  # type: ignore[arg-type]
-                            low_threshold=money(w.low_minor), low=w.low,
-                            unpaid_holds_count=holds[0], unpaid_holds=money(holds[1]) if holds[0] else None)
+                            low_threshold=money(w.low_minor), low=w.is_low(holds.held_minor),
+                            unpaid_holds_count=holds.count, unpaid_holds=money(holds.due_minor) if holds.count else None,
+                            held=money(holds.held_minor) if holds.count else None,
+                            available=money(w.balance_minor - holds.held_minor))  # type: ignore[arg-type]
+
+
+async def _agency_wallet_with_holds(w: wallets.Wallet) -> AgencyWalletView:
+    holds = await _call(wallets.holds_summary, {w.agency_id: w.balance_minor}, w.agency_id)
+    return _agency_wallet_view(w, holds.get(w.agency_id))
 
 
 @router.get("/agency-wallets", response_model=AgencyWalletList)
 async def agency_wallets(viewer: Annotated[BackOfficeUser, Depends(require_finance)]) -> AgencyWalletList:
     """Every B2B agency's prepaid wallet (D3: agencies only; B2C customers have none)."""
     items = await _call(wallets.wallets)
-    holds = await _call(wallets.unpaid_holds)
+    holds = await _call(wallets.holds_summary, {w.agency_id: w.balance_minor for w in items})
     try:
         pending = await _call(deposit_store.pending_count)
     except HTTPException:
         pending = None
-    return AgencyWalletList(wallets=[_agency_wallet_view(w, holds.get(w.agency_id, (0, 0))) for w in items], total_balance=money(sum(w.balance_minor for w in items)),  # type: ignore[arg-type]
-                            low_count=sum(1 for w in items if w.low), pending_deposits=pending)
+    views = [_agency_wallet_view(w, holds.get(w.agency_id)) for w in items]
+    return AgencyWalletList(wallets=views, total_balance=money(sum(w.balance_minor for w in items)),  # type: ignore[arg-type]
+                            low_count=sum(1 for v in views if v.low), pending_deposits=pending)
 
 
 class AgencyWalletEntryView(BaseModel):
@@ -1302,8 +1313,7 @@ class AgencyWalletStatement(BaseModel):
 async def agency_wallet_statement(viewer: Annotated[BackOfficeUser, Depends(require_finance)],
                                   agency_id: str = PathParam(max_length=128)) -> AgencyWalletStatement:
     w, entries = await _call(wallets.statement, agency_id)
-    holds = await _call(wallets.unpaid_holds, agency_id)
-    return AgencyWalletStatement(wallet=_agency_wallet_view(w, holds.get(agency_id, (0, 0))), entries=[AgencyWalletEntryView(
+    return AgencyWalletStatement(wallet=await _agency_wallet_with_holds(w), entries=[AgencyWalletEntryView(
         at=e.at, kind=e.kind, amount=money(e.amount_minor), balance_after=money(e.balance_minor), reference=e.reference,  # type: ignore[arg-type]
         reason=e.reason, account=e.account, by_role=e.by_role) for e in entries])
 
@@ -1357,8 +1367,9 @@ class AgencyWalletEntryRequest(BaseModel):
 @router.post("/agency-wallets/{agency_id}/entries", response_model=AgencyWalletView, status_code=201, responses={404: {}, 409: {}, 422: {}})
 async def add_agency_wallet_entry(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: AgencyWalletEntryRequest,
                                   agency_id: str = PathParam(max_length=128)) -> AgencyWalletView:
-    """A deposit (adds) or an adjustment (+/- with a reason). A wallet never goes below zero."""
-    return _agency_wallet_view(await _call(wallets.add_entry, actor(viewer), agency_id, kind=body.kind, amount_minor=body.amount_minor,
+    """A deposit (adds) or an adjustment (+/- with a reason). A wallet never goes below zero, and an adjustment can't take
+    money set aside for held bookings."""
+    return await _agency_wallet_with_holds(await _call(wallets.add_entry, actor(viewer), agency_id, kind=body.kind, amount_minor=body.amount_minor,
                                            reference=body.reference, reason=body.reason, occurred_at=body.occurred_at, account_id=body.account_id))
 
 
@@ -1369,4 +1380,4 @@ class AgencyWalletLowRequest(BaseModel):
 @router.put("/agency-wallets/{agency_id}/low", response_model=AgencyWalletView, responses={404: {}, 422: {}})
 async def set_agency_wallet_low(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: AgencyWalletLowRequest,
                                 agency_id: str = PathParam(max_length=128)) -> AgencyWalletView:
-    return _agency_wallet_view(await _call(wallets.set_low, actor(viewer), agency_id, body.low_threshold_minor))
+    return await _agency_wallet_with_holds(await _call(wallets.set_low, actor(viewer), agency_id, body.low_threshold_minor))

@@ -381,9 +381,9 @@ async def agency_book(request: HotelBookRequest, viewer, client_factory=None) ->
     quote = await _checked_now(request, viewer)
     if not writes_enabled(quote.supplier):
         raise HotelBookingError(409, "Hotel booking is switched off on this server.", "booking_off")
-    balance, _ = await run_in_threadpool(agency_wallets.agency_statement, agency_id)
-    if balance < quote.price.selling_minor:
-        raise HotelBookingError(409, f"Your wallet has Rs {balance // 100:,} and this room costs Rs {quote.price.selling_minor // 100:,}. "
+    free = await run_in_threadpool(agency_wallets.spendable, agency_id)  # money set aside for held bookings can't be used
+    if free < quote.price.selling_minor:
+        raise HotelBookingError(409, f"Your wallet has Rs {free // 100:,} available and this room costs Rs {quote.price.selling_minor // 100:,}. "
                                      "Nothing was booked. Ask Travelian to add funds to your wallet.", "insufficient_wallet")
     client = (client_factory or (hotelbeds_client if quote.supplier == "hotelbeds" else configured_client))()
     reference = await run_in_threadpool(lambda: store.create(
