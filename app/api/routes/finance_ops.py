@@ -24,8 +24,9 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.field_visibility import (FINANCE, FULL_ACCESS_ROLES, RECORD_PAYMENTS, BackOfficeUser, require_back_office, require_finance,
                                        require_finance_accounts, require_super_admin)
-from app.db import agency_deposits as deposit_store, agency_wallets as wallets, expenses as expense_store, finance as store, finance_ops as ops, supplier_ledger as ledger
+from app.db import agency_deposits as deposit_store, agency_wallets as wallets, expenses as expense_store, finance as store, finance_ops as ops, servicing, supplier_ledger as ledger
 from app.schemas.booking_common import BookingMoney
+from app.schemas.finance import ChargePayerView
 from app.services import expense_receipt, ticket_pdf
 from app.services.payment_proof import ProofError
 
@@ -428,7 +429,7 @@ HISTORY_LABELS = {
     "ticket_sale_recorded": "Saved and confirmed", "ticket_sale_submitted": "Submitted", "ticket_sale_confirmed": "Confirmed",
     "ticket_sale_rejected": "Rejected", "ticket_sale_final_pnr_recorded": "Final PNR recorded", "ticket_sale_supplier_paid": "Supplier paid",
     "ticket_sale_corrected": "Edited", "ticket_sale_reversed": "Reversed", "ticket_sale_correction_recorded": "Saved as a correction",
-    "ticket_sale_voided": "Voided", "ticket_sale_deleted": "Voided",
+    "ticket_sale_voided": "Voided", "ticket_sale_deleted": "Voided", "ticket_sale_charge_recorded": "Airline charge recorded",
 }
 
 
@@ -446,6 +447,32 @@ class SaleDetailPassenger(BaseModel):
     ticket_number: str | None = None
     sale: BookingMoney
     cost: BookingMoney | None = Field(None, description="Only with the cost and margin permission.")
+
+
+class SaleChargeView(BaseModel):
+    id: str
+    charge_type: Literal["reissue", "void", "penalty"]
+    amount: BookingMoney
+    charged_to: Literal["agency", "customer"] | None = Field(None, description="Omitted: Travelian bears it.")
+    charged_to_name: str | None = None
+    reason: str
+    supplier_reference: str | None = None
+    recorded_at: datetime
+
+
+class SaleServicing(BaseModel):
+    """travelian#495: the entry's reissue, void and penalty charges and who pays a new one."""
+
+    charges: list[SaleChargeView]
+    charge_payer: ChargePayerView
+    can_record: bool = Field(description="A confirmed, ticketed entry.")
+
+
+class AddSaleChargeRequest(BaseModel):
+    charge_type: Literal["reissue", "void", "penalty"]
+    amount_minor: int = Field(ge=-100_000_000_000, le=100_000_000_000, description="Negative to correct an earlier charge.")
+    reason: str = Field(min_length=1, max_length=500)
+    supplier_reference: str | None = Field(None, max_length=120)
 
 
 class SaleDetail(BaseModel):
@@ -487,6 +514,8 @@ class SaleDetail(BaseModel):
     history: list[SaleEvent]
     editable: SaleView | None = Field(None, description="Super Admin, on a confirmed or pending entry: what the edit form starts from.")
     can_void: bool = False
+    servicing_charged: BookingMoney | None = Field(None, description="travelian#495: charges the customer owes, included in due.")
+    servicing: SaleServicing | None = Field(None, description="Finance with the cost and margin permission only.")
 
 
 @router.get("/ticket-sales/entry/{number}", response_model=SaleDetail, response_model_exclude_none=True, responses={404: {}})
@@ -516,7 +545,36 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
                  if names or e["action"] != "ticket_sale_supplier_paid"],
         editable=_sale_view(s) if full and s.state in ("confirmed", "pending") else None,
         can_void=full and s.state in ("confirmed", "pending", "rejected"),
+        servicing_charged=money(s.customer_charges_minor) if s.customer_charges_minor else None,
+        servicing=await _sale_servicing(viewer, s.id) if s.state != "deleted" else None,
     )
+
+
+async def _sale_servicing(viewer: BackOfficeUser, sale_id: str) -> SaleServicing | None:
+    if not (_is_finance(viewer) and viewer.visibility.cost_and_margin):
+        return None
+    info = await _call(servicing.entry_servicing, sale_id, supplier_names=viewer.visibility.supplier_names)
+    if info is None:  # before migration 0074
+        return None
+    return SaleServicing(
+        charges=[SaleChargeView(id=c.id, charge_type=c.charge_type, amount=money(c.amount_minor),  # type: ignore[arg-type]
+                                charged_to=c.payer if c.passed_on_minor else None, charged_to_name=c.agency_name if c.passed_on_minor else None,
+                                reason=c.reason, supplier_reference=c.supplier_reference, recorded_at=c.recorded_at) for c in info.charges],
+        charge_payer=ChargePayerView(payer=info.payer.kind, name=info.payer.name, note=info.note, correction_note=info.correction_note),
+        can_record=info.can_record)
+
+
+@router.post("/ticket-sales/{sale_id}/charges", response_model=SaleServicing, status_code=201,
+             responses={404: {}, 409: {"description": "insufficient_wallet, below_zero, negative_balance or not_chargeable."}, 422: {}})
+async def add_sale_charge(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: AddSaleChargeRequest,
+                          sale_id: str = PathParam(max_length=36)) -> SaleServicing:
+    """travelian#495: an airline's reissue, void or penalty charge on a Ticket Sale Entry. Whoever the ticket was issued for
+    pays (decided here, not by the caller). Needs the cost and margin permission too. Audited."""
+    if not viewer.visibility.cost_and_margin:
+        raise HTTPException(403, "Recording supplier charges needs the cost and margin permission.")
+    await _call(servicing.add_entry_charge, sale_id, actor(viewer), charge_type=body.charge_type, amount_minor=body.amount_minor,
+                reason=body.reason, supplier_reference=body.supplier_reference)
+    return await _sale_servicing(viewer, sale_id)  # type: ignore[return-value]
 
 
 class RejectRequest(BaseModel):

@@ -147,6 +147,27 @@ def add_entry_in(connection, actor: finance.Actor, agency_id: str, *, kind: str,
     return wallet(connection, agency_id)
 
 
+def charge_servicing(connection, actor: finance.Actor, agency_id: str, *, amount_minor: int, reference: str, reason: str) -> str:
+    """travelian#495: take a reissue, void or penalty charge from the agency's wallet (a negative amount gives it back), inside
+    the caller's transaction. The one place these charges move a wallet, so it is where reserved money (travelian#497) is to
+    be respected. Never below zero and never part of an amount: refused, so the caller saves nothing. Returns the entry id."""
+    _require(connection)
+    lock_wallet(connection, agency_id)
+    w = wallet(connection, agency_id)
+    if amount_minor > w.balance_minor:
+        raise Refused(409, f"{w.agency_name}'s wallet has Rs {w.balance_minor / 100:,.2f} and this charge is Rs {amount_minor / 100:,.2f}. "
+                           "Nothing was saved. Add funds to the wallet first.", "insufficient_wallet")
+    entry_id = str(uuid.uuid4())
+    add_entry_in(connection, actor, agency_id, kind="adjustment", amount_minor=-amount_minor, reference=reference, reason=reason,
+                 occurred_at=datetime.now(timezone.utc), account_id=None, entry_id=entry_id)
+    return entry_id
+
+
+def lock_wallet(connection, agency_id: str) -> None:
+    """One change to an agency's wallet at a time. Taken before the booking row is locked (as pay_booking does)."""
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
+
+
 def set_low(actor: finance.Actor, agency_id: str, low_minor: int | None) -> Wallet:
     if low_minor is not None and low_minor < 0:
         raise Refused(422, "Enter an amount of zero or more, or leave it empty.", "invalid_amount")

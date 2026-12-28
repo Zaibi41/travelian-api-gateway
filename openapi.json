@@ -568,6 +568,51 @@
         "title": "AddReceivingAccountRequest",
         "type": "object"
       },
+      "AddSaleChargeRequest": {
+        "properties": {
+          "amount_minor": {
+            "description": "Negative to correct an earlier charge.",
+            "maximum": 100000000000.0,
+            "minimum": -100000000000.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "charge_type": {
+            "enum": [
+              "reissue",
+              "void",
+              "penalty"
+            ],
+            "title": "Charge Type",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "supplier_reference": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Reference"
+          }
+        },
+        "required": [
+          "charge_type",
+          "amount_minor",
+          "reason"
+        ],
+        "title": "AddSaleChargeRequest",
+        "type": "object"
+      },
       "AddSupplierChargeRequest": {
         "properties": {
           "amount_minor": {
@@ -4515,6 +4560,17 @@
             "title": "Sections Not Available",
             "type": "array"
           },
+          "servicing_charged": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#495: reissue, void and penalty charges the customer owes, included in amount_due."
+          },
           "sold_through": {
             "anyOf": [
               {
@@ -4775,6 +4831,17 @@
       },
       "BookingFinanceView": {
         "properties": {
+          "charge_payer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChargePayerView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who pays a reissue, void or penalty charge. With cost and margin only."
+          },
           "payment_fees": {
             "items": {
               "$ref": "#/components/schemas/PaymentFeeView"
@@ -7823,6 +7890,48 @@
           "total"
         ],
         "title": "CardFeeView",
+        "type": "object"
+      },
+      "ChargePayerView": {
+        "description": "travelian#495: who pays a reissue, void or penalty charge on this ticket, in the words the screen shows before saving.",
+        "properties": {
+          "correction_note": {
+            "description": "What a minus amount does.",
+            "title": "Correction Note",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "note": {
+            "description": "Who pays a charge entered now.",
+            "title": "Note",
+            "type": "string"
+          },
+          "payer": {
+            "enum": [
+              "travelian",
+              "agency",
+              "customer"
+            ],
+            "title": "Payer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payer",
+          "note",
+          "correction_note"
+        ],
+        "title": "ChargePayerView",
         "type": "object"
       },
       "CheckoutView": {
@@ -19770,6 +19879,17 @@
             ],
             "description": "Null = 'Profit: not known' (no real supplier cost)."
           },
+          "recharged": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#495: what of them the agency or customer pays (added back to the profit)."
+          },
           "refunds": {
             "$ref": "#/components/schemas/BookingMoney"
           },
@@ -23227,6 +23347,82 @@
         "title": "RoomRequest",
         "type": "object"
       },
+      "SaleChargeView": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "charge_type": {
+            "enum": [
+              "reissue",
+              "void",
+              "penalty"
+            ],
+            "title": "Charge Type",
+            "type": "string"
+          },
+          "charged_to": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agency",
+                  "customer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omitted: Travelian bears it.",
+            "title": "Charged To"
+          },
+          "charged_to_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charged To Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "supplier_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Reference"
+          }
+        },
+        "required": [
+          "id",
+          "charge_type",
+          "amount",
+          "reason",
+          "recorded_at"
+        ],
+        "title": "SaleChargeView",
+        "type": "object"
+      },
       "SaleDetail": {
         "description": "One entry, read only (frontend issue 472). Purchased from needs the supplier names permission; cost and profit need\ncost and margin; neither is sent otherwise.",
         "properties": {
@@ -23488,6 +23684,28 @@
           },
           "sale": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "servicing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SaleServicing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Finance with the cost and margin permission only."
+          },
+          "servicing_charged": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#495: charges the customer owes, included in due."
           },
           "state": {
             "enum": [
@@ -24115,6 +24333,33 @@
           "channel"
         ],
         "title": "SaleRequest",
+        "type": "object"
+      },
+      "SaleServicing": {
+        "description": "travelian#495: the entry's reissue, void and penalty charges and who pays a new one.",
+        "properties": {
+          "can_record": {
+            "description": "A confirmed, ticketed entry.",
+            "title": "Can Record",
+            "type": "boolean"
+          },
+          "charge_payer": {
+            "$ref": "#/components/schemas/ChargePayerView"
+          },
+          "charges": {
+            "items": {
+              "$ref": "#/components/schemas/SaleChargeView"
+            },
+            "title": "Charges",
+            "type": "array"
+          }
+        },
+        "required": [
+          "charges",
+          "charge_payer",
+          "can_record"
+        ],
+        "title": "SaleServicing",
         "type": "object"
       },
       "SaleView": {
@@ -27788,6 +28033,33 @@
         "properties": {
           "amount": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "charged_to": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agency",
+                  "customer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#495: who was charged (omitted: Travelian bears it).",
+            "title": "Charged To"
+          },
+          "charged_to_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charged To Name"
           },
           "id": {
             "title": "Id",
@@ -41924,6 +42196,70 @@
           }
         ],
         "summary": "Ticket Pdf Upload",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/ticket-sales/{sale_id}/charges": {
+      "post": {
+        "description": "travelian#495: an airline's reissue, void or penalty charge on a Ticket Sale Entry. Whoever the ticket was issued for\npays (decided here, not by the caller). Needs the cost and margin permission too. Audited.",
+        "operationId": "add_sale_charge_v1_admin_finance_ticket_sales__sale_id__charges_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddSaleChargeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleServicing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed for this role."
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "insufficient_wallet, below_zero, negative_balance or not_chargeable."
+          },
+          "422": {
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Sale Charge",
         "tags": [
           "admin finance"
         ]

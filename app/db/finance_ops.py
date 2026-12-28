@@ -17,7 +17,7 @@ from uuid import uuid4
 from sqlalchemy import text
 
 from app.core.test_provider import TEST_PROVIDER, is_test_reference, not_test_sql
-from app.db import agencies, finance, supplier_ledger as ledger
+from app.db import agencies, finance, servicing, supplier_ledger as ledger
 
 Refused = finance.FinanceRefused
 PKT = ZoneInfo("Asia/Karachi")
@@ -176,7 +176,8 @@ def preview_sale(sale: SaleInput, *, confirmed: bool) -> SalePreview:
         return _preview(connection, sale, confirmed)
 
 
-def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
+def _preview(connection, sale: SaleInput, confirmed: bool, charged: int = 0) -> SalePreview:
+    """charged: reissue, void and penalty charges the customer owes on this entry besides the sale price (travelian#495)."""
     customer, agency, supplier, account = _names(connection, sale)
     s = ledger.supplier(connection, sale.supplier_id) if supplier else None
     source = SOURCE_TYPES.get(s.section) if s else None
@@ -199,7 +200,7 @@ def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
         problems.append("Amounts can't be negative.")
     if sale.received_minor > 0 and not account:
         problems.append("Choose the account the customer paid into.")
-    if sale.received_minor > sale.sale_minor:
+    if sale.received_minor > sale.sale_minor + charged:
         problems.append("The amount received is more than the sale price.")
     if sale.ticket_status not in TICKET_STATUSES:
         problems.append("Choose the ticket status.")
@@ -223,7 +224,7 @@ def _preview(connection, sale: SaleInput, confirmed: bool) -> SalePreview:
                                               ("the departure date and time", sale.departure_at)) if not (str(value).strip() if value else None)]
         if missing:
             problems.append("For a group ticket, enter " + ", ".join(missing[:-1]) + (" and " if len(missing) > 1 else "") + missing[-1] + ".")
-    profit, due = sale.sale_minor - sale.cost_minor, max(sale.sale_minor - sale.received_minor, 0)
+    profit, due = sale.sale_minor - sale.cost_minor, max(sale.sale_minor + charged - sale.received_minor, 0)
     effects: list[str] = []
     after = None
     who = customer or (sale.passenger_name or "").strip() or "the customer"
@@ -323,14 +324,17 @@ class Sale:
     issued_at: datetime | None = None
     ticketing_deadline: datetime | None = None
     supplier_booking_ref: str | None = None
+    #: travelian#495: reissue, void and penalty charges added to what the customer owes, and those Travelian bears.
+    customer_charges_minor: int = 0
+    borne_charges_minor: int = 0
 
     @property
     def profit_minor(self) -> int:
-        return self.sale_minor - self.cost_minor
+        return self.sale_minor - self.cost_minor - self.borne_charges_minor
 
     @property
     def due_minor(self) -> int:
-        return max(self.sale_minor - self.received_minor, 0)
+        return max(self.sale_minor + self.customer_charges_minor - self.received_minor, 0)
 
 
 _SALE_SELECT = """SELECT t.*, a.name AS agency_name, s.name AS supplier_name, s.section AS supplier_section, p.label AS account_label,
@@ -364,9 +368,18 @@ def _sale(row, passengers: tuple[Passenger, ...] = ()) -> Sale:
                 supplier_booking_ref=row["supplier_booking_ref"])
 
 
+def _with_charges(connection, sales: list[Sale]) -> list[Sale]:
+    charges = servicing.for_entries(connection, [s.id for s in sales])
+    for s in sales:
+        if s.id in charges:
+            s.customer_charges_minor = servicing.charged_to_customer(charges[s.id])
+            s.borne_charges_minor = servicing.borne_by_travelian(charges[s.id])
+    return sales
+
+
 def _read_sale(connection, sale_id: str) -> Sale:
     row = connection.execute(text(_SALE_SELECT + " WHERE t.id = :id"), {"id": sale_id}).mappings().one()
-    return _sale(row, _passengers(connection, [sale_id]).get(sale_id, ()))
+    return _with_charges(connection, [_sale(row, _passengers(connection, [sale_id]).get(sale_id, ()))])[0]
 
 
 def _write_passengers(connection, sale_id: str, passengers: tuple[Passenger, ...]) -> None:
@@ -553,9 +566,19 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
         return SalePreview(sale.sale_minor - sale.cost_minor, max(sale.sale_minor - sale.received_minor, 0), [], ["Nothing has been changed."]), None
     now = _now()
     pending = row["state"] == "pending"
+    charges = servicing.for_entries(connection, [sale_id]).get(sale_id, [])
+    charged = servicing.charged_to_customer(charges)
+    passed_on = sum(c.passed_on_minor for c in charges)
+    if passed_on:  # travelian#495: the charges follow the entry, so it can't move to another payer while someone holds them
+        old = servicing.entry_payer(connection, before.channel, before.agency_id, before.passenger_name)
+        new = servicing.entry_payer(connection, sale.channel, sale.agency_id, sale.passenger_name)
+        if (old.kind, old.agency_id) != (new.kind, new.agency_id):
+            return SalePreview(sale.sale_minor - sale.cost_minor, max(sale.sale_minor - sale.received_minor, 0), [], [
+                f"{rupees(passed_on)} of reissue, void or penalty charges is charged to {old.name or 'the customer'}. "
+                "Reverse those charges (enter them with a minus) before changing who the ticket is for."]), None
     if not money_changed or pending:
         # In place: details only (nothing moves), or a pending entry (nothing posted until Finance confirms, which checks D52).
-        p = _preview(connection, sale, not pending)
+        p = _preview(connection, sale, not pending, charged)
         problems = [x for x in p.problems if not ("below zero" in x or "hasn't been read" in x)]
         changed = money_changed + details
         names = list(dict.fromkeys(FIELD_LABELS[f] for f in changed))
@@ -592,7 +615,7 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
         return SalePreview(p.profit_minor, p.due_minor, effects, []), sale_id
     # Money changed: reverse the original (it leaves every balance), then the corrected entry is checked and saved like a new one.
     _reverse(connection, actor, row, reason, now)
-    p = _preview(connection, sale, True)
+    p = _preview(connection, sale, True, charged)
     effects = [f"Reverse entry #{row['number']}: its {rupees(row['cost_minor'])} cost, {rupees(row['sale_minor'])} sale and "
                f"{rupees(row['received_minor'])} received come out of every balance."] + p.effects
     if p.problems:
@@ -652,6 +675,12 @@ def delete_sale(actor: finance.Actor, sale_id: str, reason: str, action: str = "
         raise Refused(422, "Say why the entry is being voided.", "reason_required")
     with agencies.application_engine().begin() as connection:
         row = _locked(connection, sale_id, ("confirmed", "pending", "rejected"), "A corrected entry can't be voided; void the corrected one.")
+        totals: dict[str, int] = {}
+        for c in servicing.for_entries(connection, [sale_id]).get(sale_id, []):
+            totals[c.charge_type] = totals.get(c.charge_type, 0) + c.amount_minor
+        if any(totals.values()):  # travelian#495: voiding would leave their money moved with no entry behind it
+            raise Refused(409, "This entry has reissue, void or penalty charges. Reverse them (enter them with a minus) before voiding it.",
+                          "has_charges")
         if row["supplier_id"]:
             ledger.lock(connection, row["supplier_id"])
         connection.execute(text("UPDATE ticket_sale_entries SET state = 'deleted', reversed_at = :n, reversed_by_user_id = :u, correction_reason = :r"
@@ -683,7 +712,7 @@ def list_sales(*, state: str | None = None, supplier: str | None = None, issued_
         rows = connection.execute(text(_SALE_SELECT + where + " ORDER BY t.submitted_at DESC, t.number DESC LIMIT :l"),
                                   {"s": state, "sup": supplier, "ifrom": issued_from, "ito": issued_to, "l": limit}).mappings().all()
         passengers = _passengers(connection, [r["id"] for r in rows])
-    return [_sale(r, passengers.get(r["id"], ())) for r in rows]
+        return _with_charges(connection, [_sale(r, passengers.get(r["id"], ())) for r in rows])
 
 
 def sale_with_history(number: int) -> tuple[Sale, list[dict]] | None:
@@ -693,7 +722,7 @@ def sale_with_history(number: int) -> tuple[Sale, list[dict]] | None:
         row = connection.execute(text(_SALE_SELECT + " WHERE t.number = :n"), {"n": number}).mappings().one_or_none()
         if row is None:
             return None
-        sale = _sale(row, _passengers(connection, [row["id"]]).get(row["id"], ()))
+        sale = _with_charges(connection, [_sale(row, _passengers(connection, [row["id"]]).get(row["id"], ()))])[0]
         events = connection.execute(text(
             "WITH RECURSIVE earlier AS (SELECT id, corrects_sale_id FROM ticket_sale_entries WHERE id = :id"
             "   UNION SELECT t.id, t.corrects_sale_id FROM ticket_sale_entries t JOIN earlier e ON t.id = e.corrects_sale_id),"
@@ -1196,33 +1225,49 @@ class Due:
 OPEN_BOOKING_STATUSES = ("held", "pending_payment", "payment_received", "confirmed", "ticket_issued", "paid_not_ticketed")
 
 
+def _charged_sql(connection) -> str:
+    """travelian#495: what booking b's customer owes in reissue, void and penalty charges (0 before migration 0074)."""
+    if not servicing.available(connection):
+        return "0::bigint"
+    return ("COALESCE((SELECT SUM(v.passed_on_minor) FROM servicing_charges v WHERE v.booking_id = b.id AND v.payer = 'customer'), 0)::bigint")
+
+
 def customer_dues() -> list[Due]:
-    """Bookings and confirmed Ticket Sale Entries where less has been received than is due (less any accepted difference)."""
+    """Bookings and confirmed Ticket Sale Entries where less has been received than is due (less any accepted difference),
+    with the reissue, void and penalty charges a customer owes (travelian#495), which a closed booking can owe too."""
     with agencies.application_engine().begin() as connection:
-        rows = connection.execute(text("""
-            SELECT b.reference, COALESCE(NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), ''), a.name) AS customer, b.total_minor,
+        charged_sql = _charged_sql(connection)
+        rows = connection.execute(text(f"""
+            SELECT * FROM (
+              SELECT b.reference, COALESCE(NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), ''), a.name) AS customer, b.total_minor,
                    COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0)::bigint AS paid,
                    COALESCE((SELECT s.amount_minor FROM booking_payment_shortfalls s WHERE s.booking_id = b.id), 0)::bigint AS accepted,
-                   b.created_at,
+                   COALESCE((SELECT SUM(r.amount_minor) FROM refunds r WHERE r.booking_id = b.id AND r.status = 'paid'), 0)::bigint AS refunded,
+                   {charged_sql} AS charged, b.booking_status = ANY(:open) AS open, b.import_source IS NOT NULL AS imported, b.created_at,
                    (SELECT p.received_into FROM booking_payments p WHERE p.booking_id = b.id ORDER BY p.received_at DESC LIMIT 1) AS account
-            FROM bookings b LEFT JOIN booking_customers c ON c.booking_id = b.id LEFT JOIN agencies a ON a.id = b.agency_id
-            WHERE b.booking_status = ANY(:open) AND b.import_source IS NULL AND COALESCE(b.currency, 'PKR') = 'PKR'"""
-            f" AND {not_test_sql()}"),
-            {"open": list(OPEN_BOOKING_STATUSES)}).mappings().all()
+              FROM bookings b LEFT JOIN booking_customers c ON c.booking_id = b.id LEFT JOIN agencies a ON a.id = b.agency_id
+              WHERE COALESCE(b.currency, 'PKR') = 'PKR' AND {not_test_sql()}
+            ) h WHERE (open AND NOT imported) OR charged > 0"""), {"open": list(OPEN_BOOKING_STATUSES)}).mappings().all()
         sales = connection.execute(text("""
-            SELECT t.number, t.passenger_name, a.name AS agency, t.sale_minor, t.received_minor, t.submitted_at, p.label AS account
+            SELECT t.id, t.number, t.passenger_name, a.name AS agency, t.sale_minor, t.received_minor, t.submitted_at, p.label AS account
             FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN payment_accounts p ON p.id = t.payment_account_id
-            WHERE t.state = 'confirmed' AND t.received_minor < t.sale_minor""")).mappings().all()
+            WHERE t.state = 'confirmed'""")).mappings().all()
+        charges = servicing.for_entries(connection, [t["id"] for t in sales])
     dues: list[Due] = []
     for r in rows:
-        due = (r["total_minor"] or 0) - r["paid"] - r["accepted"]
+        due = servicing.booking_due(total_minor=r["total_minor"] or 0, paid_minor=r["paid"], accepted_minor=r["accepted"], charged_minor=r["charged"],
+                                    refunded_minor=r["refunded"], open_booking=r["open"], imported=r["imported"])
         if due > 0:
-            dues.append(Due("booking", r["reference"], r["customer"], r["total_minor"] or 0, r["paid"], due, r["created_at"],
-                            r["account"] if r["paid"] else None))
+            # A closed or imported booking owes only the charges.
+            total = (r["total_minor"] or 0) + r["charged"] if r["open"] and not r["imported"] else r["charged"]
+            received = r["paid"] if r["open"] and not r["imported"] else r["charged"] - due
+            dues.append(Due("booking", r["reference"], r["customer"], total, received, due, r["created_at"], r["account"] if r["paid"] else None))
     for t in sales:
-        dues.append(Due("ticket_sale", f"TSE-{t['number']}", t["agency"] and f"{t['passenger_name']} ({t['agency']})" or t["passenger_name"],
-                        t["sale_minor"], t["received_minor"], t["sale_minor"] - t["received_minor"], t["submitted_at"],
-                        t["account"] if t["received_minor"] else None))
+        total = t["sale_minor"] + servicing.charged_to_customer(charges.get(t["id"], []))
+        if t["received_minor"] < total:
+            dues.append(Due("ticket_sale", f"TSE-{t['number']}", t["agency"] and f"{t['passenger_name']} ({t['agency']})" or t["passenger_name"],
+                            total, t["received_minor"], total - t["received_minor"], t["submitted_at"],
+                            t["account"] if t["received_minor"] else None))
     return sorted(dues, key=lambda d: d.since)
 
 
@@ -1250,8 +1295,10 @@ def pending_tickets(now: datetime) -> list[PendingTicket]:
     Test and imported bookings are left out. Ticket Sale Entries (saved ones): on hold by ticket status; no supplier charge =
     a balance deduction still waiting for Finance to confirm the entry; unpaid = less received than the sale price."""
     with agencies.application_engine().begin() as connection:
+        charged_sql = _charged_sql(connection)
         rows = connection.execute(text("""
             SELECT b.reference, b.booking_status, b.hold_expires_at, b.created_at, b.total_minor,
+                   """ + charged_sql + """ AS charged,
                    COALESCE(b.supplier_response ->> 'final_pnr', b.pnr) AS pnr,
                    COALESCE(NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), ''), a.name) AS customer,
                    COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0)::bigint AS paid,
@@ -1265,17 +1312,18 @@ def pending_tickets(now: datetime) -> list[PendingTicket]:
             f" AND {not_test_sql()}"),
             {"open": list(OPEN_BOOKING_STATUSES), "now": now}).mappings().all()
         sales = connection.execute(text("""
-            SELECT t.number, t.passenger_name, a.name AS agency, t.pnr, t.route, t.ticket_status, t.state, t.supplier_id,
+            SELECT t.id, t.number, t.passenger_name, a.name AS agency, t.pnr, t.route, t.ticket_status, t.state, t.supplier_id,
                    t.supplier_payment, t.sale_minor, t.received_minor, t.submitted_at, t.ticketing_deadline
             FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id
             WHERE t.state IN ('pending', 'confirmed')""")).mappings().all()
+        charges = servicing.for_entries(connection, [t["id"] for t in sales])
     out: list[PendingTicket] = []
     for r in rows:
         item = PendingTicket(
             "booking", r["reference"], r["customer"], r["pnr"], None,
             on_hold=r["booking_status"] in ("held", "pending_payment"),
             no_supplier_charge=r["booking_status"] == "ticket_issued" and not r["has_charge"],
-            due_minor=max((r["total_minor"] or 0) - r["paid"] - r["accepted"], 0), total_minor=r["total_minor"] or 0,
+            due_minor=max((r["total_minor"] or 0) + r["charged"] - r["paid"] - r["accepted"], 0), total_minor=r["total_minor"] or 0,
             since=r["created_at"],
             hold_until=r["hold_expires_at"] if r["booking_status"] in ("held", "pending_payment") else None)
         out.append(item)
@@ -1285,7 +1333,8 @@ def pending_tickets(now: datetime) -> list[PendingTicket]:
             t["pnr"], t["route"], on_hold=t["ticket_status"] == "on_hold",
             no_supplier_charge=(t["state"] == "pending" and bool(t["supplier_id"]) and t["ticket_status"] in MOVES_MONEY
                                 and t["supplier_payment"] == "balance"),
-            due_minor=max(t["sale_minor"] - t["received_minor"], 0), total_minor=t["sale_minor"], since=t["submitted_at"],
+            due_minor=max(t["sale_minor"] + servicing.charged_to_customer(charges.get(t["id"], [])) - t["received_minor"], 0),
+            total_minor=t["sale_minor"], since=t["submitted_at"],
             hold_until=t["ticketing_deadline"] if t["ticket_status"] == "on_hold" else None))
     return sorted((i for i in out if i.on_hold or i.no_supplier_charge or i.due_minor), key=lambda i: i.since)
 
@@ -1403,11 +1452,14 @@ def activity(*, start: datetime | None, end: datetime | None, supplier_id: str |
 def sales_profit(start: datetime | None, end: datetime | None) -> tuple[int, int]:
     """(Ticket Sale Entry profit, count) of confirmed entries issued in the range (travelian#317: Issued on, else Booked on)."""
     with agencies.application_engine().begin() as connection:
-        row = connection.execute(text("SELECT COALESCE(SUM(sale_minor - cost_minor), 0)::bigint, COUNT(*) FROM ticket_sale_entries WHERE state = 'confirmed'"
+        row = connection.execute(text("SELECT COALESCE(SUM(sale_minor - cost_minor), 0)::bigint, COUNT(*), array_agg(id) FROM ticket_sale_entries"
+                                      " WHERE state = 'confirmed'"
                                       " AND (CAST(:s AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) >= :s)"
                                       " AND (CAST(:e AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) < :e)"),
                                  {"s": start, "e": end}).one()
-    return row[0], row[1]
+        # travelian#495: less the reissue, void and penalty charges on those entries that nobody else pays.
+        borne = sum(servicing.borne_by_travelian(found) for found in servicing.for_entries(connection, list(row[2] or [])).values())
+    return row[0] - borne, row[1]
 
 
 def pending_sales_count() -> int:

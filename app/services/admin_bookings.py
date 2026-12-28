@@ -96,6 +96,7 @@ def _add_profit(fare, booking) -> None:
         selling=_money(profit.selling_minor, currency), fees_charged=_money(profit.fees_charged_minor, currency),
         supplier_charge=None if profit.supplier_charge_minor is None else _money(profit.supplier_charge_minor, currency),
         servicing=_money(profit.servicing_minor, currency) if profit.servicing_minor else None,
+        recharged=_money(profit.recharged_minor, currency) if profit.recharged_minor else None,
         supplier_charge_basis=profit.supplier_charge_basis, payment_fees=_money(profit.payment_fees_minor, currency),
         refunds=_money(profit.refunds_minor, currency), profit=None if profit.profit_minor is None else _money(profit.profit_minor, currency),
         shortfall=_money(profit.shortfall_minor, currency) if profit.shortfall_minor else None, missing=list(profit.missing))
@@ -424,7 +425,34 @@ def build_detail(booking: BookingRow, visibility: FieldVisibility, people: Peopl
             amount_due=fare.supplier_cost, hold_deadline=booking.hold_expires_at,
         )
     _add_finance_ops(detail, booking, visibility, can_record_payments)
+    _add_customer_charges(detail, booking, people)
     return detail
+
+
+def _add_customer_charges(detail: BookingDetail, booking: BookingRow, people) -> None:
+    """travelian#495: reissue, void and penalty charges this customer owes, added to what is still to receive."""
+    from fastapi import HTTPException
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.db import servicing
+    from app.db.booking_payments import CLOSED_STATUSES
+
+    if people is None or detail.amount_due is None:
+        return
+    try:
+        charged, refunded = servicing.customer_position(booking.booking_id)  # booking_id here is the reference
+    except (HTTPException, SQLAlchemyError):  # supplementary: the booking still opens without it
+        return
+    if not charged:
+        return
+    currency = booking.currency or "PKR"
+    accepted = detail.payment_shortfall.amount.amount_minor if detail.payment_shortfall else 0
+    closed = booking.status in CLOSED_STATUSES
+    due = servicing.booking_due(total_minor=booking.total_minor or 0, paid_minor=detail.amount_paid.amount_minor, accepted_minor=accepted,
+                                charged_minor=charged, refunded_minor=refunded, open_booking=not closed,
+                                imported=booking.import_source is not None)
+    detail.servicing_charged = _money(charged, currency)
+    detail.amount_due = _money(due, currency)
 
 
 def _add_finance_ops(detail: BookingDetail, booking: BookingRow, visibility, can_record_payments: bool) -> None:
