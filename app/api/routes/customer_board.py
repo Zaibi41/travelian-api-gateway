@@ -46,7 +46,15 @@ def _view(card: store.Card, viewer) -> BoardCard:
                                    total=shown.total, status=shown.status)
     return BoardCard(id=card.id, customer_name=card.customer_name, phone=card.phone, email=card.email, person_id=card.person_id,
                      quotation=quotation, stage=card.stage, follow_up_on=card.follow_up_on, note=card.note,  # type: ignore[arg-type]
+                     pnr=card.pnr, ticket_by=card.ticket_by,
+                     ticket_remind_hours=(card.ticket_remind_hours or store.REMIND_HOURS) if card.ticket_by else None,
                      updated_at=card.updated_at)
+
+
+def _check_limit(values: dict) -> None:
+    limit = values.get("ticket_by")
+    if limit is not None and limit <= datetime.now(limit.tzinfo):
+        raise HTTPException(422, "The ticketing time limit has already passed. Enter a later date and time.")
 
 
 @router.get("", response_model=Board, response_model_exclude_none=True)
@@ -57,8 +65,9 @@ async def get_board(viewer: BookingViewer):
 
 
 @router.post("", response_model=BoardCard, response_model_exclude_none=True, status_code=201,
-             responses={422: {"description": "A missing name, a bad value, or a customer or quotation that isn't the caller's."}})
+             responses={422: {"description": "A missing name, a bad value, a passed time limit, or a customer or quotation that isn't the caller's."}})
 async def create_card(body: BoardCardCreate, viewer: BookingViewer):
+    _check_limit(body.model_dump())
     card = await _db(store.create, agency_id_of(viewer), viewer.user_id, body.model_dump())
     return await _db(_view, card, viewer)
 
@@ -70,6 +79,7 @@ async def update_card(card_id: CardId, body: BoardCardUpdate, viewer: BookingVie
     for required in ("customer_name", "stage"):
         if required in changes and changes[required] is None:
             raise HTTPException(422, "A card needs a customer name and a stage.")
+    _check_limit(changes)
     card = await _db(store.update, agency_id_of(viewer), card_id, changes)
     if card is None:
         raise HTTPException(404, "No such card.")

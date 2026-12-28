@@ -1,4 +1,4 @@
-"""Customer board cards (migration 0075, travelian#474). Every read and write is scoped to one owner: an agency, or
+"""Customer board cards (migrations 0075 and 0080, travelian#474). Every read and write is scoped to one owner: an agency, or
 Travelian's own (agency_id None). Another owner's card, saved customer or quotation is the same as none."""
 
 from __future__ import annotations
@@ -13,10 +13,18 @@ from app.db import agencies
 
 #: The most cards one board returns (newest changes first).
 LIMIT = 500
-_FIELDS = ("customer_name", "phone", "email", "person_id", "quotation_id", "stage", "follow_up_on", "note")
-_SELECT = ("SELECT id, agency_id, customer_name, phone, email, person_id, quotation_id, stage, follow_up_on, note, created_at, updated_at"
+_FIELDS = ("customer_name", "phone", "email", "person_id", "quotation_id", "stage", "follow_up_on", "note", "pnr", "ticket_by",
+           "ticket_remind_hours")
+#: The reminder goes to this long before the limit when none is chosen.
+REMIND_HOURS = 24
+_SELECT = ("SELECT id, agency_id, customer_name, phone, email, person_id, quotation_id, stage, follow_up_on, note, created_at, updated_at,"
+           " pnr, ticket_by, ticket_remind_hours"
            " FROM customer_board_cards")
 _SCOPE = "agency_id IS NOT DISTINCT FROM :agency"
+#: An open card (alias c) whose author (alias u) may still be told about it.
+_REMINDABLE = (" u.id = c.created_by_user_id AND u.active AND u.email IS NOT NULL AND c.stage NOT IN ('won', 'lost')"
+               " AND (c.agency_id IS NULL OR EXISTS (SELECT 1 FROM agency_cognito_assignments x JOIN agencies a ON a.id = x.agency_id"
+               "      WHERE x.user_id = u.id AND x.agency_id = c.agency_id AND a.status = 'active'))")
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,9 @@ class Card:
     note: str | None
     created_at: datetime
     updated_at: datetime
+    pnr: str | None = None
+    ticket_by: datetime | None = None
+    ticket_remind_hours: int | None = None
 
 
 class LinkRefused(Exception):
@@ -102,9 +113,25 @@ def claim_due_follow_ups(today: date) -> list[dict]:
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(
             "UPDATE customer_board_cards c SET reminded_for = c.follow_up_on FROM users u"
-            " WHERE u.id = c.created_by_user_id AND u.active AND u.email IS NOT NULL"
-            " AND c.follow_up_on <= :today AND c.reminded_for IS DISTINCT FROM c.follow_up_on AND c.stage NOT IN ('won', 'lost')"
-            " AND (c.agency_id IS NULL OR EXISTS (SELECT 1 FROM agency_cognito_assignments x JOIN agencies a ON a.id = x.agency_id"
-            "      WHERE x.user_id = u.id AND x.agency_id = c.agency_id AND a.status = 'active'))"
+            " WHERE c.follow_up_on <= :today AND c.reminded_for IS DISTINCT FROM c.follow_up_on AND" + _REMINDABLE +
             " RETURNING c.id, c.customer_name, c.stage, c.follow_up_on, u.email AS to_email"), {"today": today}).mappings().all()
     return [dict(row) for row in rows]
+
+
+def claim_due_time_limits(now: datetime) -> list[dict]:
+    """Open cards whose ticketing time limit is still ahead but within its reminder time, marked as reminded for that limit
+    in the same statement. A changed limit is reminded again. With each: the email of the person who added it."""
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text(
+            "UPDATE customer_board_cards c SET ticket_reminded_for = c.ticket_by FROM users u"
+            " WHERE c.ticket_by > :now AND c.ticket_by - make_interval(hours => COALESCE(c.ticket_remind_hours, :hours)) <= :now"
+            " AND c.ticket_reminded_for IS DISTINCT FROM c.ticket_by AND" + _REMINDABLE +
+            " RETURNING c.id, c.customer_name, c.pnr, c.ticket_by, u.email AS to_email"),
+            {"now": now, "hours": REMIND_HOURS}).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def release_time_limit(card_id: str) -> None:
+    """The reminder didn't go out: send it on a later pass."""
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("UPDATE customer_board_cards SET ticket_reminded_for = NULL WHERE id = :id"), {"id": card_id})

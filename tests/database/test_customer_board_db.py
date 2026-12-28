@@ -92,3 +92,41 @@ def test_nothing_is_marked_while_email_is_off(db, monkeypatch):
 
 def test_the_board_is_part_of_the_customers_module():
     assert module_for_path(f"{settings.api_prefix}/customer-board") == "customers"
+
+
+def test_time_limit_reminder_is_sent_the_chosen_hours_before_once_per_limit(db, monkeypatch):
+    sent, works = [], [False, True, True]
+    monkeypatch.setattr(notifications, "email_on", lambda: True)
+    monkeypatch.setattr(notifications, "_send_to_one", lambda to, subject, body: sent.append((to, subject, body)) or works.pop(0))
+    client = api(OWNER)
+    made = client.post("/v1/customer-board", json={"customer_name": "Held Customer", "phone": "03001234567", "pnr": "abc123",
+                                                   "ticket_by": "2099-01-10T18:00:00+05:00", "ticket_remind_hours": 3})
+    assert made.status_code == 201
+    card = made.json()
+    assert card["pnr"] == "ABC123" and card["ticket_remind_hours"] == 3
+    # 3 hours before 18:00 PKT is 10:00 UTC
+    before = datetime(2099, 1, 10, 9, 59, tzinfo=timezone.utc)
+    due = datetime(2099, 1, 10, 10, 0, tzinfo=timezone.utc)
+    assert asyncio.run(follow_up_reminders.run_once(before)) == "0 sent" and not sent
+    assert asyncio.run(follow_up_reminders.run_once(due)) == "0 sent, 0 time limit sent, 1 time limit not sent"
+    assert asyncio.run(follow_up_reminders.run_once(due)) == "0 sent, 1 time limit sent"
+    assert sent[-1][:2] == ("u-one@example.invalid", "Ticketing time limit: Held Customer")
+    assert "ABC123" in sent[-1][2] and "10 Jan 2099, 18:00 Pakistan time" in sent[-1][2] and "0300" not in sent[-1][2]
+    assert asyncio.run(follow_up_reminders.run_once(due)) == "0 sent"
+    client.patch(f"/v1/customer-board/{card['id']}", json={"ticket_by": "2099-01-10T19:00:00+05:00"})
+    assert asyncio.run(follow_up_reminders.run_once(datetime(2099, 1, 10, 11, 0, tzinfo=timezone.utc))) == "0 sent, 1 time limit sent"
+    cleared = client.patch(f"/v1/customer-board/{card['id']}", json={"ticket_by": None}).json()
+    assert "ticket_by" not in cleared and "ticket_remind_hours" not in cleared
+
+
+def test_a_passed_time_limit_is_refused_and_a_closed_card_is_not_reminded(db, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notifications, "email_on", lambda: True)
+    monkeypatch.setattr(notifications, "_send_to_one", lambda *args: sent.append(args) or True)
+    client = api(OWNER)
+    assert client.post("/v1/customer-board", json={"customer_name": "T", "ticket_by": "2020-01-01T10:00:00+05:00"}).status_code == 422
+    assert client.post("/v1/customer-board", json={"customer_name": "T", "ticket_by": "2099-01-01T10:00:00"}).status_code == 422
+    client.post("/v1/customer-board", json={"customer_name": "Won", "stage": "won", "ticket_by": "2099-01-10T18:00:00+05:00"})
+    client.post("/v1/customer-board", json={"customer_name": "Gone", "ticket_by": "2099-01-09T18:00:00+05:00"})
+    # nothing after the limit has passed, and nothing for a closed card
+    assert asyncio.run(follow_up_reminders.run_once(datetime(2099, 1, 10, 9, 0, tzinfo=timezone.utc))) == "0 sent" and not sent

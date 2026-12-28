@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.schemas.pnr_converter import PnrAirport, PnrConversion, PnrFlight, PnrLayover, PnrPassenger
+from app.schemas.pnr_converter import PnrAirport, PnrConversion, PnrFlight, PnrLayover, PnrPassenger, PnrTimeLimit
 from app.services import itinerary_pdf
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -456,6 +456,116 @@ def _pnr(lines: list[str]) -> str | None:
     return None
 
 
+# ---------- ticketing time limit ----------
+
+PKT_OFFSET = timedelta(hours=5)
+#: The words that make a line a ticketing time limit. Every repeat is bounded and the line is at most MAX_LINE long.
+_LIMIT = re.compile(
+    r"(?i)(?:\bTK {0,3}(?:TL|XL)(?=\d)|(?<![A-Z])TAW {0,2}/?(?=\d)|\bT\.TAU/|\bADTK\b|\bADV {1,3}TKT\b"
+    r"|\bticket(?:ing)? {0,3}(?:time[ -]?limit|deadline|due|by\b|before\b)|\btime[ -]?limit\b|\bTTL *[:=-]"
+    r"|\b(?:payment|pay) {0,3}(?:deadline|due|time[ -]?limit)|\b(?:complete|make) (?:your |the )?payment (?:by|before)\b"
+    r"|\bpay (?:by|before)\b"
+    r"|\b(?:hold|booking|reservation) {0,3}(?:(?:will )?expires?|expiry|(?:is )?valid (?:until|till))\b"
+    r"|\b(?:will|shall) be (?:auto(?:matically)?[ -]?)?cancel(?:l)?ed\b|\bauto(?:matic)?[ -]?cancel)")
+_LIMIT_DATE = re.compile(
+    rf"(?i)(?<![\d:])(?:(?P<iso>\d{{4}})-(?P<isom>\d\d)-(?P<isod>\d\d)"
+    rf"|(?P<sd>\d{{1,2}})/(?P<sm>\d{{1,2}})/(?P<sy>\d{{4}})"
+    rf"|(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[ -]?(?P<m>{_MONTH})[a-z]{{0,9}}\.?(?:[ ,'-]{{0,3}}(?P<y>20\d\d(?![\d:])|\d\d(?![\d:])))?"
+    rf"|(?P<m2>{_MONTH})[a-z]{{0,9}}\.? {{1,3}}(?P<d2>\d{{1,2}})(?![\d:])(?:st|nd|rd|th)?(?:,? {{0,3}}(?P<y2>20\d\d(?![\d:])))?)")
+_LIMIT_CLOCK = re.compile(r"(?<![A-Za-z0-9:])(?:(?P<h>[01]?\d|2[0-3]):(?P<min>[0-5]\d)|(?P<mil>(?:[01]\d|2[0-3])[0-5]\d))"
+                          r"(?: ?(?P<half>[AaPp])\.?[Mm]\.?)?(?![\d:])")
+#: The time zone, only when the text says one.
+_LIMIT_ZONE = re.compile(r"(?i)(?<![A-Za-z])(?:(?P<pk>PKT|PST|pakistan (?:standard )?time)|(?P<utc>UTC|GMT)(?: ?(?P<sign>[+-])(?P<oh>\d{1,2})"
+                         r"(?::?(?P<om>[0-5]\d))?)?|(?P<local>local time|LT))(?![A-Za-z])|(?<=\d{4})(?P<z>Z)(?![A-Za-z])")
+
+
+def _limit_at(line: str, today: date) -> tuple[date, time | None] | None:
+    """The first date on the line and the time written with it."""
+    for found in _LIMIT_DATE.finditer(line):
+        end = found.end()
+        if found["iso"]:
+            day = _Day(int(found["isod"]), int(found["isom"]), int(found["iso"]))
+        elif found["sd"]:
+            day = _Day(int(found["sd"]), int(found["sm"]), int(found["sy"]))  # day first
+        else:
+            group = "y" if found["y"] else "y2" if found["y2"] else None
+            year = None
+            if group:
+                year = int(found[group]) + (2000 if len(found[group]) == 2 else 0)
+                if abs(year - today.year) > 1:  # not a year: the time, e.g. "30DEC 1800"
+                    year, end = None, found.start(group)
+            day = _Day(int(found["d"] or found["d2"]), MONTHS[(found["m"] or found["m2"]).upper()], year)
+        if not (1 <= day.month <= 12 and 1 <= day.day <= 31):
+            continue
+        written = day.resolve(today - timedelta(days=LOOK_BACK_DAYS))
+        if written is None:
+            continue
+        # The time follows the date ("30DEC/1800"); else it comes before it ("by 18:00 on 30 Dec"), then only with a colon.
+        for part, needs_colon in ((line[end:], False), (line[:found.start()], True)):
+            for clock in _LIMIT_CLOCK.finditer(part):
+                if needs_colon and not clock["h"]:
+                    continue
+                hour, minute = (int(clock["h"]), int(clock["min"])) if clock["h"] else divmod(int(clock["mil"]), 100)
+                if clock["half"]:
+                    if not 1 <= hour <= 12:
+                        continue
+                    hour = hour % 12 + (12 if clock["half"] in "Pp" else 0)
+                return written, time(hour, minute)
+        return written, None
+    return None
+
+
+def _limit_zone(line: str) -> tuple[str | None, timedelta | None]:
+    """(the zone as written, its offset from UTC). (None, None) when none is written; no offset for "local time"."""
+    found = _LIMIT_ZONE.search(line)
+    if not found:
+        return None, None
+    if found["pk"]:
+        return "Pakistan time", PKT_OFFSET
+    if found["local"]:
+        return "local time", None
+    if found["z"]:
+        return "UTC", timedelta()
+    offset = timedelta()
+    name = found["utc"].upper()
+    if found["sign"]:
+        hours, minutes = int(found["oh"]), int(found["om"] or 0)
+        if hours > 14:
+            return None, None
+        offset = timedelta(hours=hours, minutes=minutes) * (1 if found["sign"] == "+" else -1)
+        name = f"{name}{found['sign']}{hours}" + (f":{minutes:02d}" if minutes else "")
+    return name, offset
+
+
+def _time_limit(lines: list[str], today: date) -> tuple[PnrTimeLimit | None, set[int]]:
+    """The earliest ticketing time limit in the text, in Pakistan time, and the indexes of the lines it was read from
+    (they are not flight lines). The words and the date may be on two lines, as portals show them."""
+    found: list[tuple[date, time | None, str | None]] = []
+    used: set[int] = set()
+    for index, line in enumerate(lines):
+        label = _LIMIT.search(line)
+        if not label:
+            continue
+        used.add(index)
+        text, at = line, _limit_at(line[label.start():], today) or _limit_at(line, today)
+        if at is None:
+            after = next((other for other in range(index + 1, min(index + 3, len(lines))) if lines[other].strip()), None)
+            if after is None or (at := _limit_at(lines[after], today)) is None:
+                continue
+            used.add(after)
+            text = f"{line} {lines[after]}"
+        day, clock = at
+        zone, offset = _limit_zone(text)
+        if clock is not None and offset is not None and offset != PKT_OFFSET:
+            moved = datetime.combine(day, clock) - offset + PKT_OFFSET
+            day, clock = moved.date(), moved.time()
+        found.append((day, clock, zone))
+    if not found:
+        return None, used
+    day, clock, zone = min(found, key=lambda item: (item[0], item[1] or time.max))
+    return PnrTimeLimit(date=day.isoformat(), time=f"{clock:%H:%M}" if clock else None, stated_zone=zone), used
+
+
 # ---------- putting the trip together ----------
 
 @dataclass
@@ -532,6 +642,10 @@ def _route(flights: list[_Timed]) -> str:
 
 def convert(text: str, today: date) -> PnrConversion:
     lines, skipped = clean(text)
+    ticketing_limit, limit_lines = _time_limit(lines, today)
+    # A time limit's date and time are not a flight's: its lines are left empty for the flight and passenger readers.
+    reference = _pnr(lines)
+    lines = ["" if index in limit_lines else line for index, line in enumerate(lines)]
     segments, warnings = _flights(lines)
     if skipped:
         warnings.append(f"Lines longer than {MAX_LINE} characters were not read.")
@@ -595,6 +709,6 @@ def convert(text: str, today: date) -> PnrConversion:
     if not flights:
         warnings.append("No flights were found. Paste the flight lines with airline, flight number, airports, date and time.")
     return PnrConversion(
-        pnr=_pnr(lines), trip_type=_trip_type(journeys), route=_route([item for journey in journeys for item in journey]),
+        pnr=reference, ticketing_limit=ticketing_limit, trip_type=_trip_type(journeys), route=_route([item for journey in journeys for item in journey]),
         travel_date=flights[0].departure_local[:10] if flights else None, flights=flights, passengers=passengers,
         warnings=warnings + passenger_warnings)
