@@ -46,11 +46,16 @@ class SkypassTicket(BaseModel):
 
 
 def split_baggage(value: str | None) -> tuple[str | None, str | None]:
-    """Skypass sends checked and hand carry in one string: '20+07' or '25+07 kg' -> ('20', '7')."""
+    """Skypass sends checked and hand carry in one string: '20+07' or '25+07 kg' -> ('20', '7'). With two or more checked
+    bags the hand carry is still last: '23+23+07' -> ('23+23', '7') (travelian#441)."""
     text = (value or "").lower().replace("kg", "").strip()
     if not text:
         return None, None
     parts = [part.strip() for part in text.split("+")]
+    if len(parts) > 2:
+        if not all(part.isdigit() for part in parts):
+            return None, None  # can't tell which is which: unknown, never a wrong number
+        return "+".join(str(int(part)) for part in parts[:-1]), str(int(parts[-1]))
     checked = parts[0].lstrip("0") or ("0" if parts[0] else None)
     hand = (parts[1].lstrip("0") or "0") if len(parts) > 1 and parts[1] else None
     return checked or None, hand

@@ -82,8 +82,8 @@ def _read_bookings(viewer: AgencyViewer, include_test: bool = False) -> list[Boo
 @router.get("/dashboard/summary", response_model=DashboardSummary, response_model_exclude_none=True)
 async def agency_dashboard_summary(viewer: Viewer, period: Period = "all", product: Product | None = None):
     query = figures.DashboardQuery(period=period, product=product, provider=None)
-    bookings = await run_in_threadpool(_read_bookings, viewer)
-    return figures.build_summary(
+    bookings = await run_in_threadpool(_read_bookings, viewer, True)
+    return figures.build_counted_summary(
         bookings, query, _now(), window_hours=settings.dashboard_expiring_hold_hours, can_see_margin=False, profit_loader=None,
     )
 

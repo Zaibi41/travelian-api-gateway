@@ -178,6 +178,15 @@ def scoped(bookings: Iterable[BookingRow], query: DashboardQuery) -> list[Bookin
 
 # ---------- responses ----------
 
+def build_counted_summary(bookings: Iterable[BookingRow], query: DashboardQuery, now: datetime, window_hours: int,
+                          can_see_margin: bool, profit_loader=None) -> DashboardSummary:
+    """travelian#380: test bookings are in no figure; travelian#469: how many are left out, so the page can say so."""
+    rows = list(bookings)
+    summary = build_summary([b for b in rows if not b.is_test], query, now, window_hours, can_see_margin, profit_loader)
+    summary.test_bookings = len(scoped([b for b in rows if b.is_test], query)) or None
+    return summary
+
+
 def build_summary(
     bookings: Iterable[BookingRow], query: DashboardQuery, now: datetime, window_hours: int, can_see_margin: bool,
     profit_loader=None,

@@ -505,7 +505,7 @@ def _stops_line(flight: dict, group: bool) -> str:
 def _bags(text: str) -> str:
     """The short baggage form, with "hand baggage" and "checked" said only where the form itself says which ("7+20 kg" is hand +
     checked); anything else (a lone "7 kg", "2 pc") is left as is, never guessed."""
-    found = re.fullmatch(r"(\d+)\+(\d+) kg", text.strip())
+    found = re.fullmatch(r"(\d+)\+(\d+(?:\+\d+)*) kg", text.strip())
     return f"{found[1]} kg hand baggage + {found[2]} kg checked" if found else text
 
 
