@@ -13,8 +13,8 @@ from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.db import quotations as store
 from app.db.quotations import Quotation
-from app.services import itinerary_pdf as base
-from app.services.quotations import _travelers_text, _trip, quoted_by
+from app.services import itinerary_pdf as base, quotation_image
+from app.services.quotations import _travelers_text, _trip, is_manual, quoted_by
 
 
 def _shell(quotation: Quotation) -> base.Itinerary:
@@ -27,6 +27,8 @@ def _shell(quotation: Quotation) -> base.Itinerary:
 
 
 def render(quotation: Quotation, at: datetime) -> bytes:
+    if is_manual(quotation):  # the same layout as the image
+        return quotation_image._pdf(quotation, at)
     buffer = io.BytesIO()
     page_w, page_h = A4
     margin = 14 * mm

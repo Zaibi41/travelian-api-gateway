@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.routes.public import _ip
 from app.core.agency_user import BookingViewer
 from app.db import quotations as store
-from app.schemas.quotations import (PublicQuotationView, QuotationAccept, QuotationAccepted, QuotationBooking, QuotationCreate, QuotationList,
+from app.schemas.quotations import (QuotationReceived, QuoteTerms, ManualQuotationCreate, ManualQuotationPreviewView, PublicQuotationView, QuotationAccept, QuotationAccepted, QuotationBooking, QuotationCreate, QuotationList,
                                     QuotationPreview, QuotationPreviewView,
                                     QuotationRevise, QuotationShare, QuotationSummary, QuotationView, StatusFilter)
 from app.services import public_booking, quotation_image, quotation_pdf, quotations as service
@@ -86,6 +86,69 @@ async def preview_quotation(body: QuotationPreview, viewer: BookingViewer):
     money = lambda minor: {"amount_minor": minor, "currency": quotation.currency}  # noqa: E731
     return QuotationPreviewView(image=base64.b64encode(image).decode(), fare=money(quotation.fare_minor), markup=money(quotation.markup_minor),
                                 markup_percent=percent, total=money(quotation.total_minor), valid_until=quotation.valid_until)
+
+
+@router.post("/manual/preview", response_model=ManualQuotationPreviewView, response_model_exclude_none=True,
+             responses={422: {"description": "A field is missing or wrong, or a bad valid-until time."}})
+async def preview_manual_quotation(body: ManualQuotationCreate, viewer: BookingViewer):
+    """The image and prices of a quotation typed by hand. Nothing is saved."""
+    try:
+        quotation, percent = await service.manual_preview(viewer, body)
+    except service.QuotationError as error:
+        return _refused(error)
+    image = await run_in_threadpool(quotation_image.render, quotation, service.now())
+    money = lambda minor: {"amount_minor": minor, "currency": quotation.currency}  # noqa: E731
+    return ManualQuotationPreviewView(image=base64.b64encode(image).decode(), price_lines=service.price_lines_view(quotation),
+                                      fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), markup_percent=percent,
+                                      subtotal=money(quotation.subtotal_minor), discount=money(quotation.discount_minor),
+                                      total=money(quotation.total_minor), valid_until=quotation.valid_until)
+
+
+@router.post("/manual", response_model=QuotationView, response_model_exclude_none=True, status_code=201,
+             responses={409: {"description": "The total differs from the previewed one (price_changed)."},
+                        422: {"description": "A field is missing or wrong, or a bad valid-until time."}})
+async def create_manual_quotation(body: ManualQuotationCreate, viewer: BookingViewer):
+    """Save a quotation typed by hand (Umrah package or flight). The gateway works out the prices and total."""
+    try:
+        return service.view(await service.create_manual(viewer, body), viewer)
+    except service.QuotationError as error:
+        return _refused(error)
+
+
+def _terms_scope(viewer) -> str | None:
+    """Whose terms: an agency owner's agency; Travelian's for a Super Admin or Admin."""
+    from app.core.agency_user import agency_id_of
+
+    agency = agency_id_of(viewer)
+    if viewer.role not in (("agency_owner",) if agency else ("super_admin", "admin")):
+        raise HTTPException(403, "Only the agency owner, or a Travelian admin, can change the quote terms.")
+    return agency
+
+
+@router.get("/terms", response_model=QuoteTerms)
+async def get_quote_terms(viewer: BookingViewer):
+    """The terms printed on the caller's manual quotations: an agency's own, or Travelian's for back office."""
+    from app.core.agency_user import agency_id_of
+
+    return QuoteTerms(quote_terms=await _db(store.quote_terms, agency_id_of(viewer)))
+
+
+@router.put("/terms", response_model=QuoteTerms)
+async def save_quote_terms(body: QuoteTerms, viewer: BookingViewer):
+    terms = (body.quote_terms or "").strip() or None
+    await _db(store.save_quote_terms, _terms_scope(viewer), terms, viewer.user_id)
+    return QuoteTerms(quote_terms=terms)
+
+
+@router.post("/{quotation_id}/received", response_model=QuotationView, response_model_exclude_none=True,
+             responses={422: {"description": "Not a manual quotation, or more than the total."}})
+async def record_quotation_received(quotation_id: QuotationId, body: QuotationReceived, viewer: BookingViewer):
+    """Note what the customer has paid on a saved manual quotation. Only shown: nothing is posted to a ledger or wallet."""
+    quotation = await _changeable(quotation_id, viewer)
+    try:
+        return service.view(await service.record_received(quotation, body), viewer)
+    except service.QuotationError as error:
+        return _refused(error)
 
 
 @router.get("", response_model=QuotationList, response_model_exclude_none=True)

@@ -1,4 +1,4 @@
-"""Ticket quotations (migration 0060). One row per quotation; the money is whole minor units, the flights a snapshot."""
+"""Ticket quotations (migrations 0060, 0079). One row per quotation; the money is whole minor units, the flights a snapshot."""
 
 from __future__ import annotations
 
@@ -16,9 +16,18 @@ EXPIRING_WINDOW = timedelta(hours=2)
 
 _SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, a.contact_phone, a.contact_email, a.website, q.created_by_user_id, q.customer_name, q.search_request,
        q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at,
-       q.booking_id, bk.reference AS booking_reference,
+       q.booking_id, bk.reference AS booking_reference, q.source, q.product, q.price_lines, q.package, q.refund_note, q.notes,
+       q.extra_lines, q.discount_minor, q.received_minor, q.show_balance, q.customer_phone, q.customer_email, q.show_contact,
+       CASE WHEN q.agency_id IS NULL THEN (SELECT quote_terms FROM quote_settings WHERE id = 1) ELSE a.quote_terms END AS quote_terms,
        EXISTS (SELECT 1 FROM agency_logos al WHERE al.agency_id = q.agency_id) AS has_logo
        FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id LEFT JOIN bookings bk ON bk.id = q.booking_id"""
+
+
+def extra_amount(line: dict) -> int:
+    """The price of one visa or service line: the only place it is multiplied."""
+    if line["kind"] == "visa":
+        return line["passengers"] * line["fee_minor"]
+    return line["quantity"] * line["rate_minor"]
 
 
 @dataclass(frozen=True)
@@ -46,10 +55,28 @@ class Quotation:
     contact_phone: str | None = None  # the agency's own details for its documents' footer (issue 373)
     contact_email: str | None = None
     website: str | None = None
+    source: str = "search"  # search, group or manual (migration 0079)
+    product: str | None = None  # manual only: flight or umrah
+    price_lines: list[dict] | None = None  # manual only: kind, label, count, cost_minor, price_minor
+    package: dict | None = None  # Umrah only
+    refund_note: str | None = None
+    notes: str | None = None
+    extra_lines: list[dict] | None = None  # visa, transport and other priced lines
+    discount_minor: int = 0
+    received_minor: int = 0  # shown only; never posted anywhere
+    show_balance: bool = False
+    customer_phone: str | None = None
+    customer_email: str | None = None
+    show_contact: bool = False
+    quote_terms: str | None = None  # the sender's current terms, printed on manual quotations
+
+    @property
+    def subtotal_minor(self) -> int:
+        return self.fare_minor + self.markup_minor + sum(extra_amount(line) for line in self.extra_lines or [])
 
     @property
     def total_minor(self) -> int:
-        return self.fare_minor + self.markup_minor
+        return self.subtotal_minor - self.discount_minor
 
     def status(self, now: datetime | None = None) -> str:
         """draft, sent, accepted, or expired (valid_until passed and not accepted)."""
@@ -67,20 +94,35 @@ def _quotation(row) -> Quotation:
                      row["search_request"], row["itinerary"], row["currency"], int(row["fare_minor"]), int(row["markup_minor"]),
                      row["valid_until"], row["status"], row["sent_at"], row["accepted_at"], int(row["revision"]), row["created_at"],
                      row["booking_id"], row["booking_reference"], bool(row["has_logo"]),
-                     row["contact_phone"], row["contact_email"], row["website"])
+                     row["contact_phone"], row["contact_email"], row["website"], row["source"], row["product"], row["price_lines"],
+                     row["package"], row["refund_note"], row["notes"], row["extra_lines"], int(row["discount_minor"]),
+                     int(row["received_minor"]), row["show_balance"], row["customer_phone"], row["customer_email"], row["show_contact"],
+                     row["quote_terms"])
+
+
+def _json(value) -> str | None:
+    return None if value is None else json.dumps(value)
 
 
 def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, search_request: dict, itinerary: list[dict], currency: str,
-           fare_minor: int, markup_minor: int, valid_until: datetime) -> Quotation:
+           fare_minor: int, markup_minor: int, valid_until: datetime, source: str = "search", product: str | None = None,
+           price_lines: list[dict] | None = None, package: dict | None = None, refund_note: str | None = None,
+           notes: str | None = None, extra_lines: list[dict] | None = None, discount_minor: int = 0, customer_phone: str | None = None,
+           customer_email: str | None = None, show_contact: bool = False) -> Quotation:
     quotation_id = str(uuid4())
     with agencies.application_engine().begin() as connection:
         connection.execute(
             text("INSERT INTO quotations (id, share_token, agency_id, created_by_user_id, customer_name, search_request, itinerary, currency,"
-                 " fare_minor, markup_minor, valid_until) VALUES (:id, :token, :agency, :user, :customer, CAST(:request AS jsonb),"
-                 " CAST(:itinerary AS jsonb), :currency, :fare, :markup, :valid)"),
+                 " fare_minor, markup_minor, valid_until, source, product, price_lines, package, refund_note, notes, extra_lines, discount_minor, customer_phone,"
+                 " customer_email, show_contact)"
+                 " VALUES (:id, :token, :agency, :user, :customer, CAST(:request AS jsonb), CAST(:itinerary AS jsonb), :currency, :fare,"
+                 " :markup, :valid, :source, :product, CAST(:lines AS jsonb), CAST(:package AS jsonb), :refund, :notes, CAST(:extra AS jsonb), :discount,"
+                 " :phone, :email, :contact)"),
             {"id": quotation_id, "token": secrets.token_urlsafe(24), "agency": agency_id, "user": user_id, "customer": customer_name,
              "request": json.dumps(search_request), "itinerary": json.dumps(itinerary), "currency": currency, "fare": fare_minor,
-             "markup": markup_minor, "valid": valid_until})
+             "markup": markup_minor, "valid": valid_until, "source": source, "product": product, "lines": _json(price_lines),
+             "package": _json(package), "refund": refund_note, "notes": notes, "extra": _json(extra_lines), "discount": discount_minor,
+             "phone": customer_phone, "email": customer_email, "contact": show_contact})
         row = connection.execute(text(_SELECT + " WHERE q.id = :id"), {"id": quotation_id}).mappings().one()
     return _quotation(row)
 
@@ -90,9 +132,53 @@ def sender(agency_id: str) -> dict:
     with agencies.application_engine().begin() as connection:
         row = connection.execute(
             text("SELECT a.name AS agency_name, a.contact_phone, a.contact_email, a.website,"
-                 " EXISTS (SELECT 1 FROM agency_logos al WHERE al.agency_id = a.id) AS has_logo FROM agencies a WHERE a.id = :id"),
+                 " a.quote_terms, EXISTS (SELECT 1 FROM agency_logos al WHERE al.agency_id = a.id) AS has_logo FROM agencies a WHERE a.id = :id"),
             {"id": agency_id}).mappings().one_or_none()
     return dict(row) if row else {}
+
+
+def quote_terms(agency_id: str | None) -> str | None:
+    """The terms of this agency's quotations (None: Travelian's own)."""
+    with agencies.application_engine().begin() as connection:
+        if agency_id is None:
+            return connection.scalar(text("SELECT quote_terms FROM quote_settings WHERE id = 1"))
+        return connection.scalar(text("SELECT quote_terms FROM agencies WHERE id = :id"), {"id": agency_id})
+
+
+def save_quote_terms(agency_id: str | None, terms: str | None, user_id: str) -> None:
+    with agencies.application_engine().begin() as connection:
+        if agency_id is None:
+            connection.execute(text("INSERT INTO quote_settings (id, quote_terms, updated_by_user_id) VALUES (1, :terms, :user)"
+                                    " ON CONFLICT (id) DO UPDATE SET quote_terms = :terms, updated_by_user_id = :user, updated_at = now()"),
+                               {"terms": terms, "user": user_id})
+        else:
+            connection.execute(text("UPDATE agencies SET quote_terms = :terms, updated_at = now() WHERE id = :id"),
+                               {"terms": terms, "id": agency_id})
+
+
+def set_received(quotation_id: str, received_minor: int, show_balance: bool) -> Quotation | None:
+    """Only a note on the quotation: its status, revision and every ledger and wallet are left alone."""
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("UPDATE quotations SET received_minor = :received, show_balance = :show, updated_at = now()"
+                                " WHERE id = :id AND source = 'manual'"),
+                           {"id": quotation_id, "received": received_minor, "show": show_balance})
+    return get(quotation_id)
+
+
+def latest_manual_request(agency_id: str | None, product: str) -> dict | None:
+    """The stored request (it keeps the markup typed) of the newest manual quotation of this product and scope."""
+    with agencies.application_engine().begin() as connection:
+        return connection.scalar(
+            text("SELECT search_request FROM quotations WHERE agency_id IS NOT DISTINCT FROM :agency AND source = 'manual'"
+                 " AND product = :product ORDER BY created_at DESC LIMIT 1"), {"agency": agency_id, "product": product})
+
+
+def accept(quotation_id: str) -> Quotation | None:
+    """A manual quotation the customer said yes to: Accepted, with no booking."""
+    with agencies.application_engine().begin() as connection:
+        connection.execute(text("UPDATE quotations SET status = 'accepted', accepted_at = now(), updated_at = now()"
+                                " WHERE id = :id AND source = 'manual' AND status <> 'accepted'"), {"id": quotation_id})
+    return get(quotation_id)
 
 
 def latest_markup(agency_id: str | None) -> tuple[int, int, float | None] | None:
@@ -101,6 +187,7 @@ def latest_markup(agency_id: str | None) -> tuple[int, int, float | None] | None
         row = connection.execute(
             text("SELECT fare_minor, markup_minor, search_request->>'markup_percent' AS percent FROM quotations"
                  " WHERE agency_id IS NOT DISTINCT FROM :agency AND search_request->>'product' IS DISTINCT FROM 'group'"
+                 " AND source <> 'manual'"
                  " ORDER BY created_at DESC LIMIT 1"), {"agency": agency_id}).mappings().one_or_none()
     if row is None:
         return None
@@ -154,12 +241,18 @@ def mark_sent(quotation_id: str) -> Quotation | None:
 
 
 def revise(quotation_id: str, *, fields: dict, fare_minor: int | None = None) -> Quotation | None:
-    """A revised quotation goes back to a draft (it has to be sent again). `fields`: any of customer_name, markup_minor, valid_until."""
+    """A revised quotation goes back to a draft (it has to be sent again). `fields`: any of customer_name, markup_minor, valid_until,
+    refund_note, notes, and (manual quotations) search_request, itinerary, price_lines, package."""
     sets, params = ["status = 'draft'", "sent_at = NULL", "revision = revision + 1", "updated_at = now()"], {"id": quotation_id}
-    for name in ("customer_name", "markup_minor", "valid_until"):
+    for name in ("customer_name", "markup_minor", "valid_until", "refund_note", "notes", "discount_minor", "customer_phone",
+                 "customer_email", "show_contact"):
         if name in fields:
             sets.append(f"{name} = :{name}")
             params[name] = fields[name]
+    for name in ("search_request", "itinerary", "price_lines", "package", "extra_lines"):
+        if name in fields:
+            sets.append(f"{name} = CAST(:{name} AS jsonb)")
+            params[name] = _json(fields[name])
     if fare_minor is not None:
         sets.append("fare_minor = :fare")
         params["fare"] = fare_minor

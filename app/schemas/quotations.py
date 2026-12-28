@@ -5,15 +5,18 @@ margin or internal ids; the public view carries even less (no agency or user ids
 """
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.live_flights import FlightMoney
 
 Status = Literal["draft", "sent", "accepted", "expired"]
 StatusFilter = Literal["draft", "sent", "expiring", "expired", "accepted"]
-Product = Literal["flight", "group"]
+Product = Literal["flight", "group", "umrah"]
+Source = Literal["search", "group", "manual"]
+PriceKind = Literal["adult", "child", "infant", "sharing", "quad", "triple", "double"]
+ROOM_KINDS = ("sharing", "quad", "triple", "double")
 
 
 class QuotationCreate(BaseModel):
@@ -59,7 +62,227 @@ class QuotationPreviewView(BaseModel):
     valid_until: datetime = Field(description="Send it back to create the quotation exactly as previewed.")
 
 
+# ---------- manual quotations: an Umrah package or a flight typed in by hand ----------
+
+#: Far beyond any trip, and leaves room for "the next day" (date arithmetic has an end).
+TravelDate = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
+#: Upper-cased while validating: the pattern keeps it ASCII, so it can't grow past its length afterwards.
+FlightNumber = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, max_length=10, pattern=r"^[A-Za-z0-9 -]{1,10}$")]
+Money = Annotated[int, Field(ge=0, le=1_000_000_000)]
+
+
+def _text(longest: int):
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=longest)]
+
+
+Airport = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z]{3}$")]
+Clock = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+
+
+class _Typed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ManualPriceInput(_Typed):
+    kind: PriceKind = Field(description="Flight: adult, child, infant. Umrah: sharing, quad, triple, double (per adult), child, infant.")
+    count: int = Field(ge=0, le=99, description="Travelers at this rate. Umrah: 0 prints the rate without adding it to the total.")
+    cost_minor: int = Field(ge=0, le=1_000_000_000, description="The sender's cost per person in paisa. Never shown to the customer.")
+
+
+class ManualFlightInput(_Typed):
+    direction: Literal["outbound", "return"] = "outbound"
+    origin: Airport
+    destination: Airport
+    airline: _text(60)
+    flight_number: FlightNumber
+    date: TravelDate
+    departure_time: Clock
+    arrival_time: Clock = Field(description="Earlier than the departure time means it lands the next day.")
+    stops: int = Field(0, ge=0, le=3)
+    via: list[_text(40)] = Field(default_factory=list, max_length=3, description="The cities of the stops.")
+    baggage: _text(40) | None = None
+    meal: _text(40) | None = None
+    fare_name: _text(40) | None = None
+
+
+class ManualHotelInput(_Typed):
+    name: _text(80)
+    check_in: TravelDate
+    check_out: TravelDate
+    distance_m: int = Field(ge=0, le=100_000, description="Metres to the Haram (Makkah) or to Masjid an-Nabawi (Madinah).")
+    meals: _text(60)
+
+    @model_validator(mode="after")
+    def stay(self):
+        if not 1 <= (self.check_out - self.check_in).days <= 90:
+            raise ValueError("check-out must be 1 to 90 nights after check-in")
+        return self
+
+
+class ExtraVisaInput(_Typed):
+    kind: Literal["visa"]
+    country: _text(60)
+    visa_type: _text(60)
+    entries: _text(30) = Field(description='e.g. "Single entry".')
+    processing_time: _text(60)
+    passengers: int = Field(ge=1, le=99)
+    fee_minor: Money = Field(description="The price per passenger, as the customer pays it: no markup is added.")
+
+
+class ExtraServiceInput(_Typed):
+    kind: Literal["service"]
+    name: _text(80) = Field(description="Transport or another service.")
+    quantity: int = Field(ge=1, le=999)
+    rate_minor: Money = Field(description="The price of one, as the customer pays it: no markup is added.")
+
+
+ExtraLineInput = Annotated[ExtraVisaInput | ExtraServiceInput, Field(discriminator="kind")]
+
+
+class UmrahInclusions(_Typed):
+    visa: bool = False
+    transport: bool = False
+    ziyarat: bool = False
+    ticket: bool = False
+
+
+class UmrahPackage(_Typed):
+    name: _text(120) = Field(description='Package name and length, e.g. "15-day Standard".')
+    departure_date: TravelDate
+    return_date: TravelDate
+    departure_city: _text(60)
+    makkah: ManualHotelInput
+    madinah: ManualHotelInput
+    inclusions: UmrahInclusions
+    transport_note: _text(120) | None = None
+
+    @model_validator(mode="after")
+    def complete(self):
+        if self.return_date < self.departure_date:
+            raise ValueError("the return date is before the departure date")
+        if not any(self.inclusions.model_dump().values()):
+            raise ValueError("tick at least one inclusion")
+        return self
+
+
+class ManualQuotationCreate(_Typed):
+    """What is typed. Selling prices, the markup amount and the total are worked out by the gateway."""
+    product: Literal["flight", "umrah"]
+    trip_type: Literal["oneway", "roundtrip", "multicity"] | None = Field(None, description="Flight quotes only.")
+    customer_name: str | None = Field(None, max_length=120)
+    flights: list[ManualFlightInput] = Field(default_factory=list, max_length=8, description="Umrah: none means no flight is listed.")
+    umrah: UmrahPackage | None = None
+    prices: list[ManualPriceInput] = Field(min_length=1, max_length=6)
+    markup_minor: int | None = Field(None, ge=0, le=100_000_000, description="For the whole quotation, spread over adults and children.")
+    markup_percent: float | None = Field(None, ge=0, le=100, description="Instead of markup_minor: added to each cost.")
+    valid_until: datetime | None = Field(None, description="Default: 24 hours from now. At most 30 days ahead.")
+    extra_lines: list[ExtraLineInput] = Field(default_factory=list, max_length=20, description="Visa, transport and other priced lines.")
+    discount_minor: int = Field(0, ge=0, le=100_000_000_000, description="Taken off the subtotal; never more than it.")
+    customer_phone: _text(30) | None = None
+    customer_email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")] | None = None
+    show_contact: bool = Field(False, description="Print the customer's phone and email on the quotation.")
+    refund_note: str | None = Field(None, max_length=120, description="Flight quotes only.")
+    notes: str | None = Field(None, max_length=300)
+    expected_total_minor: int | None = Field(None, ge=0, description="The total seen in the preview: 409 price_changed when it differs.")
+
+    @model_validator(mode="after")
+    def consistent(self):
+        counts = {line.kind: line.count for line in self.prices}
+        if len(counts) != len(self.prices):
+            raise ValueError("give each price once")
+        infants = counts.get("infant", 0)
+        if self.product == "flight":
+            if self.umrah is not None or set(counts) - {"adult", "child", "infant"}:
+                raise ValueError("a flight quote has adult, child and infant prices and no Umrah package")
+            if self.trip_type is None or not self.flights:
+                raise ValueError("a flight quote needs a trip type and at least one flight")
+            directions = {flight.direction for flight in self.flights}
+            if self.trip_type == "roundtrip" and directions != {"outbound", "return"}:
+                raise ValueError("a return trip needs outbound and return flights")
+            if self.trip_type != "roundtrip" and directions != {"outbound"}:
+                raise ValueError("only a return trip has return flights")
+            if self.trip_type == "multicity" and len(self.flights) < 2:
+                raise ValueError("a multi-city trip needs at least two flights")
+            adults = counts.get("adult", 0)
+            if not 1 <= adults <= 9 or counts.get("child", 0) > 8:
+                raise ValueError("adults 1 to 9 and children 0 to 8")
+        else:
+            if self.umrah is None:
+                raise ValueError("an Umrah quote needs the package details")
+            if self.trip_type is not None or self.refund_note or "adult" in counts:
+                raise ValueError("an Umrah quote is priced per room type, plus child and infant")
+            adults = sum(counts.get(kind, 0) for kind in ROOM_KINDS)
+            if not adults:
+                raise ValueError("price at least one room type for one adult or more")
+        if infants > adults:
+            raise ValueError("at most one infant per adult")
+        if not sum(line.count * line.cost_minor for line in self.prices):
+            raise ValueError("the cost must be more than zero")
+        return self
+
+
+class ManualPriceLine(BaseModel):
+    kind: PriceKind
+    label: str
+    count: int
+    price: FlightMoney = Field(description="Per person.")
+
+
+class ManualHotel(BaseModel):
+    name: str
+    check_in: date
+    check_out: date
+    nights: int
+    distance_m: int
+    meals: str
+
+
+class UmrahPackageView(BaseModel):
+    name: str
+    departure_date: date
+    return_date: date
+    departure_city: str
+    makkah: ManualHotel
+    madinah: ManualHotel
+    inclusions: UmrahInclusions
+    transport_note: str | None = None
+
+
+class VisaExtraLine(ExtraVisaInput):
+    amount: FlightMoney
+
+
+class ServiceExtraLine(ExtraServiceInput):
+    amount: FlightMoney
+
+
+class QuotationReceived(BaseModel):
+    """Money the customer has paid so far, as noted by the sender. It is only shown: nothing is posted to a ledger or wallet."""
+    model_config = ConfigDict(extra="forbid")
+    received_minor: int = Field(ge=0, le=100_000_000_000)
+    show_balance: bool = Field(False, description="Print the amount received and the balance due on the quotation.")
+
+
+class QuoteTerms(BaseModel):
+    """The terms printed at the foot of the caller's manual quotations (an agency's own; back office: Travelian's)."""
+    model_config = ConfigDict(extra="forbid")
+    quote_terms: str | None = Field(None, max_length=300, description="Empty or null: nothing is printed.")
+
+
+class ManualQuotationPreviewView(BaseModel):
+    image: str = Field(description="The image the customer would get, as a base64 PNG. Nothing is saved.")
+    price_lines: list[ManualPriceLine]
+    fare: FlightMoney = Field(description="The cost typed, for every traveler.")
+    markup: FlightMoney
+    markup_percent: float | None = None
+    subtotal: FlightMoney = Field(description="Every price and extra line.")
+    discount: FlightMoney
+    total: FlightMoney
+    valid_until: datetime = Field(description="Send it back to save the quotation exactly as previewed.")
+
+
 class QuotationRevise(BaseModel):
+    manual: ManualQuotationCreate | None = Field(None, description="Manual quotations only: everything typed, replacing what was there.")
     customer_name: str | None = Field(None, max_length=120, description="Send null to clear it.")
     markup_minor: int | None = Field(None, ge=0, le=100_000_000)
     valid_until: datetime | None = Field(None, description="At most 30 days ahead.")
@@ -94,6 +317,7 @@ class QuoteFlight(BaseModel):
     fare_name: str | None = None
     baggage: str | None = None
     meal: str | None = None
+    # Nothing here names a supplier: a manual flight carries only what is typed for the customer.
 
 
 class Travelers(BaseModel):
@@ -113,7 +337,23 @@ class Trip(BaseModel):
 
 class QuotationView(BaseModel):
     id: str
-    product: Product = Field("flight", description="group: made from a Group Ticketing fare.")
+    product: Product = Field("flight", description="group: made from a Group Ticketing fare. umrah: a manual package quote.")
+    source: Source = Field("search", description="search: a flight search; group: a group fare; manual: typed by hand.")
+    price_lines: list[ManualPriceLine] | None = Field(None, description="Manual quotations: the selling price per person.")
+    package: UmrahPackageView | None = Field(None, description="Umrah quotations.")
+    extra_lines: list[VisaExtraLine | ServiceExtraLine] | None = None
+    subtotal: FlightMoney | None = Field(None, description="Manual quotations: before the discount.")
+    discount: FlightMoney | None = None
+    customer_phone: str | None = None
+    customer_email: str | None = None
+    show_contact: bool | None = None
+    received: FlightMoney | None = None
+    balance: FlightMoney | None = Field(None, description="total - received.")
+    show_balance: bool | None = None
+    refund_note: str | None = None
+    notes: str | None = None
+    manual: ManualQuotationCreate | None = Field(None, description="What was typed (with costs), to edit it. Only for a manual "
+                                                 "quotation the caller can change.")
     status: Status = Field(description="expired: valid_until has passed and it was not accepted.")
     expiring: bool = Field(description="Not expired, and valid for less than 2 more hours.")
     customer_name: str | None = None
@@ -160,6 +400,17 @@ class PublicQuotationView(BaseModel):
     travelers: Travelers
     flights: list[QuoteFlight]
     total: FlightMoney
+    price_lines: list[ManualPriceLine] | None = None
+    package: UmrahPackageView | None = None
+    extra_lines: list[VisaExtraLine | ServiceExtraLine] | None = None
+    subtotal: FlightMoney | None = None
+    discount: FlightMoney | None = None
+    customer_phone: str | None = Field(None, description="Only when the sender chose to print it.")
+    customer_email: str | None = None
+    received: FlightMoney | None = Field(None, description="Only when the sender chose to print the balance.")
+    balance: FlightMoney | None = None
+    refund_note: str | None = None
+    notes: str | None = None
     valid_until: datetime
     expired: bool
     accepted: bool
@@ -185,7 +436,8 @@ class Revalidation(BaseModel):
 
 
 class QuotationAccepted(BaseModel):
-    """The fare was revalidated; nothing is accepted yet. The quotation becomes Accepted when the booking made from it is recorded
-    (POST /quotations/{id}/booking)."""
+    """A search quotation: the fare was revalidated; nothing is accepted yet. The quotation becomes Accepted when the booking made
+    from it is recorded (POST /quotations/{id}/booking). A manual quotation: it is Accepted now; nothing is held, booked or
+    charged, and there is no revalidation."""
     quotation: QuotationView
-    revalidation: Revalidation
+    revalidation: Revalidation | None = None
