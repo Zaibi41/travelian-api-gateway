@@ -7,14 +7,14 @@ pnr_invoice_numbers: the last invoice number given to each issuer (an agency's i
 kept: the invoice itself is not stored.
 
 Revision ID: 0080_pnr_time_limit_invoice
-Revises: 0075_customer_board
+Revises: 0081_booking_customer_links
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0080_pnr_time_limit_invoice"
-down_revision = "0075_customer_board"
+down_revision = "0081_booking_customer_links"
 branch_labels = None
 depends_on = None
 
