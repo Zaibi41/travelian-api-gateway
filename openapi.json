@@ -19634,6 +19634,293 @@
         "title": "PictureUploadRequest",
         "type": "object"
       },
+      "PnrAirport": {
+        "properties": {
+          "airport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airport"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when the airport code is unknown.",
+            "title": "City"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "PnrAirport",
+        "type": "object"
+      },
+      "PnrConversion": {
+        "properties": {
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/PnrFlight"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "passengers": {
+            "items": {
+              "$ref": "#/components/schemas/PnrPassenger"
+            },
+            "title": "Passengers",
+            "type": "array"
+          },
+          "pnr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnr"
+          },
+          "route": {
+            "default": "",
+            "description": "For example LHE-DXB-LHR; ' / ' where the trip is not continuous.",
+            "title": "Route",
+            "type": "string"
+          },
+          "travel_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first departure date, YYYY-MM-DD.",
+            "title": "Travel Date"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "one_way",
+                  "round_trip",
+                  "multi_city"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when no flight was found.",
+            "title": "Trip Type"
+          },
+          "warnings": {
+            "description": "Warnings that belong to no single flight.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "flights",
+          "passengers"
+        ],
+        "title": "PnrConversion",
+        "type": "object"
+      },
+      "PnrFlight": {
+        "properties": {
+          "airline_code": {
+            "title": "Airline Code",
+            "type": "string"
+          },
+          "airline_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when the airline code is unknown.",
+            "title": "Airline Name"
+          },
+          "arrival_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "YYYY-MM-DDTHH:MM, local time at the destination.",
+            "title": "Arrival Local"
+          },
+          "day_offset": {
+            "default": 0,
+            "description": "Arrival date minus departure date, in days.",
+            "title": "Day Offset",
+            "type": "integer"
+          },
+          "departure_local": {
+            "description": "YYYY-MM-DDTHH:MM, local time at the origin.",
+            "title": "Departure Local",
+            "type": "string"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/PnrAirport"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          },
+          "flight_number": {
+            "description": "Without the airline code.",
+            "title": "Flight Number",
+            "type": "string"
+          },
+          "journey": {
+            "description": "1 for the first journey of the trip, then 2, 3, ...",
+            "title": "Journey",
+            "type": "integer"
+          },
+          "layover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PnrLayover"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin": {
+            "$ref": "#/components/schemas/PnrAirport"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "airline_code",
+          "flight_number",
+          "origin",
+          "destination",
+          "departure_local",
+          "journey"
+        ],
+        "title": "PnrFlight",
+        "type": "object"
+      },
+      "PnrLayover": {
+        "properties": {
+          "airport": {
+            "description": "Where the passenger arrives before this flight.",
+            "title": "Airport",
+            "type": "string"
+          },
+          "changes_airport": {
+            "default": false,
+            "description": "This flight leaves from another airport of the same city.",
+            "title": "Changes Airport",
+            "type": "boolean"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "airport",
+          "minutes"
+        ],
+        "title": "PnrLayover",
+        "type": "object"
+      },
+      "PnrPassenger": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "enum": [
+              "adult",
+              "child",
+              "infant"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "PnrPassenger",
+        "type": "object"
+      },
+      "PnrText": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "The pasted booking text. Never stored or logged.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "PnrText",
+        "type": "object"
+      },
       "PreviewPassenger": {
         "properties": {
           "position": {
@@ -53046,6 +53333,118 @@
         "summary": "Agency Wallet",
         "tags": [
           "agency wallet"
+        ]
+      }
+    },
+    "/v1/agent-tools/pnr/convert": {
+      "post": {
+        "description": "The flights (with duration and layovers), passengers, booking reference and trip type read from the text.",
+        "operationId": "convert_pnr_v1_agent_tools_pnr_convert_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PnrText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PnrConversion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use agent tools."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Convert Pnr",
+        "tags": [
+          "agent tools"
+        ]
+      }
+    },
+    "/v1/agent-tools/pnr/itinerary": {
+      "post": {
+        "description": "The converted text as an itinerary PDF or PNG: an agency's carries its own name, logo and contact details.",
+        "operationId": "pnr_itinerary_file_v1_agent_tools_pnr_itinerary_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "pdf",
+              "enum": [
+                "pdf",
+                "png"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PnrText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {},
+              "image/png": {}
+            },
+            "description": "The itinerary."
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use agent tools."
+          },
+          "422": {
+            "description": "No flight was found in the text."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pnr Itinerary File",
+        "tags": [
+          "agent tools"
         ]
       }
     },
