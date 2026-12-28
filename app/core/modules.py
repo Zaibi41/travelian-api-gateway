@@ -41,6 +41,7 @@ PATH_MODULES: dict[str, str] = {
     "/admin/attention-queue": "dashboard",
     "/admin/recent-activity": "dashboard",
     "/admin/bookings": "bookings",
+    "/customer-links": "bookings",  # not /public/trip: the customer's page works without sign-in
     "/admin/flight-operations": "bookings",
     "/live-ticketing": "bookings",
     "/group-ticketing": "bookings",
