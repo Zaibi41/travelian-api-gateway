@@ -55,6 +55,8 @@ class SupplierChargeView(BaseModel):
     source: Literal["issuance", "manual", "supplier_report", "reissue", "void", "penalty"]
     supplier_reference: str | None = None
     reason: str | None = None
+    charged_to: Literal["agency", "customer"] | None = Field(None, description="travelian#495: who was charged (omitted: Travelian bears it).")
+    charged_to_name: str | None = None
     recorded_by_user_id: str | None = None
     recorded_at: datetime
 
@@ -65,6 +67,15 @@ class AddSupplierChargeRequest(BaseModel):
     traveler_position: int | None = Field(None, ge=0)
     supplier_reference: str | None = Field(None, max_length=120)
     charge_type: Literal["reissue", "void", "penalty"] | None = Field(None, description="travelian#495: the airline's charge for a reissue, void or penalty.")
+
+
+class ChargePayerView(BaseModel):
+    """travelian#495: who pays a reissue, void or penalty charge on this ticket, in the words the screen shows before saving."""
+
+    payer: Literal["travelian", "agency", "customer"]
+    name: str | None = None
+    note: str = Field(description="Who pays a charge entered now.")
+    correction_note: str = Field(description="What a minus amount does.")
 
 
 class PaymentFeeView(BaseModel):
@@ -128,6 +139,7 @@ class ProfitView(BaseModel):
     supplier_charge: BookingMoney | None = Field(None, description="Null when not known.")
     supplier_charge_basis: Literal["billable", "recorded", "quoted", "not_known"]
     servicing: BookingMoney | None = Field(None, description="Reissue, void and penalty charges, included in supplier_charge (and taken off the profit).")
+    recharged: BookingMoney | None = Field(None, description="travelian#495: what of them the agency or customer pays (added back to the profit).")
     payment_fees: BookingMoney
     refunds: BookingMoney
     shortfall: BookingMoney | None = Field(None, description="D57: accepted payment difference (less received than the total).")
@@ -139,6 +151,7 @@ class BookingFinanceView(BaseModel):
     reference: str
     profit: ProfitView | None = Field(None, description="Only with the cost and margin permission (left out otherwise).")
     supplier_charges: list[SupplierChargeView] | None = Field(None, description="Only with the cost and margin permission.")
+    charge_payer: ChargePayerView | None = Field(None, description="Who pays a reissue, void or penalty charge. With cost and margin only.")
     payment_fees: list[PaymentFeeView]
     refunds: list[RefundView]
     refundable: BookingMoney = Field(description="Received and not yet refunded (card fees excluded: they are not refunded).")

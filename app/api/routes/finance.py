@@ -20,13 +20,14 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
 from app.core.field_visibility import FINANCE, BackOfficeUser, _back_office_user, require_finance
+from app.core.test_provider import is_test_reference
 from app.db import test_ledger
 from app.db.reconciliation import SUPPLIER_KINDS
-from app.db import finance as store
+from app.db import finance as store, servicing
 from app.schemas.booking_common import BookingMoney
 from app.schemas.finance import (
     AddPaymentFeeRequest, AddSupplierChargeRequest, AuditEntryView, AuditLogPage, AuditPerson, BookingFinanceView, FinanceAccess, MarkRefundPaidRequest,
-    PaymentFeeView, ProfitView, RefundList, RefundView, RejectRefundRequest, RequestRefundRequest, SupplierChargeView,
+    ChargePayerView, PaymentFeeView, ProfitView, RefundList, RefundView, RejectRefundRequest, RequestRefundRequest, SupplierChargeView,
 )
 from app.services.finance_profit import ProfitInputs, calculate
 
@@ -87,8 +88,11 @@ async def audit_log(viewer: Annotated[BackOfficeUser, Depends(require_finance)],
     return AuditLogPage(entries=views, total=total, names=names, people=people)
 
 
-def _charge(c: store.SupplierCharge) -> SupplierChargeView:
-    return SupplierChargeView(id=c.id, traveler_position=c.traveler_position, traveler_name=c.traveler_name, amount=money(c.amount_minor, c.currency),
+def _charge(c: store.SupplierCharge, passed_on: dict) -> SupplierChargeView:
+    charged = passed_on.get(c.id)
+    return SupplierChargeView(charged_to=charged.payer if charged else None,
+                              charged_to_name=charged.agency_name if charged else None,
+                              id=c.id, traveler_position=c.traveler_position, traveler_name=c.traveler_name, amount=money(c.amount_minor, c.currency),
                               source=c.source, supplier_reference=c.supplier_reference, reason=c.reason,
                               recorded_by_user_id=c.recorded_by_user_id, recorded_at=c.recorded_at)
 
@@ -113,6 +117,7 @@ def profit_inputs(data: store.BookingFinance) -> ProfitInputs:
         supplier_charges_minor=[c.amount_minor for c in data.charges if c.source not in store.SERVICING_SOURCES],
         servicing_minor=[c.amount_minor for c in data.charges if c.source in store.SERVICING_SOURCES], payment_fees_minor=[f.amount_minor for f in data.fees],
         refunds_paid_minor=[r.amount_minor for r in data.refunds if r.status == "paid"],
+        recharged_minor=sum(c.passed_on_minor for c in data.servicing),
         card_payments_without_fee=sum(1 for p in data.payments if p["method"] == "payfast" and p["id"] not in fees_by_payment),
         **_finance_ops_inputs(data.booking.id),
     )
@@ -141,6 +146,7 @@ def profit_view(data: store.BookingFinance) -> ProfitView:
     return ProfitView(selling=money(p.selling_minor, currency), fees_charged=money(p.fees_charged_minor, currency),
                       supplier_charge=None if p.supplier_charge_minor is None else money(p.supplier_charge_minor, currency),
                       servicing=money(p.servicing_minor, currency) if p.servicing_minor else None,
+                      recharged=money(p.recharged_minor, currency) if p.recharged_minor else None,
                       supplier_charge_basis=p.supplier_charge_basis, payment_fees=money(p.payment_fees_minor, currency),
                       refunds=money(p.refunds_minor, currency), profit=None if p.profit_minor is None else money(p.profit_minor, currency),
                       shortfall=money(p.shortfall_minor, currency) if p.shortfall_minor else None, missing=list(p.missing))
@@ -151,7 +157,8 @@ def profit_view(data: store.BookingFinance) -> ProfitView:
 COST_ENTITIES = {"supplier_charge", "supplier_wallet"}
 #: Actions about a supplier amount, on entities that have other actions too: their free-text reason is left out.
 COST_ACTIONS = {"supplier_billable_set", "supplier_payment_settled", "supplier_refund_opened", "supplier_refund_status",
-                "supplier_opening_set", "ticket_sale_charge_recorded"}
+                "supplier_opening_set", "ticket_sale_charge_recorded",
+                "ticket_sale_charge_supplier_paid"}
 #: Keys removed from before/after at any depth, on every entry, so a new action is covered without being listed here.
 COST_KEY_PARTS = ("cost", "billable", "credit_used", "margin", "profit", "commission", "low_threshold")
 
@@ -186,6 +193,16 @@ def hides_cost(entity_type: str, entity_id: str | None) -> bool:
     return entity_type in COST_ENTITIES or (entity_type == "finance_setting" and (entity_id or "").startswith("low_balance_"))
 
 
+def _charge_payer(booking_id: str) -> ChargePayerView | None:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    try:
+        info = servicing.booking_payer_info(booking_id)
+    except (HTTPException, SQLAlchemyError):  # supplementary: the booking's finance view still opens
+        return None
+    return ChargePayerView(payer=info.payer.kind, name=info.payer.name, note=info.note, correction_note=info.correction_note)
+
+
 def hide_cost(view: AuditEntryView) -> None:
     """Take supplier cost, balances and margin out of an entry, for a viewer without the cost and margin permission."""
     supplier_mismatch = view.entity_type == "recon_mismatch" and (view.before or {}).get("kind") in SUPPLIER_KINDS
@@ -207,7 +224,10 @@ async def _booking_view(reference: str, viewer: BackOfficeUser) -> BookingFinanc
                               refundable=money(data.refundable_minor, data.booking.currency))
     if viewer.visibility.cost_and_margin:  # supplier cost and profit: never without the grant (AGENTS.md field visibility)
         view.profit = profit_view(data)
-        view.supplier_charges = [_charge(c) for c in data.charges]
+        passed_on = {c.supplier_charge_id: c for c in data.servicing if c.passed_on_minor}
+        view.supplier_charges = [_charge(c, passed_on) for c in data.charges]
+        if not is_test_reference(data.booking.reference):
+            view.charge_payer = await run_in_threadpool(_charge_payer, data.booking.id)
     return view
 
 
