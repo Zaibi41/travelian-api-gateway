@@ -96,7 +96,10 @@ def view_url(token: str) -> str:
 def _facts(reference: str) -> dict[str, Any] | None:
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text(
-            "SELECT b.id, b.reference, b.pnr, b.hold_expires_at, b.currency, b.total_minor, b.itinerary, b.product,"
+            "SELECT b.id, b.reference, b.hold_expires_at, b.currency, b.total_minor, b.itinerary, b.product,"
+            # A group booking's pnr is the supplier's: the customer gets only the airline's final PNR, once ticketed.
+            " CASE WHEN b.product IS DISTINCT FROM 'group' THEN b.pnr"
+            " WHEN b.booking_status = 'ticket_issued' OR b.issuance_status = 'issued' THEN b.supplier_response ->> 'final_pnr' END AS pnr,"
             " (COALESCE(b.supplier_response ->> 'sandbox', 'false') = 'true' OR (b.product = 'hotel' AND COALESCE(b.is_test, false))) AS sandbox,"
             " (SELECT COALESCE(SUM(p.amount_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id) AS paid_minor,"
             " (SELECT COALESCE(SUM(p.card_fee_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id)::bigint AS card_fee_minor,"
