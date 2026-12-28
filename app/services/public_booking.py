@@ -114,7 +114,7 @@ async def cached_inventory() -> list[GroupInventory]:
 
 
 #: Ticket fields for staff only, never on the public site: the Owned/Supplier stock label and the hold flags.
-STAFF_ONLY_TICKET_FIELDS = {"stock", "can_hold", "hold_unavailable_reason"}
+STAFF_ONLY_TICKET_FIELDS = {"stock", "can_hold", "hold_unavailable_reason", "hold_confirmation"}
 
 
 def payment_test_group(origin: str | None, destination: str | None, departure_date) -> dict:
@@ -625,7 +625,7 @@ async def _group_vendor(ticket_id) -> str | None:
         return None
 
 
-#: Group suppliers with no seat hold: a website booking is always a request (staff book at the supplier after payment).
+#: Group suppliers a website guest can't hold (their booking can't be cancelled): a website booking is always a request.
 REQUEST_ONLY_GROUP_VENDORS = {"fsd_ameer_e_millat"}
 
 

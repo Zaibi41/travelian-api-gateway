@@ -134,6 +134,12 @@ def _travelian_test() -> GroupHoldProvider | None:
     return TravelianTestHoldProvider() if test_ledger.ready() else None
 
 
+def _fsd_ameer_e_millat() -> GroupHoldProvider | None:
+    from app.vendors.group_ticketing.fsd_ameer_e_millat.holds import FsdHoldProvider, enabled
+
+    return FsdHoldProvider() if enabled() else None
+
+
 def _al_ayyan() -> GroupHoldProvider | None:
     from app.vendors.group_ticketing.al_ayyan.holds import AlAyyanHoldProvider, is_configured
 
@@ -143,9 +149,12 @@ def _al_ayyan() -> GroupHoldProvider | None:
 #: Group source (GroupTicket.vendor) -> provider factory (None when its credentials are missing).
 #: Add a source only with its supplier's documented hold and release contracts (gateway AGENTS.md).
 PROVIDERS: dict[str, Callable[[], GroupHoldProvider | None]] = {"skypass": _skypass, "dhillu_sahi": _dhillu_sahi, "al_haider": _al_haider,
-                                                                "al_ayyan": _al_ayyan, TEST_PROVIDER: _travelian_test}
+                                                                "al_ayyan": _al_ayyan, "fsd_ameer_e_millat": _fsd_ameer_e_millat,
+                                                                TEST_PROVIDER: _travelian_test}
 #: Sources with no release or cancel call: nothing is sent to the supplier when our hold ends (it ends there by itself).
-NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider", "al_ayyan"}
+NO_RELEASE_SOURCES = {"dhillu_sahi", "al_haider", "al_ayyan", "fsd_ameer_e_millat"}
+#: Sources whose booking does not end by itself at the supplier: staff release it by hand, and are told so.
+MANUAL_RELEASE_SOURCES = {"fsd_ameer_e_millat"}
 
 #: What each group source supports today (reported, not used for routing).
 SUPPORT = {
@@ -157,7 +166,8 @@ SUPPORT = {
     "al_haider": "Inventory; hold through create/booking behind GROUP_AL_HAIDER_HOLD_ENABLED (default off until Al Haider confirms "
                  "that an unpaid booking expires). No release (its cancel call is permission based and unused), no price re-check, no issuing.",
     "al_ayyan": "Inventory; hold through BookGroup (On_Hold for an hour, with a PNR). No release call, no price re-check, no issuing.",
-    "fsd_ameer_e_millat": "Inventory only. No hold and no cancel at the supplier: a request, then staff send its create-booking after payment (behind FSD_AMEER_E_MILLAT_BOOKING_ENABLED).",
+    "fsd_ameer_e_millat": "Inventory; with FSD_AMEER_E_MILLAT_BOOKING_ENABLED (default off) a staff or agency hold sends create-booking (a real booking; "
+                          "no release or cancel call: released by hand). Off, and for the website: a request only.",
     TEST_PROVIDER: "The test group (Rs 20 a seat): hold, release, price check and issue are records of ours; nothing is sent to anyone.",
 }
 
@@ -190,6 +200,8 @@ def hold_time_note(booking: store.GroupBooking) -> str | None:
         return f"Hold time estimated ({hold_time.get('minutes')} min default)"
     if hold_time.get("source") == "supplier":
         return "Hold time from supplier"
+    if hold_time.get("source") == "not_given":
+        return f"Time not given by the supplier: Travelian's {hold_time.get('minutes')} min limit applies"
     return None
 
 
@@ -269,7 +281,7 @@ NOT_RECORDED_EXPIRES = "Supplier hold not recorded. It will cancel by itself at 
 NOT_RELEASED = "Supplier hold not released, release manually"
 NOT_RECORDED_RELEASING = "Supplier hold not recorded, the seats are being released"
 #: Sources without a release call whose supplier expiry isn't confirmed: the unrecorded hold must be released by hand.
-EXPIRY_UNCONFIRMED_SOURCES = {"al_haider", "al_ayyan"}
+EXPIRY_UNCONFIRMED_SOURCES = {"al_haider", "al_ayyan", "fsd_ameer_e_millat"}
 
 
 #: Shown to viewers with supplier access on a hold whose booking at the supplier was sent but not identified, or not sent.
@@ -384,6 +396,46 @@ def supplier_notice(booking: store.GroupBooking, provider: GroupHoldProvider | N
     if state == "not_sent" and status in ("held", "expired"):
         return BOOKING_NOT_MADE
     return getattr(provider, "supplier_hold_notice", None) if status in ("held", "expired") else None
+
+
+def manual_release_notice(booking: store.GroupBooking, viewer: BackOfficeUser, status: str) -> str | None:
+    """For every viewer: a booking at the supplier that Travelian cannot cancel, held or ended. Never names the supplier."""
+    if booking.provider not in MANUAL_RELEASE_SOURCES or booking.supplier_booking.get("state") not in store.SENT_STATES \
+            or status not in ("held", "expired", "released", "paid_not_ticketed", "not_recorded"):
+        return None
+    start = "Travelian cannot cancel this booking, and it does not release these seats when the hold ends. " if status == "held" \
+        else "These seats have not been released: Travelian cannot cancel this booking. "
+    if viewer.visibility.supplier_names:
+        return start + "Release them with the supplier by hand."
+    if isinstance(viewer, AgencyViewer):
+        return start + "Contact Travelian to release them."
+    return start + "Ask an admin to release them with the supplier by hand."
+
+
+async def manual_release_notice_for(reference: str, viewer: BackOfficeUser) -> str | None:
+    """The same notice for the admin and agency booking pages. None when it can't be read."""
+    try:
+        booking = await run_in_threadpool(store.load, reference)
+    except Exception:  # noqa: BLE001 - the booking page still shows
+        logger.warning("Release notice not read", extra={"reference": reference})
+        return None
+    return manual_release_notice(booking, viewer, _status(booking, _now()))
+
+
+async def manual_release_alerts() -> list[str]:
+    """Staff notification, once per booking, to release an ended booking with the supplier by hand. Returns the references."""
+    due = await run_in_threadpool(store.manual_releases_due, sorted(MANUAL_RELEASE_SOURCES))
+    for booking in due:
+        segment = booking.itinerary[0] if booking.itinerary else {}
+        route = f"{segment['origin']} - {segment['destination']}" if segment.get("origin") and segment.get("destination") else None
+        number = booking.supplier_booking.get("booking_id")
+        await notifications.booking_event(
+            "supplier_release_by_hand", reference=booking.reference, passenger=None, route=route, fare_minor=None, currency=None,
+            pnr=(booking.source or {}).get("supplier_pnr"), hold_expires_at=booking.hold_expires_at,
+            note="The hold ended in Travelian but the seats are not released. Release them with the supplier by hand"
+                 + (f" (supplier booking {number})." if number else "."))
+        await run_in_threadpool(store.mark_release_alerted, booking.reference, _now())
+    return [booking.reference for booking in due]
 
 
 #: For viewers with supplier access when the supplier cancelled the booking (Dhillu & Sahi cancel_status '1').
@@ -533,6 +585,7 @@ def build_view(booking: store.GroupBooking, people: booking_people.People | None
         view.group_source = booking_source(booking)
         view.supplier_notice = supplier_notice(booking, provider, status)
         view.hold_time_note = hold_time_note(booking) if status in ("held", "expired") else None
+    view.manual_release_notice = manual_release_notice(booking, viewer, status)
     if people is not None:
         view.fare_terms = fare_terms_view(group_terms.acknowledgement(people.events))
         if people.customer:
@@ -725,6 +778,17 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
                              [(["passengers", index, field], "Enter the nationality." if field == "nationality"
                                else "A passport is needed for this fare.") for index, field in missing])
 
+    # A source whose hold is a real booking (FSD Ameer-e-Millat): never for a website guest, and it needs the agent's details.
+    books = not request_only and bool(getattr(provider, "books_on_hold", False))
+    agent: tuple[str, str] | None = None
+    if books:
+        if website:
+            raise GroupHoldError(409, "Seats on this group fare can't be held through Travelian yet. Nothing was held.", "hold_not_supported")
+        name, email = await run_in_threadpool(store.agent_details, viewer.user_id)
+        if not email:
+            raise GroupHoldError(409, "Your account has no verified email to send as the agent. Nothing was held.", "no_agent_email")
+        agent = (name or email, email)
+
     # Issue #17: no second booking for a passenger already booked on this route and date (flights or groups), checked
     # before our record is written and before any supplier call. The passengers stay claimed until the record exists.
     journeys = duplicate_bookings.itinerary_journeys(_itinerary(ticket))
@@ -795,16 +859,54 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         return await read(reference, viewer)
 
     # 2. The hold. Never retried: a failure may still have held seats, so staff check the supplier.
+    sent = False
+
+    async def before_send() -> None:
+        """Claim the booking right before the supplier is called, so it can't be sent twice."""
+        nonlocal sent
+        try:
+            await run_in_threadpool(lambda: store.claim_supplier_booking(
+                reference, viewer.user_id, _now(), pending=True, documents=[p.document_number for p in resolved.passengers if p.document_number],
+                agency_id=owner, may_retry=viewer.visibility.supplier_names))
+        except store.GroupHoldRefused as error:
+            raise _refused(error) from None
+        sent = True
+
     try:
-        held = await provider.hold(ticket, resolved.passengers, resolved.contact)
-    except SupplierRefused:
+        if books:
+            held = await provider.hold(ticket, resolved.passengers, resolved.contact, agent=agent, before_send=before_send)
+        else:
+            held = await provider.hold(ticket, resolved.passengers, resolved.contact)
+    except GroupHoldError:
+        await _mark_failed(booking_id, viewer, "refused")
+        raise
+    except SupplierRefused as refusal:
+        if sent:
+            await _save_booking_state(reference, viewer, {"state": "not_sent", "reason": str(refusal)}, "supplier_booking_refused")
         await _mark_failed(booking_id, viewer, "refused")
         raise await _after_refusal(request, ticket, fetch, channel_for(viewer.role), agency_id_of(viewer)) from None
-    except Exception:  # noqa: BLE001 - unclear outcome, never retried
+    except Exception as error:  # noqa: BLE001 - unclear outcome, never retried
         logger.warning("Group hold failed", extra={"vendor": ticket.vendor, "reference": reference})
+        if sent:  # the booking may exist at the supplier
+            await _save_booking_state(reference, viewer, {"state": "unknown", "reason": getattr(error, "error_code", type(error).__name__)},
+                                      "supplier_booking_unconfirmed")
         await _mark_failed(booking_id, viewer, "not_confirmed")
+        if sent:
+            await notifications.booking_event(
+                "supplier_booking_unconfirmed", reference=reference, passenger=lead, route=ticket.sector, fare_minor=None, currency=None,
+                pnr=ticket.pnr, hold_expires_at=None,
+                note="A booking was sent to the supplier and no usable answer came back: it may or may not be booked, and Travelian cannot "
+                     "cancel it. Check with the supplier, and release it by hand if it is not wanted.")
+            who = "Check with the supplier" if viewer.visibility.supplier_names else \
+                "Contact Travelian" if isinstance(viewer, AgencyViewer) else "Ask an admin to check with the supplier"
+            raise GroupHoldError(502, f"No answer was received, so the seats may or may not have been booked. {who} before trying again.",
+                                 "not_confirmed_hold") from None
         raise GroupHoldError(502, "The supplier didn't confirm the hold. Check with the supplier before trying again.", "not_confirmed_hold") from None
 
+    if books:  # kept first, so the booking at the supplier is on record whatever happens next
+        await _save_booking_state(reference, viewer, {"state": "sent", "booking_id": held.supplier_ref, "answer": held.supplier_answer,
+                                                      "meaning": "unknown"}, "supplier_booking_sent")
+        held = replace(held, supplier_answer=None)
     # 3. Complete our record with the supplier's answer. When the supplier says what it held at (Dhillu & Sahi:
     #    total_amount), that is the cost. The selling price stays the staff's; if the cost moved, the new profit is
     #    shown and payments wait until it is confirmed (refused while the selling price is below the new cost).
@@ -822,6 +924,8 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
         # The supplier gave no usable expiry: hold time (add-booking time) + the provider's default minutes.
         expires_at = hold_expiry(held.booked_at or held_at, provider)
         extra_hold_time = {"hold_time": {"source": "default", "minutes": hold_minutes(provider), "from": (held.booked_at or held_at).isoformat()}}
+    elif books:  # no time from the supplier: Travelian's own limit, and staff are told it is not the supplier's
+        extra_hold_time = {"hold_time": {"source": "not_given", "minutes": hold_minutes(provider), "from": held_at.isoformat()}}
     extra: dict = dict(extra_hold_time)
     if getattr(provider, "sandbox", False):
         extra["sandbox"] = True  # a test hold: no payment can be recorded on it and no customer email is sent
@@ -841,7 +945,13 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
                    "currency": selling.currency, "pax_count": request.adults},
         ))
     except Exception as error:  # noqa: BLE001 - the supplier holds seats we couldn't record: never lose the PNR
-        raise await _unrecorded(booking_id, reference, held, provider, ticket.vendor, request.adults, viewer, error_reason(error)) from None
+        failure = await _unrecorded(booking_id, reference, held, provider, ticket.vendor, request.adults, viewer, error_reason(error))
+        if books:
+            try:
+                await manual_release_alerts()
+            except Exception as alert_error:  # noqa: BLE001 - the expiry job sends it on its next pass
+                logger.error("Release-by-hand alert not sent", extra={"reference": reference, "error_type": error_reason(alert_error)})
+        raise failure from None
     if submits:
         expires_at = await _book_at_supplier(reference, held, provider, ticket, resolved.passengers, viewer, lead) or expires_at
     await notifications.booking_event("hold_created", reference=reference, passenger=lead, route=ticket.sector,
@@ -856,6 +966,16 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     view = await read(reference, viewer)
     view.saved_people = outcomes
     return view
+
+
+async def _save_booking_state(reference: str, viewer: BackOfficeUser, state: dict, action: str) -> None:
+    """The create-booking's outcome on our pending record. Never raises: a claim left 'submitting' still blocks a resend."""
+    try:
+        await run_in_threadpool(lambda: store.save_supplier_booking_state(reference, viewer.user_id, {**state, "at": _now().isoformat()},
+                                                                          action, pending=True))
+    except Exception as error:  # noqa: BLE001
+        logger.critical("Supplier booking outcome not recorded: check the supplier",
+                        extra={"reference": reference, "error_type": error_reason(error)})
 
 
 # ---------- the booking at the supplier (Skypass submit-booking) ----------
@@ -1003,6 +1123,10 @@ async def price_check(reference: str, viewer: BackOfficeUser) -> GroupPriceCheck
 
 async def release(reference: str, viewer: BackOfficeUser) -> GroupHoldView:
     booking, provider = await _open_hold(reference)
+    if booking.provider in MANUAL_RELEASE_SOURCES:
+        how = "Release the seats with the supplier by hand." if viewer.visibility.supplier_names else \
+            "Contact Travelian to release the seats." if isinstance(viewer, AgencyViewer) else "Ask an admin to release the seats."
+        raise GroupHoldError(409, f"This booking can't be cancelled from Travelian. {how}", "release_not_supported")
     if booking.provider in NO_RELEASE_SOURCES:
         raise GroupHoldError(409, "This provider has no release call. The hold ends by itself when its time runs out.", "release_not_supported")
     if booking.issuance_status not in ("not_issued", "requested"):

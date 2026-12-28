@@ -58,8 +58,9 @@ class Settings(BaseSettings):
     al_ayyan_password: SecretStr | None = None
     # FSD Ameer-e-Millat (Group Ticketing): token login (POST /api/login). OFF by default: until FSD_AMEER_E_MILLAT_ENABLED=true
     # the gateway behaves as if it did not exist. Staff-only (Testing) until a Super Admin switches it to Live.
-    # FSD_AMEER_E_MILLAT_BOOKING_ENABLED (also off) lets staff send the supplier's create-booking after payment is confirmed:
-    # the supplier has no hold and no cancel, so nothing is ever sent at seat-hold time. See docs/api/fsd-ameer-e-millat.md.
+    # FSD_AMEER_E_MILLAT_BOOKING_ENABLED (also off): a staff or agency seat hold sends the supplier's create-booking (a real
+    # booking; the supplier has no cancel call), and staff may send it after payment for a website request. See
+    # docs/api/fsd-ameer-e-millat.md.
     fsd_ameer_e_millat_enabled: bool = False
     fsd_ameer_e_millat_booking_enabled: bool = False
     fsd_ameer_e_millat_base_url: str | None = None

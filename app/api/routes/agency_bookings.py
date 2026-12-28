@@ -34,6 +34,7 @@ AGENCY_DETAIL_FIELDS = (
     "test", "fare_terms", "source", "sample", "sample_label", "booking_id", "pnr", "product", "customer_or_agency", "statuses", "amount",
     "deadline", "created_at", "updated_at", "fare", "customer", "passengers", "itinerary", "amount_paid", "amount_due",
     "sections_not_available", "final_pnr", "group_ticketing_status", "itinerary_available",
+    "manual_release_notice",
 )
 AgencyBookingDetail = create_model(
     "AgencyBookingDetail", **{name: (BookingDetail.model_fields[name].annotation, BookingDetail.model_fields[name]) for name in AGENCY_DETAIL_FIELDS},
@@ -95,6 +96,10 @@ async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(
         people = None
     detail = service.build_detail(booking, NONE, people, today=_now().date(), can_record_payments=False, can_issue_tickets=False)
     _name_customers([detail], [booking])
+    if booking.product == "group":
+        from app.services import group_holds
+
+        detail.manual_release_notice = await group_holds.manual_release_notice_for(booking.booking_id, viewer)
     return AgencyBookingDetail(**{name: getattr(detail, name) for name in AGENCY_DETAIL_FIELDS})
 
 

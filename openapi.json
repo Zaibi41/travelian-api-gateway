@@ -1449,6 +1449,18 @@
             "title": "Itinerary Available",
             "type": "boolean"
           },
+          "manual_release_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group bookings Travelian cannot cancel at the supplier: what to do. Never names the supplier.",
+            "title": "Manual Release Notice"
+          },
           "passengers": {
             "anyOf": [
               {
@@ -5269,6 +5281,18 @@
             "description": "The itinerary PDF / PNG can be downloaded. Group bookings: only once Ticketed.",
             "title": "Itinerary Available",
             "type": "boolean"
+          },
+          "manual_release_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group bookings Travelian cannot cancel at the supplier: what to do. Never names the supplier.",
+            "title": "Manual Release Notice"
           },
           "passengers": {
             "anyOf": [
@@ -14162,6 +14186,18 @@
             "title": "Itinerary Available",
             "type": "boolean"
           },
+          "manual_release_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when this booking ended but the seats could not be cancelled at the supplier: what to do. Never names the supplier.",
+            "title": "Manual Release Notice"
+          },
           "payment_status": {
             "enum": [
               "unpaid",
@@ -15132,6 +15168,18 @@
             ],
             "description": "Hand carry of the outbound leg in kg.",
             "title": "Hand Carry"
+          },
+          "hold_confirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when Hold seats makes a real booking that can't be cancelled from Travelian: show this and ask to confirm before holding.",
+            "title": "Hold Confirmation"
           },
           "hold_unavailable_reason": {
             "anyOf": [
