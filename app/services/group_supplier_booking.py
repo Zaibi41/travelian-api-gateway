@@ -1,7 +1,8 @@
 """FSD Ameer-e-Millat: the booking made at the supplier by staff, after payment is confirmed.
 
-The supplier has no hold and no cancel, so nothing is ever sent when a customer or agent picks a seat. The booking stays a
-request; once its money is recorded in full, staff send the supplier's create-booking (POST /api/create/booking) here, once.
+For a booking that was not sent at the seat hold (a website request). A staff or agency hold already sends create-booking
+(fsd_ameer_e_millat/holds.py), and such a booking is refused here ("already_sent"). Once the money is recorded in full, staff
+send the supplier's create-booking (POST /api/create/booking) here, once.
 Behind FSD_AMEER_E_MILLAT_BOOKING_ENABLED (default off). The supplier's answer is stored as it came; its `status` is not known
 to mean anything, so the booking is "sent", never "confirmed". A send is never repeated automatically: a timeout may have booked.
 """
@@ -23,8 +24,8 @@ from app.vendors.group_ticketing.fsd_ameer_e_millat import booking as client
 from app.vendors.group_ticketing.fsd_ameer_e_millat.inventory import NAME, FsdError, is_configured
 
 logger = logging.getLogger(__name__)
-#: HTTP answers that mean the supplier refused the request (nothing booked, so staff may try again after fixing it).
-REFUSED = {"upstream_http_400", "upstream_http_404", "upstream_http_409", "upstream_http_422"}
+#: Answers that mean the supplier refused the request (nothing booked, so staff may try again after fixing it).
+REFUSED = client.REFUSED
 #: Booking states a create-booking may be sent for (a request normally; the others never occur for this supplier today).
 SENDABLE = {"requested", "held", "confirmed", "paid_not_ticketed"}
 EXPLAIN = {"not_enough_seats": "The supplier shows fewer seats than this booking needs.",

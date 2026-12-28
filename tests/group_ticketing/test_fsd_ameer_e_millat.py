@@ -236,8 +236,8 @@ def test_the_supplier_name_is_only_for_viewers_with_supplier_access():
 
 # ---------- no hold: it is a request ----------
 
-def test_there_is_no_hold_provider_and_the_reason_names_it_only_for_supplier_viewers():
-    assert group_holds.provider_for("fsd_ameer_e_millat") is None and "fsd_ameer_e_millat" not in group_holds.NO_RELEASE_SOURCES
+def test_with_booking_off_there_is_no_hold_provider_and_the_reason_names_it_only_for_supplier_viewers():
+    assert group_holds.provider_for("fsd_ameer_e_millat") is None
     assert hold_unavailable_reason("fsd_ameer_e_millat", None, ALL) .startswith("FSD Ameer-e-Millat has no hold")
     assert "FSD" not in hold_unavailable_reason("fsd_ameer_e_millat", None, NONE)
 

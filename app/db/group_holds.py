@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -90,7 +90,7 @@ class GroupBooking:
         return self.release.get("status") in (RELEASE_PENDING, RELEASE_FAILED) and int(self.release.get("attempts") or 0) > 0
 
 
-def _load(connection, reference: str, lock: bool) -> GroupBooking:
+def _load(connection, reference: str, lock: bool, pending: bool = False) -> GroupBooking:
     row = connection.execute(
         text("SELECT id, reference, pnr, provider_id, booking_status, issuance_status, payment_status, hold_expires_at, currency,"
              " total_minor, supplier_cost_minor, supplier_ref, itinerary, supplier_response -> 'adults' AS adults,"
@@ -102,7 +102,7 @@ def _load(connection, reference: str, lock: bool) -> GroupBooking:
              " FROM bookings WHERE reference = :r AND product = 'group'" + (" FOR UPDATE" if lock else "")),
         {"r": reference},
     ).mappings().one_or_none()
-    if row is None or row["booking_status"] in ("hold_pending", "hold_failed"):
+    if row is None or (not pending and row["booking_status"] in ("hold_pending", "hold_failed")):
         raise GroupHoldRefused(404, "Group booking not found.", "not_found")
     paid = (test_ledger.paid_minor(connection, row["id"]) if row["provider_id"] == TEST_PROVIDER  # travelian#432: a test booking's money
             else connection.scalar(text("SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments WHERE booking_id = :b"), {"b": row["id"]}))
@@ -298,13 +298,50 @@ def save_supplier_booking(reference: str, actor: str | None, *, supplier_ref: st
 SENT_STATES = ("submitting", "sent", "unknown")
 
 
-def claim_supplier_booking(reference: str, actor: str | None, now: datetime) -> GroupBooking:
+#: A 'submitting' claim younger than this is a send still running (the supplier call times out far sooner).
+SENDING_FOR = timedelta(minutes=5)
+
+
+def _refuse_repeat(connection, booking: GroupBooking, documents: list[str], agency_id: str | None, may_retry: bool, now: datetime) -> None:
+    """Another booking of the same supplier group with one of these passports may already be booked there. A send still
+    running refuses everyone; an earlier one (sent, or unknown) refuses those who can't check with the supplier. An agency
+    is only matched against its own bookings, so it learns nothing about another's."""
+    group_id = (booking.source or {}).get("supplier_group_id")
+    if not group_id:
+        return
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"supplier_booking:{booking.provider}:{group_id}"})
+    rows = connection.execute(text(
+        "SELECT DISTINCT b.supplier_response -> 'supplier_booking' ->> 'state' AS state, b.supplier_response -> 'supplier_booking' ->> 'at' AS at"
+        " FROM bookings b JOIN booking_travelers t ON t.booking_id = b.id"
+        " WHERE b.product = 'group' AND b.provider_id = :p AND b.id <> :b AND b.supplier_response -> 'source' ->> 'supplier_group_id' = :g"
+        " AND upper(t.document_number) = ANY(:docs) AND b.supplier_response -> 'supplier_booking' ->> 'state' = ANY(:states)"
+        " AND (CAST(:agency AS text) IS NULL OR b.created_by_user_id IN"
+        " (SELECT x.user_id FROM agency_cognito_assignments x WHERE x.agency_id = :agency))"),
+        {"p": booking.provider, "b": booking.id, "g": str(group_id), "docs": [d.upper() for d in documents], "states": list(SENT_STATES),
+         "agency": agency_id}).mappings().all()
+    for row in rows:
+        try:
+            running = row["state"] == "submitting" and now - datetime.fromisoformat(str(row["at"])) < SENDING_FOR
+        except (TypeError, ValueError):
+            running = False
+        if running:
+            raise GroupHoldRefused(409, "A booking for these travelers on this fare is being made right now. Nothing was sent again.", "already_sent")
+        if not may_retry:
+            raise GroupHoldRefused(409, "An earlier booking for these travelers on this fare may already be with the supplier. Nothing was "
+                                        "sent. Contact Travelian before trying again.", "already_sent")
+
+
+def claim_supplier_booking(reference: str, actor: str | None, now: datetime, *, pending: bool = False, documents: list[str] | None = None,
+                           agency_id: str | None = None, may_retry: bool = True) -> GroupBooking:
     """FSD Ameer-e-Millat create-booking: marks the booking 'submitting' before anything is sent, so a second click or a retry
-    after a timeout is refused (GroupHoldRefused 409). Returns the booking as it was."""
+    after a timeout is refused (GroupHoldRefused 409). At the seat hold the record is still pending, and `documents` also
+    refuses a second booking of the same travelers (_refuse_repeat). Returns the booking as it was."""
     with agencies.application_engine().begin() as connection:
-        booking = _load(connection, reference, lock=True)
+        booking = _load(connection, reference, lock=True, pending=pending)
         if booking.supplier_booking.get("state") in SENT_STATES:
             raise GroupHoldRefused(409, "This booking was already sent to the supplier. Check the supplier before sending it again.", "already_sent")
+        if documents:
+            _refuse_repeat(connection, booking, documents, agency_id, may_retry, now)
         connection.execute(
             text("UPDATE bookings SET supplier_response = COALESCE(supplier_response, '{}'::jsonb)"
                  " || jsonb_build_object('supplier_booking', CAST(:s AS jsonb)), updated_at = now(), revision = revision + 1 WHERE id = :b"),
@@ -313,15 +350,38 @@ def claim_supplier_booking(reference: str, actor: str | None, now: datetime) -> 
         return booking
 
 
-def save_supplier_booking_state(reference: str, actor: str | None, state: dict[str, Any], action: str) -> None:
+def save_supplier_booking_state(reference: str, actor: str | None, state: dict[str, Any], action: str, *, pending: bool = False) -> None:
     """The outcome of the create-booking, as the supplier answered it (state 'sent', 'unknown' or 'not_sent')."""
     with agencies.application_engine().begin() as connection:
-        booking = _load(connection, reference, lock=True)
+        booking = _load(connection, reference, lock=True, pending=pending)
         connection.execute(
             text("UPDATE bookings SET supplier_response = COALESCE(supplier_response, '{}'::jsonb)"
                  " || jsonb_build_object('supplier_booking', CAST(:s AS jsonb)), updated_at = now(), revision = revision + 1 WHERE id = :b"),
             {"s": json.dumps(state, default=str), "b": booking.id})
         _event(connection, booking.id, actor, action, {"supplier_answer": state.get("answer_status")} if state.get("answer_status") else {})
+
+
+#: A booking of a source that can't be released through Travelian and that ended without a ticket: staff release it by hand.
+ENDED_UNRELEASED = ("expired", "cancelled", "paid_not_ticketed", "hold_unrecorded")
+
+
+def manual_releases_due(providers: list[str]) -> list[GroupBooking]:
+    """Ended bookings that were (or may have been) booked at the supplier and whose staff alert hasn't gone out."""
+    with agencies.application_engine().begin() as connection:
+        references = connection.execute(
+            text("SELECT reference FROM bookings WHERE product = 'group' AND provider_id = ANY(:p) AND booking_status = ANY(:s)"
+                 " AND supplier_response -> 'supplier_booking' ->> 'state' = ANY(:states)"
+                 " AND supplier_response -> 'supplier_booking' ->> 'release_alerted_at' IS NULL ORDER BY updated_at"),
+            {"p": providers, "s": list(ENDED_UNRELEASED), "states": list(SENT_STATES)}).scalars().all()
+        return [_load(connection, reference, lock=False) for reference in references]
+
+
+def mark_release_alerted(reference: str, now: datetime) -> None:
+    with agencies.application_engine().begin() as connection:
+        connection.execute(
+            text("UPDATE bookings SET supplier_response = jsonb_set(supplier_response, '{supplier_booking,release_alerted_at}', to_jsonb(CAST(:t AS text))),"
+                 " updated_at = now(), revision = revision + 1 WHERE reference = :r AND supplier_response -> 'supplier_booking' IS NOT NULL"),
+            {"r": reference, "t": now.isoformat()})
 
 
 def accept_cost(reference: str, actor: str, expected_cost_minor: int | None, supplier_cost_minor: int) -> GroupBooking:

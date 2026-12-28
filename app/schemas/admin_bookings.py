@@ -536,6 +536,8 @@ class BookingDetail(BaseModel):
         None, description="Group bookings after full payment: Paid – awaiting final PNR, Final PNR received, Ticketed.")
     can_edit_group_tickets: bool = Field(False, description="Group bookings: this viewer may record the final PNR and ticket numbers on the Tickets tab "
                                                             "(issue tickets permission, paid in full; the endpoint still checks).")
+    manual_release_notice: str | None = Field(None, description="Group bookings Travelian cannot cancel at the supplier: what to do. Never "
+                                                               "names the supplier.")
     customer_email_problems: list[CustomerEmailProblem] | None = Field(None, description="Customer emails not sent: staff contact the customer.")
     supplier_booking: SupplierBookingView | None = Field(None, description="SooperFare bookings, supplier-names permission only.")
     hotel_stay: HotelStayView | None = Field(None, description="Hotel bookings: the stay, its guests and its state at the hotel supplier.")

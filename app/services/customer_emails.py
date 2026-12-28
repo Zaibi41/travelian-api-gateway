@@ -100,7 +100,7 @@ def _facts(reference: str) -> dict[str, Any] | None:
             " (COALESCE(b.supplier_response ->> 'sandbox', 'false') = 'true' OR (b.product = 'hotel' AND COALESCE(b.is_test, false))) AS sandbox,"
             " (SELECT COALESCE(SUM(p.amount_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id) AS paid_minor,"
             " (SELECT COALESCE(SUM(p.card_fee_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id)::bigint AS card_fee_minor,"
-            " c.first_name AS c_first, c.last_name AS c_last, c.email AS c_email"
+            " c.first_name AS c_first, c.last_name AS c_last, c.email AS c_email, b.provider_id"
             " FROM bookings b LEFT JOIN booking_customers c ON c.booking_id = b.id WHERE b.reference = :r"), {"r": reference}).mappings().one_or_none()
         if row is None:
             return None
@@ -305,6 +305,8 @@ def deliver(reference: str, kind: str, *, method: str = "card", resend_by: str |
             return False, "test booking: never emailed to a customer"
         if not resend_by and _already_sent(facts["id"], kind):
             return False, "already sent"
+        if kind == "hold_expired" and facts.get("provider_id") == "fsd_ameer_e_millat":
+            return False, "not needed"  # it says the seats are released, and this supplier's are not (released by hand)
         if kind == "hold_expired" and (facts.get("paid_minor") or not _already_sent(facts["id"], HOLD_KINDS)):
             # Only an unpaid hold the customer was emailed about (a paid one follows the paid-not-ticketed path).
             return False, "not needed"
