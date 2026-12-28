@@ -2,6 +2,7 @@
 
 import base64
 import io
+import time
 import zipfile
 from datetime import date
 
@@ -55,16 +56,16 @@ def test_xlsx_text_numbers_and_date_cells():
     assert header == ["Date", "", "Amount"] and rows == [[], ["02/12/2026", "", "100.5"]]
 
 
-def _book(rows: str, extra: str = "") -> bytes:
+def _book(rows: str, extra: str = "", shared: str = "Date", styles: str = "", method: int = zipfile.ZIP_DEFLATED) -> bytes:
     ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(out, "w", method) as z:
         z.writestr("xl/workbook.xml", f'<workbook {ns} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
                                       '<sheets><sheet name="S" sheetId="1" r:id="r1"/></sheets></workbook>')
         z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="x"><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>'
                    .replace(' xmlns="x"', ""))
-        z.writestr("xl/styles.xml", f'<styleSheet {ns}><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>')
-        z.writestr("xl/sharedStrings.xml", f"<sst {ns}><si><t>Date</t></si></sst>")
+        z.writestr("xl/styles.xml", f'<styleSheet {ns}>{styles}<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>')
+        z.writestr("xl/sharedStrings.xml", f"<sst {ns}><si><t>{shared}</t></si></sst>")
         z.writestr("xl/worksheets/sheet1.xml", f"{extra}<worksheet {ns}><sheetData>{rows}</sheetData></worksheet>")
     return out.getvalue()
 
@@ -82,6 +83,76 @@ def _book(rows: str, extra: str = "") -> bytes:
 def test_limits_and_unreadable_files_are_refused(content):
     with pytest.raises(StatementError):
         statement_table.read(content)
+
+
+def _understated(content: bytes, name: str) -> bytes:
+    """The same zip with one part's declared unpacked size set to 1."""
+    data = bytearray(content)
+    for signature, offset, name_at in ((b"PK\x03\x04", 22, 30), (b"PK\x01\x02", 24, 46)):
+        start = 0
+        while (start := data.find(signature, start)) >= 0:
+            if data[start + name_at:start + name_at + len(name)] == name.encode():
+                data[start + offset:start + offset + 4] = (1).to_bytes(4, "little")
+            start += 4
+    return bytes(data)
+
+
+def test_the_unpacked_size_is_counted_not_believed(monkeypatch):
+    monkeypatch.setattr(statement_table, "MAX_UNPACKED", 200_000)
+    big = _book("", shared="x" * 1_000_000)
+    for content in (big, _understated(big, "xl/sharedStrings.xml")):
+        assert len(content) < 10_000
+        with pytest.raises(StatementError):
+            statement_table.read(content)
+    with pytest.raises(StatementError):  # each part fits, together they don't
+        statement_table.read(_book("<row>" + " " * 120_000 + "</row>", shared="x" * 120_000))
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_only_stored_and_deflated_zips(method):
+    with pytest.raises(StatementError):
+        statement_table.read(_book('<row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>1</v></c></row>', method=method))
+
+
+@pytest.mark.parametrize("styles", [
+    '<numFmts><numFmt numFmtId="164" formatCode="' + "[" * 100_000 + '"/></numFmts>',
+    "<numFmts>" + '<numFmt numFmtId="164" formatCode="0"/>' * 501 + "</numFmts>",
+])
+def test_number_formats_are_limited(styles):
+    with pytest.raises(StatementError):
+        statement_table.read(_book('<row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>1</v></c></row>', styles=styles))
+
+
+def test_brackets_in_a_format_code_are_searched_in_linear_time():
+    started = time.perf_counter()
+    for _ in range(statement_table.MAX_NUMBER_FORMATS):
+        statement_table._LITERALS.sub("", "[" * statement_table.MAX_FORMAT_CODE)
+    assert time.perf_counter() - started < 2
+
+
+def test_one_long_shared_string_cannot_be_multiplied():
+    cells = "".join(f'<row r="{n}"><c r="A{n}" t="s"><v>0</v></c></row>' for n in range(1, 1_001))
+    with pytest.raises(StatementError, match="too much text"):
+        statement_table.read(_book(cells, shared="x" * 30_000))
+    with pytest.raises(StatementError, match="too much text"):
+        statement_table.read(_book(cells, shared="x" * (statement_table.MAX_CELL + 1)))
+
+
+def test_a_utf16_part_cannot_hide_a_doctype():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("xl/workbook.xml", '<!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>'.encode("utf-16"))
+    with pytest.raises(StatementError):
+        statement_table.read(out.getvalue())
+
+
+def test_preview_cuts_long_cells(monkeypatch):
+    content = base64.b64encode(b"Txn,Amount\n" + b"x" * 5_000 + b",1\n").decode()
+    try:
+        preview = _client(monkeypatch, "staff", {fv.FINANCE}).post(f"{URL}/preview", json={"content_base64": content}).json()
+        assert len(preview["sample"][0][0]) == 200
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_endpoint_compares_and_stores_nothing(monkeypatch):

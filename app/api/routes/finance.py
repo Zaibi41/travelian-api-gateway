@@ -787,7 +787,8 @@ async def preview_alfalah(body: AlfalahFileRequest, viewer: Annotated[BackOffice
     except statement_csv.StatementError as error:
         return _recon_error(error)
     filled = [row for row in rows if any(row)]
-    return StatementPreview(columns=header, sample=filled[:5], rows=len(filled), date_formats=list(statement_csv.DATE_FORMATS))
+    sample = [[cell[:200] for cell in row[:len(header)]] for row in filled[:5]]
+    return StatementPreview(columns=header, sample=sample, rows=len(filled), date_formats=list(statement_csv.DATE_FORMATS))
 
 
 def _match_alfalah(body: AlfalahMatchRequest) -> AlfalahMatchResult:
