@@ -19,6 +19,7 @@ from app.core.authentication import AuthenticatedUser, require_authenticated_use
 from app.core.field_visibility import FINANCE, BackOfficeUser, _back_office_user, require_finance
 from app.core.test_provider import is_test_reference
 from app.db import test_ledger
+from app.db.reconciliation import SUPPLIER_KINDS
 from app.db import finance as store, servicing
 from app.schemas.booking_common import BookingMoney
 from app.schemas.finance import (
@@ -200,7 +201,8 @@ def _charge_payer(booking_id: str) -> ChargePayerView | None:
 
 def hide_cost(view: AuditEntryView) -> None:
     """Take supplier cost, balances and margin out of an entry, for a viewer without the cost and margin permission."""
-    if hides_cost(view.entity_type, view.entity_id):
+    supplier_mismatch = view.entity_type == "recon_mismatch" and (view.before or {}).get("kind") in SUPPLIER_KINDS
+    if supplier_mismatch or hides_cost(view.entity_type, view.entity_id):
         view.before = view.after = view.reason = None
         return
     keys = _cost_keys(view.entity_type, view.action)

@@ -211,3 +211,23 @@ def test_ticket_sale_history_leaves_out_charges_without_finance_and_cost(monkeyp
     assert response.status_code == 200
     assert ("Airline penalty note" in response.text) is sees
     assert len(response.json()["history"]) == (2 if sees else 1)
+
+
+@pytest.mark.parametrize("kind", sorted(["ticket_without_charge", "charge_differs_from_cost", "supplier_line_not_found",
+                                         "supplier_statement_differs", "bank_line_not_found"]))
+def test_audit_log_hides_supplier_mismatches_without_cost_grant(monkeypatch, kind):
+    """The same kinds the reconciliation screen keeps from viewers without cost and margin."""
+    from app.db import finance
+    from app.db.reconciliation import SUPPLIER_KINDS
+
+    entry = _audit_entry("mismatch_resolved", "recon_mismatch", {"status": "open", "kind": kind}, {"status": "resolved"},
+                         reason="Supplier charged 45770")
+    monkeypatch.setattr(finance, "list_audit", lambda **kw: ([entry], 1))
+    monkeypatch.setattr(finance, "audit_names", lambda entries: {})
+    monkeypatch.setattr(finance, "audit_people", lambda: [])
+    hidden = kind in SUPPLIER_KINDS
+    seen = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()["entries"][0]
+    assert (seen["reason"] is None, seen["before"] is None, seen["after"] is None) == (hidden, hidden, hidden)
+    app.dependency_overrides.clear()
+    full = _client(monkeypatch, "staff", {fv.FINANCE, fv.SEE_COST_AND_MARGIN}).get("/v1/admin/finance/audit-log").json()["entries"][0]
+    assert full["reason"] == "Supplier charged 45770" and full["before"]["kind"] == kind
