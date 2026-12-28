@@ -146,6 +146,9 @@ def test_manual_quotation_columns_leave_search_rows_as_they_were(database):
     row = connection.execute(sa.text("SELECT source, product, price_lines, package, refund_note, notes FROM quotations WHERE id = :id"),
                              {"id": quotation.id}).one()
     assert tuple(row) == ("search", None, None, None, None, None)
+    added = connection.execute(sa.text("SELECT extra_lines, discount_minor, received_minor, show_balance, customer_phone, customer_email,"
+                                       " show_contact FROM quotations WHERE id = :id"), {"id": quotation.id}).one()
+    assert tuple(added) == (None, 0, 0, False, None, None, False)
 
     def change(assignment):
         with connection.begin_nested():
@@ -155,7 +158,7 @@ def test_manual_quotation_columns_leave_search_rows_as_they_were(database):
     change("source = 'manual', product = 'flight'")
     change("source = 'group', product = NULL")
     for refused in ("source = 'other'", "product = 'hotel'", "source = 'manual', product = NULL", "notes = repeat('x', 301)",
-                    "refund_note = repeat('x', 121)"):
+                    "refund_note = repeat('x', 121)", "discount_minor = -1", "received_minor = -1"):
         with pytest.raises(sa.exc.DBAPIError):
             change(refused)
 
@@ -165,7 +168,7 @@ def test_migration_0079_marks_existing_group_quotations(database):
     search = make()
     group = store.insert(agency_id=None, user_id="u1", customer_name=None, search_request={**REQUEST, "product": "group"}, itinerary=FLIGHTS,
                          currency="PKR", fare_minor=100, markup_minor=0, valid_until=NOW + timedelta(hours=1))
-    command.downgrade(config, "0075_customer_board")
+    command.downgrade(config, "0081_booking_customer_links")
     command.upgrade(config, "head")
     sources = dict(connection.execute(sa.text("SELECT id, source FROM quotations WHERE id IN (:a, :b)"), {"a": search.id, "b": group.id}).all())
     assert sources == {search.id: "search", group.id: "group"}
