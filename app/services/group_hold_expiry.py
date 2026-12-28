@@ -11,7 +11,8 @@ Every GROUP_HOLD_JOB_INTERVAL_SECONDS:
    failed attempt stands, Admin and Super Admin see "Supplier release failed, release manually".
 Release (Skypass: release-seats, or cancel-booking for a booking on hold) is the only supplier call this job makes;
 sources without a release call (Dhillu & Sahi) get none:
-the supplier cancels their holds by itself. Nothing here depends on a supplier expiry.
+the supplier cancels their holds by itself (FSD Ameer-e-Millat does not: staff are alerted to release by hand). Nothing here
+depends on a supplier expiry.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.db import flight_expiry
 from app.db import group_holds as store
-from app.services.group_holds import NO_RELEASE_SOURCES, HeldRef, paid_not_ticketed_alert, provider_for
+from app.services.group_holds import NO_RELEASE_SOURCES, HeldRef, manual_release_alerts, paid_not_ticketed_alert, provider_for
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,10 @@ async def run_once(now: datetime | None = None) -> dict[str, list[str]]:
     outcome["paid_not_ticketed"] = [booking.reference for booking in part_paid]
     for booking in part_paid:
         await paid_not_ticketed_alert(booking, "The group hold time passed")
+    try:  # ended bookings the supplier still holds (no release call): staff release them by hand
+        await manual_release_alerts()
+    except Exception as error:  # noqa: BLE001 - tried again next pass; releases below still run
+        logger.warning("Release-by-hand alerts not sent", extra={"error_type": type(error).__name__})
     due = await run_in_threadpool(store.releases_due, settings.group_hold_release_attempts)
     for booking in due:
         provider = provider_for(booking.provider)

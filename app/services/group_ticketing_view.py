@@ -97,6 +97,8 @@ class GroupTicketView(BaseModel):
     needs_passport_issue_date: bool | None = Field(None, description="Sent (true) when a hold on this fare needs every traveler's passport issue date.")
     can_hold: bool = Field(False, description="Whether Hold seats can be used on this fare: its source holds seats and it has a price.")
     hold_unavailable_reason: str | None = Field(None, description="Why Hold seats is off for this fare, when it is.")
+    hold_confirmation: str | None = Field(None, description="Set when Hold seats makes a real booking that can't be cancelled from Travelian: "
+                                                            "show this and ask to confirm before holding.")
     supplier: str | None = Field(None, description="Only with the supplier names permission.")
     pnr: str | None = Field(None, description="Supplier PNR. Only with the supplier names permission.")
     group_source: GroupSource | None = Field(None, description="Provider, supplier PNR, group and ticket IDs. Only with the supplier names permission.")
@@ -287,6 +289,7 @@ def ticket_view(ticket: GroupTicket, visibility: FieldVisibility, channel: str =
         _party_price(view, party)
     view.hold_unavailable_reason = hold_unavailable_reason(ticket.vendor, view.selling_price, visibility)
     view.can_hold = view.hold_unavailable_reason is None
+    view.hold_confirmation = hold_confirmation(ticket.vendor, visibility) if view.can_hold else None
     view.needs_passport_issue_date = True if ticket.vendor in NEEDS_PASSPORT_ISSUE_DATE else None
     if visibility.supplier_names:
         view.supplier, view.pnr = ticket.vendor, ticket.pnr
@@ -323,6 +326,16 @@ NO_HOLD_API = {"dhillu_sahi": "Dhillu & Sahi has no hold API", "al_haider": "Hol
 #: Suppliers whose hold refuses a passport without its issue date.
 NEEDS_PASSPORT_ISSUE_DATE = {"al_ayyan"}
 NO_PRICE = "The provider sent no price for this fare"
+
+
+def hold_confirmation(vendor: str, visibility: FieldVisibility) -> str | None:
+    """The wording to confirm before a hold that books at the supplier. Names it only for supplier-name viewers."""
+    from app.services.group_holds import provider_for  # late import: group_holds imports this module
+
+    if not getattr(provider_for(vendor), "books_on_hold", False):
+        return None
+    name = "FSD Ameer-e-Millat" if visibility.supplier_names and vendor == "fsd_ameer_e_millat" else "the supplier"
+    return f"Holding these seats creates a real booking at {name}. It cannot be cancelled from Travelian."
 
 
 def hold_unavailable_reason(vendor: str, price: GroupMoney | None, visibility: FieldVisibility | None = None) -> str | None:

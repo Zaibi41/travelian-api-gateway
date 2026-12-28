@@ -27,6 +27,7 @@ from app.core.field_visibility import ISSUE_TICKETS, RECORD_PAYMENTS, BackOffice
 from app.db import booking_corrections, booking_notes, booking_payments, booking_people, booking_pricing
 from app.db import issuance as issuance_store
 from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
+from app.services import group_holds
 from app.services import issuance as issuance_service
 from app.vendors.flights.southair import normalize as southair_normalize
 from app.vendors.flights.southair.client import SouthairError, configured_client
@@ -104,6 +105,8 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
     detail = service.build_detail(booking, viewer.visibility, people, today=_now().date(), can_record_payments=viewer.can(RECORD_PAYMENTS),
                                   can_issue_tickets=viewer.can(ISSUE_TICKETS))
     detail.can_correct = viewer.role == "super_admin"
+    if booking.product == "group":
+        detail.manual_release_notice = await group_holds.manual_release_notice_for(booking.booking_id, viewer)
     try:
         supplier_view = travelian_test.view if is_test_reference(booking.booking_id) else sooperfare_bookings.view
         supplier = await run_in_threadpool(supplier_view, booking.booking_id, viewer.visibility.supplier_names)

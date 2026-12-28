@@ -162,6 +162,8 @@ class GroupHoldView(BaseModel):
     hold_time_note: str | None = Field(None, description="Under the countdown: 'Hold time estimated (45 min default)' or 'Hold time from "
                                                         "supplier'. Only with the supplier names permission.")
     supplier_notice: str | None = Field(None, description="What happens to the seats at the supplier, e.g. 'Cancelled at the supplier'. Only with the supplier names permission.")
+    manual_release_notice: str | None = Field(None, description="Set when this booking ended but the seats could not be cancelled at the "
+                                                               "supplier: what to do. Never names the supplier.")
     fare_terms: FareTermsView | None = Field(None, description="The non-refundable, non-changeable acknowledgement stored at the hold.")
     saved_people: list[SaveOutcomeView] | None = Field(None, description="Only in the hold answer: what happened to the saved customer and travelers.")
     final_pnr: str | None = Field(None, description="The airline's final PNR for this booking, recorded by staff after payment.")
