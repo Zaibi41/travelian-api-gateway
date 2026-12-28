@@ -291,7 +291,7 @@ def _document(buffer, doc: base.Itinerary, size, side: float, top: float, bottom
                              title=f"{name} {doc.reference}".strip(), author=name, subject="Booking itinerary", creator=name)
 
 
-def render(doc: base.Itinerary, now: datetime) -> bytes:
+def render(doc: base.Itinerary, now: datetime, story=_story) -> bytes:
     """The A4 PDF, the footer pinned to the bottom of every page with 'Page 1 of N'."""
     page_w, _ = A4
     width = page_w - 2 * A4_SIDE - 12  # the frame's own 6pt padding on each side
@@ -324,16 +324,16 @@ def render(doc: base.Itinerary, now: datetime) -> bytes:
             super().save()
 
     buffer = io.BytesIO()
-    _document(buffer, doc, A4, A4_SIDE, A4_TOP, A4_TOP + footer_h + 20).build(_story(doc, now, width), canvasmaker=Numbered)
+    _document(buffer, doc, A4, A4_SIDE, A4_TOP, A4_TOP + footer_h + 20).build(story(doc, now, width), canvasmaker=Numbered)
     return buffer.getvalue()
 
 
-def render_png(doc: base.Itinerary, now: datetime) -> bytes:
+def render_png(doc: base.Itinerary, now: datetime, story=_story) -> bytes:
     """The same design as one image on a narrow page, as tall as its content, so it reads on a phone."""
     width = PHONE_WIDTH - 2 * PHONE_SIDE - 12
 
-    def story() -> list:
-        return _story(doc, now, width) + [Spacer(1, 15), HRFlowable(width="100%", thickness=0.8, color=BORDER, spaceAfter=8),
+    def page() -> list:
+        return story(doc, now, width) + [Spacer(1, 15), HRFlowable(width="100%", thickness=0.8, color=BORDER, spaceAfter=8),
                                           _p(_footer_line(doc), size=9, color=MUTED, leading=12)]
 
     def height_of(flowable) -> float:
@@ -341,7 +341,7 @@ def render_png(doc: base.Itinerary, now: datetime) -> bytes:
             return sum(height_of(part) for part in flowable._content)
         return flowable.wrap(width, 100_000)[1] + flowable.getSpaceBefore() + flowable.getSpaceAfter()
 
-    height = sum(height_of(flowable) for flowable in story()) + 2 * PHONE_SIDE + 14
+    height = sum(height_of(flowable) for flowable in page()) + 2 * PHONE_SIDE + 14
     buffer = io.BytesIO()
-    _document(buffer, doc, (PHONE_WIDTH, height), PHONE_SIDE, PHONE_SIDE, PHONE_SIDE).build(story())
+    _document(buffer, doc, (PHONE_WIDTH, height), PHONE_SIDE, PHONE_SIDE, PHONE_SIDE).build(page())
     return base.to_png(buffer.getvalue(), dpi=round(PNG_PIXELS * 72 / PHONE_WIDTH))

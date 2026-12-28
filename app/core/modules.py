@@ -45,6 +45,7 @@ PATH_MODULES: dict[str, str] = {
     "/live-ticketing": "bookings",
     "/group-ticketing": "bookings",
     "/hotels": "bookings",
+    "/agent-tools/pnr": "bookings",
     "/quotations": "bookings",  # not /public/quotations: the customer's shared link works without sign-in
     "/admin/customers": "customers",
     "/admin/travelers": "customers",
@@ -77,7 +78,7 @@ def module_for_path(path: str) -> str | None:
 
 
 #: POSTs that only read (searches and price checks): they need "view", like a GET.
-READ_ONLY_POST_SUFFIXES = ("/search", "/calendar", "/check-availability", "/flight-quotes")
+READ_ONLY_POST_SUFFIXES = ("/search", "/calendar", "/check-availability", "/flight-quotes", "/pnr/convert", "/pnr/itinerary")
 
 
 def required_level(method: str, path: str = "") -> str:
