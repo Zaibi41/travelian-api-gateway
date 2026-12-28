@@ -45,9 +45,9 @@ class Wallet:
     last_deposit_at: datetime | None
     low_minor: int | None
 
-    @property
-    def low(self) -> bool | None:
-        return None if self.low_minor is None else self.balance_minor < self.low_minor
+    def is_low(self, held_minor: int) -> bool | None:
+        """Low on what can still be spent: the balance less what is set aside for held bookings (travelian#497)."""
+        return None if self.low_minor is None else self.balance_minor - held_minor < self.low_minor
 
 
 _WALLETS = """
