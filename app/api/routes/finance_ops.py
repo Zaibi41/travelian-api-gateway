@@ -431,6 +431,7 @@ HISTORY_LABELS = {
     "ticket_sale_corrected": "Edited", "ticket_sale_reversed": "Reversed", "ticket_sale_correction_recorded": "Saved as a correction",
     "ticket_sale_voided": "Voided", "ticket_sale_deleted": "Voided", "ticket_sale_charge_recorded": "Airline charge recorded",
     "ticket_sale_charge_supplier_paid": "Airline charge paid to supplier",
+    "ticket_sale_fee_payment_recorded": "Fee payment received",
 }
 
 
@@ -467,6 +468,7 @@ class SaleServicing(BaseModel):
     charges: list[SaleChargeView]
     charge_payer: ChargePayerView
     can_record: bool = Field(description="A confirmed, ticketed entry.")
+    can_correct: bool = Field(False, description="Voided, with fees: only a minus amount can be recorded.")
     paid_by_bank: bool = Field(False, description="A new charge is transferred to the supplier's bank, not taken from a balance.")
     owed_to_supplier: BookingMoney | None = Field(None, description="Charges still to be transferred to the supplier.")
 
@@ -522,6 +524,8 @@ class SaleDetail(BaseModel):
     can_void: bool = False
     servicing_charged: BookingMoney | None = Field(None, description="travelian#495: charges the customer owes, included in due.")
     servicing: SaleServicing | None = Field(None, description="Finance with the cost and margin permission only.")
+    fee_received: BookingMoney | None = Field(None, description="Voided entry: paid by the customer against its fees.")
+    can_record_fee_payment: bool = Field(False, description="Finance, voided entry whose customer still owes a fee.")
 
 
 @router.get("/ticket-sales/entry/{number}", response_model=SaleDetail, response_model_exclude_none=True, responses={404: {}})
@@ -555,6 +559,8 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
         can_void=full and s.state in ("confirmed", "pending", "rejected"),
         servicing_charged=money(s.customer_charges_minor) if s.customer_charges_minor else None,
         servicing=await _sale_servicing(viewer, s.id),
+        fee_received=money(s.fee_received_minor) if s.fee_received_minor else None,
+        can_record_fee_payment=_is_finance(viewer) and s.state == "deleted" and s.due_minor > 0 and s.customer_charges_minor > 0,
     )
 
 
@@ -573,7 +579,7 @@ async def _sale_servicing(viewer: BackOfficeUser, sale_id: str) -> SaleServicing
                                 charged_to=c.payer if c.passed_on_minor else None, charged_to_name=c.agency_name if c.passed_on_minor else None,
                                 reason=c.reason, supplier_reference=c.supplier_reference, recorded_at=c.recorded_at) for c in info.charges],
         charge_payer=ChargePayerView(payer=info.payer.kind, name=info.payer.name, note=info.note, correction_note=info.correction_note),
-        can_record=info.can_record, paid_by_bank=info.bank_supplier_name is not None,
+        can_record=info.can_record, can_correct=info.can_correct, paid_by_bank=info.bank_supplier_name is not None,
         owed_to_supplier=money(info.owed_minor) if info.owed_minor else None)
 
 
@@ -589,6 +595,20 @@ async def add_sale_charge(viewer: Annotated[BackOfficeUser, Depends(require_fina
                 reason=body.reason, supplier_reference=body.supplier_reference, paid_account_id=body.paid_account_id,
                 paid_reference=body.paid_reference)
     return await _sale_servicing(viewer, sale_id)  # type: ignore[return-value]
+
+
+class FeePaymentRequest(BaseModel):
+    amount_minor: int = Field(gt=0, le=100_000_000_000)
+    account_id: str = Field(min_length=1, max_length=36, description="The account the money was received into.")
+    reference: str | None = Field(None, max_length=120)
+
+
+@router.post("/ticket-sales/{sale_id}/fee-payments", status_code=204, responses={404: {}, 409: {}, 422: {}, 503: {}})
+async def record_fee_payment(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: FeePaymentRequest,
+                             sale_id: str = PathParam(max_length=36)) -> None:
+    """travelian#495: the customer's payment of the fees on a voided entry. The entry is not changed. Audited."""
+    await _call(servicing.record_fee_payment, actor(viewer), sale_id, amount_minor=body.amount_minor, account_id=body.account_id,
+                reference=body.reference)
 
 
 class RejectRequest(BaseModel):
