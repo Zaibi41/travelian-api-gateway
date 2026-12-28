@@ -267,6 +267,20 @@ def import_supplier(provider_id: str, file_name: str, content: bytes, column_map
     return ImportResult(import_id, len(lines), matched, 0, unmatched, added, 0)
 
 
+# ---------------------------------------------------------------------------------------------------- Bank Alfalah
+def alfalah_payments() -> list[dict]:
+    """Every recorded Bank Alfalah payment with the ids the bank knows it by (travelian#498). Reads only."""
+    with agencies.application_engine().begin() as connection:
+        return [dict(r) for r in connection.execute(text(
+            "SELECT p.id, p.reference, a.basket_id AS order_id, a.transaction_id, (p.amount_minor + p.card_fee_minor)::bigint AS charged_minor,"
+            " (p.received_at AT TIME ZONE 'Asia/Karachi')::date AS day, COALESCE(a.test_money, false) AS test_money, b.reference AS booking_reference"
+            " FROM booking_payments p JOIN bookings b ON b.id = p.booking_id"
+            " LEFT JOIN LATERAL (SELECT x.basket_id, x.transaction_id, x.test_money FROM payfast_attempts x WHERE x.booking_id = p.booking_id"
+            "   AND x.provider = 'alfalah' AND x.status = 'paid' AND lower(left(COALESCE(x.transaction_id, x.basket_id), 64)) = lower(p.reference)"
+            "   ORDER BY x.created_at LIMIT 1) a ON true"
+            " WHERE p.method = 'alfalah' ORDER BY p.received_at, p.id")).mappings().all()]
+
+
 # ---------------------------------------------------------------------------------------------------- lists
 def list_imports(kind: str | None = None) -> list[dict]:
     with agencies.application_engine().begin() as connection:

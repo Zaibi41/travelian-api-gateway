@@ -327,6 +327,8 @@ class Sale:
     #: travelian#495: reissue, void and penalty charges added to what the customer owes, and those Travelian bears.
     customer_charges_minor: int = 0
     borne_charges_minor: int = 0
+    #: Paid by the customer against a voided entry's fees (migration 0078).
+    fee_received_minor: int = 0
 
     @property
     def profit_minor(self) -> int:
@@ -334,8 +336,8 @@ class Sale:
 
     @property
     def due_minor(self) -> int:
-        if self.state == "deleted" and self.customer_charges_minor:  # voided: only the airline charges are still owed
-            return self.customer_charges_minor
+        if self.state == "deleted" and (self.customer_charges_minor or self.fee_received_minor):  # voided: only the fees are owed
+            return max(self.customer_charges_minor - self.fee_received_minor, 0)
         return max(self.sale_minor + self.customer_charges_minor - self.received_minor, 0)
 
 
@@ -372,7 +374,9 @@ def _sale(row, passengers: tuple[Passenger, ...] = ()) -> Sale:
 
 def _with_charges(connection, sales: list[Sale]) -> list[Sale]:
     charges = servicing.for_entries(connection, [s.id for s in sales])
+    receipts = servicing.fee_receipts(connection, [s.id for s in sales if s.state == "deleted"])
     for s in sales:
+        s.fee_received_minor = receipts.get(s.id, (0, None))[0]
         if s.id in charges:
             s.customer_charges_minor = servicing.charged_to_customer(charges[s.id])
             s.borne_charges_minor = servicing.borne_by_travelian(charges[s.id])
@@ -1255,6 +1259,7 @@ def customer_dues() -> list[Due]:
             FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN payment_accounts p ON p.id = t.payment_account_id
             WHERE t.state IN ('confirmed', 'deleted')""")).mappings().all()
         charges = servicing.for_entries(connection, [t["id"] for t in sales])
+        receipts = servicing.fee_receipts(connection, [t["id"] for t in sales if t["state"] == "deleted"])
     dues: list[Due] = []
     for r in rows:
         due = servicing.booking_due(total_minor=r["total_minor"] or 0, paid_minor=r["paid"], accepted_minor=r["accepted"], charged_minor=r["charged"],
@@ -1267,10 +1272,11 @@ def customer_dues() -> list[Due]:
     for t in sales:
         charged = servicing.charged_to_customer(charges.get(t["id"], []))
         voided = t["state"] == "deleted"  # its sale and what was received left the books; a charge to the customer stays owed
-        total, received = (charged, 0) if voided else (t["sale_minor"] + charged, t["received_minor"])
+        paid, paid_into = receipts.get(t["id"], (0, None))
+        total, received = (charged, paid) if voided else (t["sale_minor"] + charged, t["received_minor"])
         if received < total:
             dues.append(Due("ticket_sale", f"TSE-{t['number']}", t["agency"] and f"{t['passenger_name']} ({t['agency']})" or t["passenger_name"],
-                            total, received, total - received, t["submitted_at"], t["account"] if received else None))
+                            total, received, total - received, t["submitted_at"], (paid_into if voided else t["account"]) if received else None))
     return sorted(dues, key=lambda d: d.since)
 
 
@@ -1382,7 +1388,8 @@ def account_balances(connection=None) -> list[AccountBalance]:
     query = ("""
         SELECT a.id, a.label, a.method, a.bank_name, a.account_title, a.account_number, a.iban, a.ownership, a.active, a.opening_balance_minor,
           COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.account_id = a.id), 0)::bigint AS bookings,
-          COALESCE((SELECT SUM(t.received_minor) FROM ticket_sale_entries t WHERE t.payment_account_id = a.id AND t.state = 'confirmed'), 0)::bigint AS sales,
+          COALESCE((SELECT SUM(t.received_minor) FROM ticket_sale_entries t WHERE t.payment_account_id = a.id AND t.state = 'confirmed'), 0)::bigint
+          + {fee_receipts} AS sales,
           COALESCE((SELECT SUM(e.amount_minor) FROM supplier_wallet_entries e WHERE e.paid_from_account_id = a.id AND e.kind = 'top_up'), 0)::bigint AS top_ups,
           COALESCE((SELECT SUM(t.cost_minor) FROM ticket_sale_entries t WHERE t.supplier_paid_account_id = a.id AND t.state = 'confirmed'
                     AND t.supplier_payment = 'bank_transfer' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')), 0)::bigint
@@ -1395,7 +1402,10 @@ def account_balances(connection=None) -> list[AccountBalance]:
         transfers = "0"
         if servicing.available(conn):  # travelian#495: airline charges transferred to a supplier's bank
             transfers = "COALESCE((SELECT SUM(v.amount_minor) FROM servicing_transfers v WHERE v.payment_account_id = a.id), 0)::bigint"
-        sql = text(query.format(charge_transfers=transfers))
+        fees = "0"
+        if servicing.receipts_available(conn):  # travelian#495: fees on voided entries, paid by the customer
+            fees = "COALESCE((SELECT SUM(f.amount_minor) FROM servicing_receipts f WHERE f.payment_account_id = a.id), 0)::bigint"
+        sql = text(query.format(charge_transfers=transfers, fee_receipts=fees))
         return [AccountBalance(r["id"], r["label"], r["method"], r["bank_name"], r["account_title"], r["account_number"], r["iban"], r["ownership"],
                                r["active"], r["opening_balance_minor"], r["bookings"], r["sales"], r["top_ups"],
                                r["supplier_payments"], r["expenses"], r["agency_deposits"]) for r in conn.execute(sql).mappings().all()]

@@ -217,7 +217,7 @@ def test_voiding_keeps_a_customers_fee_charged_and_visible(database):
     assert (voided.state, voided.due_minor) == ("deleted", 700 * RS)
     assert due(f"TSE-{entry.number}") == 700
     info = servicing.entry_servicing(entry.id, supplier_names=True)
-    assert [c.amount_minor for c in info.charges] == [700 * RS] and not info.can_record
+    assert [c.amount_minor for c in info.charges] == [700 * RS] and not info.can_record and info.can_correct
     assert refused_code(entry_charge, entry.id, 100) == "not_chargeable"
     assert ops.sales_profit(None, None) == (0, 0)
 
@@ -247,3 +247,59 @@ def test_voiding_keeps_travelians_own_cost_of_the_fee(database):
         " VALUES ('borne-495', :t, 'void', :a, 'travelian', 0, 'fee')"), {"t": entry.id, "a": 90 * RS})
     ops.delete_sale(FIN, entry.id, "Ticket voided")
     assert ops.sales_profit(None, None) == (-90 * RS, 0)
+
+
+def voided_with_fee(rupees: int, **overrides):
+    entry = ops.create_sale(FIN, sale(supplier_id=None, received_minor=0, **overrides), finance_role=True)
+    entry_charge(entry.id, rupees, "void")
+    ops.delete_sale(FIN, entry.id, "Ticket voided")
+    return entry
+
+
+def test_a_customers_payment_of_a_voided_entrys_fee_is_recorded_into_the_account(database):
+    if not database[0].scalar(sa.text("SELECT to_regclass('servicing_receipts') IS NOT NULL")):
+        pytest.skip("migration 0078 is not in this checkout yet")
+    account = payment_accounts.add("bank_transfer", "UBL Fees")
+    entry = voided_with_fee(700)
+
+    def pay(rupees: int, account_id: str = account.id, sale_id: str = entry.id):
+        servicing.record_fee_payment(FIN, sale_id, amount_minor=rupees * RS, account_id=account_id)
+
+    assert refused_code(pay, 701) == "amount_too_high"
+    assert refused_code(pay, 100, "nope") == "invalid_account"
+    live = ops.create_sale(FIN, sale(supplier_id=None), finance_role=True)
+    assert refused_code(pay, 1, sale_id=live.id) == "not_voided"
+    pay(200)
+    after = ops.sale_with_history(entry.number)[0]
+    assert (after.state, after.due_minor, after.fee_received_minor, due(f"TSE-{entry.number}")) == ("deleted", 500 * RS, 200 * RS, 500)
+    assert bank_of(account.id).ticket_sale_receipts_minor == 200 * RS
+    pay(500)
+    assert due(f"TSE-{entry.number}") == 0 and refused_code(pay, 1) == "nothing_due"
+    entry_charge(entry.id, -700, "void")  # reversed after it was paid: the money stays on the account, nothing is due
+    assert ops.sale_with_history(entry.number)[0].due_minor == 0 and bank_of(account.id).ticket_sale_receipts_minor == 700 * RS
+
+
+def test_a_wrong_fee_on_a_voided_entry_can_be_reversed(database):
+    connection = database[0]
+    agency_id = agency(connection, wallet_rupees=1_000)
+    entry = voided_with_fee(700, channel="b2b", agency_id=agency_id)
+    assert wallet_rupees() == 300
+    assert refused_code(entry_charge, entry.id, -800, "void") == "below_zero"
+    assert refused_code(entry_charge, entry.id, -100, "penalty") == "below_zero"
+    entry_charge(entry.id, -700, "void")
+    assert wallet_rupees() == 1_000 and not servicing.entry_servicing(entry.id, supplier_names=True).can_correct
+    customers = voided_with_fee(300)
+    entry_charge(customers.id, -300, "void")
+    assert due(f"TSE-{customers.number}") == 0
+
+
+def test_reversing_a_transferred_fee_says_the_transfer_stays(database):
+    account = payment_accounts.add("bank_transfer", "UBL Fees")
+    entry = ops.create_sale(FIN, sale(supplier_id="sooperfare", supplier_payment="unpaid"), finance_role=True)
+    entry_charge(entry.id, 500, "void")
+    servicing.mark_charges_paid(FIN, entry.id, supplier_id="sooperfare", account_id=account.id, reference="FT-1")
+    ops.delete_sale(FIN, entry.id, "Ticket voided")
+    note = servicing.entry_servicing(entry.id, supplier_names=True).correction_note
+    assert "Rs 500 already transferred to the supplier's bank stays on that account." in note
+    entry_charge(entry.id, -500, "void")
+    assert bank_of(account.id).supplier_payments_minor == 500 * RS and not ops.supplier_payables()
