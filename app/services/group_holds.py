@@ -855,7 +855,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
                                           fare_minor=selling_total, currency=currency, pnr=None, hold_expires_at=None, note=note)
         await duplicate_bookings.flag(reference, flags, viewer=viewer, actor=viewer.user_id, passenger=lead)
         # B23: website customers are saved to (or matched with) Customers & Travelers too.
-        await run_in_threadpool(flight_holds._save_people, resolved, reference, viewer.user_id, owner, links, document)
+        await run_in_threadpool(flight_holds._save_people, resolved, reference, viewer.user_id, owner, links, document, True)
         return await read(reference, viewer)
 
     # 2. The hold. Never retried: a failure may still have held seats, so staff check the supplier.
@@ -960,7 +960,7 @@ async def _hold(request: GroupHoldRequest, viewer: BackOfficeUser, fetch, reques
     await duplicate_bookings.flag(reference, flags, viewer=viewer, actor=viewer.user_id, passenger=lead)
     # B23: every booking saves (or matches) its customer and travelers in Customers & Travelers, website ones included
     # (same duplicate rules: a matching passport or CNIC links; a likely match is left for staff to choose).
-    outcomes = await run_in_threadpool(flight_holds._save_people, resolved, reference, viewer.user_id, owner, links, document)
+    outcomes = await run_in_threadpool(flight_holds._save_people, resolved, reference, viewer.user_id, owner, links, document, True)
     if website:
         return await read(reference, viewer)
     view = await read(reference, viewer)
