@@ -191,6 +191,28 @@ def test_audit_log_keeps_what_is_not_cost(monkeypatch):
     assert second["before"] == {"balance_minor": 5} and second["after"] == {"amount_minor": 6}
 
 
+@pytest.mark.parametrize("granted,sees", [({fv.FINANCE}, False), ({fv.FINANCE, fv.SEE_COST_AND_MARGIN}, True),
+                                          ({fv.SEE_COST_AND_MARGIN}, False)])
+def test_ticket_sale_history_leaves_out_charges_without_finance_and_cost(monkeypatch, granted, sees):
+    from dataclasses import MISSING, fields
+    from datetime import datetime, timezone
+
+    from app.db import finance_ops, servicing
+
+    now = datetime.now(timezone.utc)
+    values = {f.name: None for f in fields(finance_ops.Sale) if f.default is MISSING}
+    values.update(id="s1", number=7, channel="direct", passenger_name="A B", cost_minor=900, sale_minor=1000, received_minor=1000,
+                  ticket_status="issued", state="confirmed", submitted_at=now, submitted_by_user_id="u-x")
+    events = [{"at": now, "action": action, "actor_role": "super_admin", "reason": reason, "actor_name": "Owner", "number": 7}
+              for action, reason in (("ticket_sale_recorded", None), ("ticket_sale_charge_recorded", "Airline penalty note"))]
+    monkeypatch.setattr(finance_ops, "sale_with_history", lambda number: (finance_ops.Sale(**values), events))
+    monkeypatch.setattr(servicing, "entry_servicing", lambda sale_id, **kw: None)
+    response = _client(monkeypatch, "staff", granted).get("/v1/admin/finance/ticket-sales/entry/7")
+    assert response.status_code == 200
+    assert ("Airline penalty note" in response.text) is sees
+    assert len(response.json()["history"]) == (2 if sees else 1)
+
+
 @pytest.mark.parametrize("kind", sorted(["ticket_without_charge", "charge_differs_from_cost", "supplier_line_not_found",
                                          "supplier_statement_differs", "bank_line_not_found"]))
 def test_audit_log_hides_supplier_mismatches_without_cost_grant(monkeypatch, kind):

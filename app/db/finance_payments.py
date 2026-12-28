@@ -128,18 +128,24 @@ def export_rows(query: PaymentQuery, cap: int = 20_000) -> list[dict]:
 def refunds_due() -> list[dict]:
     """Paid bookings that can't be travelled on (paid, not ticketed; cancelled; expired) with money still refundable and
     no refund open for it yet. Amounts are the fare money received (card fees are not refunded, travelian#74)."""
+    from app.db import servicing
+
     with agencies.application_engine().begin() as connection:
-        return [dict(r) for r in connection.execute(text("""
+        # travelian#495: the customer's reissue, void and penalty charges come out of what would be returned to them.
+        charged = ("COALESCE((SELECT SUM(v.passed_on_minor) FROM servicing_charges v WHERE v.booking_id = b.id AND v.payer = 'customer'), 0)"
+                   if servicing.available(connection) else "0")
+        return [dict(r) for r in connection.execute(text(f"""
             SELECT b.reference AS booking_reference, b.pnr, b.product, b.booking_status, b.currency, b.is_test,
                    NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), '') AS customer_name,
                    b.supplier_response -> 'action_needed' ->> 'reason' AS reason, b.updated_at,
                    paid.amount AS paid_minor,
-                   (paid.amount - COALESCE((SELECT SUM(r.amount_minor) FROM refunds r WHERE r.booking_id = b.id AND r.status <> 'rejected'), 0))::bigint
-                     AS refundable_minor
+                   (paid.amount - COALESCE((SELECT SUM(r.amount_minor) FROM refunds r WHERE r.booking_id = b.id AND r.status <> 'rejected'), 0)
+                     - {charged})::bigint AS refundable_minor
             FROM bookings b
             JOIN LATERAL (SELECT COALESCE(SUM(p.amount_minor), 0)::bigint AS amount FROM booking_payments p WHERE p.booking_id = b.id) paid ON true
             LEFT JOIN booking_customers c ON c.booking_id = b.id
             WHERE b.booking_status IN ('paid_not_ticketed', 'cancelled', 'expired') AND paid.amount > 0
               AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.booking_id = b.id AND r.status IN ('requested', 'approved'))
-              AND paid.amount - COALESCE((SELECT SUM(r.amount_minor) FROM refunds r WHERE r.booking_id = b.id AND r.status <> 'rejected'), 0) > 0
+              AND paid.amount - COALESCE((SELECT SUM(r.amount_minor) FROM refunds r WHERE r.booking_id = b.id AND r.status <> 'rejected'), 0)
+                  - {charged} > 0
             ORDER BY b.updated_at DESC LIMIT 500""")).mappings().all()]
