@@ -41,3 +41,55 @@ def test_agency_and_staff_may_convert_and_a_customer_may_not(database, monkeypat
         assert http.post("/v1/agent-tools/pnr/convert", json=BODY).status_code == 200
     finally:
         app.dependency_overrides.pop(require_authenticated_user, None)
+
+
+INVOICE = {**BODY, "invoice_number": "INV-000001", "bill_to_name": "Sample Payer", "bill_to_details": "Sample Road, Lahore",
+           "lines": [{"description": "Ticket", "amount_minor": 5_000_000}, {"description": "Service", "amount_minor": 100_000}],
+           "discount_minor": 100_000, "amount_due_minor": 2_000_000}
+
+
+def test_invoice_carries_the_issuers_letterhead_and_records_nothing(database, monkeypatch):
+    connection, _, _ = database
+    monkeypatch.setattr(itinerary_pdf, "_airline_logo", lambda *args: None)
+    admin, _ = person(connection, "inv-admin", 5)
+    app.dependency_overrides[require_authenticated_user] = lambda: admin
+    try:
+        http = TestClient(app)
+        connection.execute(text("INSERT INTO payment_accounts (id, method, label, bank_name, account_title, iban)"
+                                " VALUES ('acc-inv', 'bank_transfer', 'Synthetic', 'Synthetic Bank', 'Synthetic Title',"
+                                " 'PK36SCBL0000001123456702')"))
+        agency = add(http, "Sample Agency One")
+        ids = dict((name, number) for name, number in connection.execute(text("SELECT name, id FROM roles")).all())
+        books = ("booking_payments", "agency_books_sales", "agency_books_entries")
+        counts = lambda: [connection.execute(text(f"SELECT count(*) FROM {name}")).scalar() for name in books]  # noqa: E731
+        before = counts()
+
+        def printed(identity, **changes):
+            app.dependency_overrides[require_authenticated_user] = lambda: identity
+            answer = http.post("/v1/agent-tools/pnr/invoice", json={**INVOICE, **changes})
+            assert answer.status_code == 200, answer.text
+            assert answer.headers["cache-control"] == "no-store"
+            return " ".join("".join(page.get_text() for page in fitz.open(stream=answer.content)).split())
+
+        def number(identity):
+            app.dependency_overrides[require_authenticated_user] = lambda: identity
+            return http.post("/v1/agent-tools/pnr/invoice-number").json()["invoice_number"]
+
+        owner = member(connection, agency, "inv-owner", ids["agency_owner"])
+        theirs = printed(owner)
+        assert "Sample Agency One" in theirs and "Travelian" not in theirs and "Synthetic Bank" not in theirs
+        for expected in ("INV-000001", "Sample Payer", "Sample Road, Lahore", "Rs 51,000", "Rs 1,000", "Rs 50,000", "Rs 20,000"):
+            assert expected in theirs, expected
+        ours = printed(admin)
+        assert "Synthetic Bank" in ours and "PK36SCBL0000001123456702" in ours
+        assert [number(owner), number(owner), number(admin)] == ["INV-000001", "INV-000002", "INV-000001"]
+        assert counts() == before
+        app.dependency_overrides[require_authenticated_user] = lambda: admin
+        for bad in ({"discount_minor": 9_000_000}, {"amount_due_minor": 9_000_000}, {"lines": []}, {"bill_to_name": "  "}):
+            assert http.post("/v1/agent-tools/pnr/invoice", json={**INVOICE, **bad}).status_code == 422, bad
+        customer, _ = person(connection, "inv-customer", ids["customer"])
+        app.dependency_overrides[require_authenticated_user] = lambda: customer
+        assert http.post("/v1/agent-tools/pnr/invoice", json=INVOICE).status_code == 403
+        assert http.post("/v1/agent-tools/pnr/invoice-number").status_code == 403
+    finally:
+        app.dependency_overrides.pop(require_authenticated_user, None)

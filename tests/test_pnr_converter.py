@@ -212,6 +212,12 @@ def client():
 def test_the_module_check_is_bookings_view():
     assert module_for_path("/v1/agent-tools/pnr/convert") == "bookings"
     assert required_level("POST", "/v1/agent-tools/pnr/convert") == "view" == required_level("POST", "/v1/agent-tools/pnr/itinerary")
+    assert required_level("POST", "/v1/agent-tools/pnr/invoice") == "view"
+
+
+def test_taking_an_invoice_number_changes_a_counter_so_it_needs_edit():
+    assert module_for_path("/v1/agent-tools/pnr/invoice-number") == "bookings"
+    assert required_level("POST", "/v1/agent-tools/pnr/invoice-number") == "edit"
 
 
 def test_convert_route_logs_nothing_of_the_text(client, caplog, monkeypatch):
@@ -251,3 +257,36 @@ def test_an_agency_print_carries_only_the_agencys_brand(monkeypatch):
     assert "Sample Travel Agency" in text and "0300 0000000" in text and "Alpha Tester" in text
     for absent in ("travelian.pk", "Travelian", "Status", "Passport\n"):
         assert absent not in text
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("8 TK TL30DEC/1800/KHIXX0100", ("2026-12-30", "18:00", None)),
+    ("TK TL30DEC/KHIXX0100", ("2026-12-30", None, None)),
+    ("SSR ADTK 1E TO PK BY 30DEC 1800 OTHERWISE WILL BE XLD", ("2026-12-30", "18:00", None)),
+    ("OSI EK ADV TKT NBR BY 02JAN/2000LT OR WL CNL", ("2027-01-02", "20:00", "local time")),
+    ("7TAW31DEC/", ("2026-12-31", None, None)),
+    ("Ticketing time limit: 30 Dec 2026 18:00 (PKT)", ("2026-12-30", "18:00", "Pakistan time")),
+    ("Ticketing Deadline\nWed, 30 Dec 2026, 6:00 PM", ("2026-12-30", "18:00", None)),
+    ("Please complete your payment before 18:00 on 30 December", ("2026-12-30", "18:00", None)),
+    ("Your booking will be cancelled automatically if not paid by 2026-12-31 23:00 UTC", ("2027-01-01", "04:00", "UTC")),
+    ("Hold expires: Dec 30, 2026 14:30 GMT+4", ("2026-12-30", "15:30", "GMT+4")),
+    ("TK OK30DEC/KHIXX0100", None),
+    ("Passport expiry date 12 Mar 2030", None),
+])
+def test_ticketing_time_limit(line, expected):
+    limit = pnr_converter.convert(line, date(2026, 12, 28)).ticketing_limit
+    assert (None if limit is None else (limit.date, limit.time, limit.stated_zone)) == expected
+
+
+def test_a_time_limit_line_is_not_read_as_part_of_a_flight():
+    result = pnr_converter.convert("PK 303\nKarachi (KHI) to Lahore (LHE)\n15 Jan 2027\nDeparture 08:00\n"
+                                   "Ticketing time limit: 30 Dec 2026 18:00", date(2026, 12, 28))
+    assert result.flights[0].arrival_local is None and result.ticketing_limit.date == "2026-12-30"
+
+
+@pytest.mark.parametrize("piece", ["TK TL", "hold  ", "pay by 1 ", "time limit 1DEC ", "UTC+", "Dec 1 "])
+def test_time_limit_patterns_stay_fast_on_crafted_lines(piece):
+    text = "\n".join([(piece * 300)[:300]] * 66)[:20_000]
+    started = time.perf_counter()
+    pnr_converter.convert(text, date(2026, 12, 28))
+    assert time.perf_counter() - started < 1

@@ -286,6 +286,7 @@ class Itinerary:
     agency_name: str | None = None  # an agency's own document: the name beside its logo, and "Booked by"
     #: (base fare, taxes and fees) in minor units, only when the booking kept the airline's split and it adds up to the total.
     fare_split: tuple[int, int] | None = None
+    show_passport: bool = True  # False: no Passport column (the customer link page)
 
     @property
     def state(self) -> str:

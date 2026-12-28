@@ -3,10 +3,12 @@ of birth: the parser never reads them out of the text."""
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 #: A booking's text is a few thousand characters; this leaves room for long portal pages.
 MAX_TEXT = 20_000
+#: Rs 1,000,000,000 in paisa.
+MAX_AMOUNT = 100_000_000_000
 
 TripType = Literal["one_way", "round_trip", "multi_city"]
 
@@ -14,6 +16,39 @@ TripType = Literal["one_way", "round_trip", "multi_city"]
 class PnrText(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=MAX_TEXT, description="The pasted booking text. Never stored or logged.")
+
+
+class PnrInvoiceLine(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    description: str = Field(min_length=1, max_length=160)
+    amount_minor: int = Field(ge=0, le=MAX_AMOUNT, description="Paisa, as typed by the agent.")
+
+
+class PnrInvoice(PnrText):
+    """An invoice made from the pasted text. A document only: nothing is recorded in books, wallets or bookings."""
+    model_config = ConfigDict(extra="forbid")
+    invoice_number: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9/_.-]{0,39}$")
+    bill_to_name: str = Field(min_length=1, max_length=120)
+    bill_to_details: str | None = Field(default=None, max_length=200, description="Phone, email or address, as typed.")
+    lines: list[PnrInvoiceLine] = Field(min_length=1, max_length=20)
+    discount_minor: int = Field(default=0, ge=0, le=MAX_AMOUNT)
+    amount_due_minor: int | None = Field(default=None, ge=0, le=MAX_AMOUNT,
+                                         description="Absent: the items' total less the discount.")
+
+    @model_validator(mode="after")
+    def amounts_fit(self) -> "PnrInvoice":
+        if not self.bill_to_name.strip():
+            raise ValueError("Enter who the invoice is billed to.")
+        total = sum(line.amount_minor for line in self.lines)
+        if self.discount_minor > total:
+            raise ValueError("The discount is more than the items' total.")
+        if self.amount_due_minor is not None and self.amount_due_minor > total - self.discount_minor:
+            raise ValueError("The amount due is more than the total.")
+        return self
+
+
+class PnrInvoiceNumber(BaseModel):
+    invoice_number: str
 
 
 class PnrAirport(BaseModel):
@@ -49,8 +84,17 @@ class PnrPassenger(BaseModel):
     type: Literal["adult", "child", "infant"]
 
 
+class PnrTimeLimit(BaseModel):
+    """The ticketing time limit read from the text (the earliest one)."""
+    date: str = Field(description="YYYY-MM-DD, in Pakistan time.")
+    time: str | None = Field(default=None, description="HH:MM in Pakistan time. Absent when the text gives no time.")
+    stated_zone: str | None = Field(default=None, description="The time zone the text says (another zone is converted to "
+                                    "Pakistan time; 'local time' is not). Absent: none is written, Pakistan time is assumed.")
+
+
 class PnrConversion(BaseModel):
     pnr: str | None = None
+    ticketing_limit: PnrTimeLimit | None = None
     trip_type: TripType | None = Field(default=None, description="Absent when no flight was found.")
     route: str = Field(default="", description="For example LHE-DXB-LHR; ' / ' where the trip is not continuous.")
     travel_date: str | None = Field(default=None, description="The first departure date, YYYY-MM-DD.")
