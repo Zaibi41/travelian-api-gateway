@@ -5,14 +5,14 @@ contact as typed, optionally the saved customer and the quotation it belongs to,
 short note. reminded_for is the follow-up date a reminder was already emailed for, so each date is sent once.
 
 Revision ID: 0075_customer_board
-Revises: 0072_supplier_charge_types
+Revises: 0074_servicing_charges
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0075_customer_board"
-down_revision = "0072_supplier_charge_types"
+down_revision = "0074_servicing_charges"
 branch_labels = None
 depends_on = None
 
