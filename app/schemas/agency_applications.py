@@ -79,3 +79,5 @@ class AgencyApplicationResponse(BaseModel):
     contact_email: str | None = None
     contact_phone: str | None = None
     website: str | None = None
+    tagline: str | None = None
+    office_address: str | None = None

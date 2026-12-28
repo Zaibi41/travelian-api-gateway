@@ -1,7 +1,7 @@
 """The booking's documents drawn with ReportLab: the data of an itinerary / e-ticket (admin, agency and website
 downloads, Flights and Group Ticketing), the sale invoice, and the blocks the quotation and hotel voucher share.
 
-The itinerary print itself (travelian#422) is laid out in app.services.itinerary_print; render() hands it over. An
+The itinerary itself is drawn by the shared document module (app.documents.itinerary); render() hands it over. An
 agency's document (agency_contact set) carries only the agency's own logo, name and contact details, never Travelian's.
 
 Times: flight times are local at each airport, as the supplier gave them. Booked, issued and hold-expiry times are
@@ -204,44 +204,11 @@ def _agency_logo(data: bytes, height: float, max_width: float = 60 * mm):
 
 
 def brand_for_agency(document: "Itinerary", agency_id: str) -> None:
-    """Make this the agency's own document: its name, its logo, and only the contact details it has filled in."""
-    from app.db import agencies, agency_logos
+    """Make this the agency's own document: its letterhead, with only the details it has filled in."""
+    from app.documents import common
 
-    document.agency_name = agency_logos.agency_name(agency_id) or ""
-    logo = agency_logos.get(agency_id)
-    document.logo = logo[1] if logo is not None else None
-    document.agency_contact = agencies.footer_contact(agency_id)
-
-
-def _airline_logo(code: str | None, name: str | None, height: float):
-    """The airline's logo from the website's shared manifest (gateway#62), else its IATA code as a badge, never an empty
-    box; None only when neither the logo nor the code is known (the airline name is printed beside it anyway)."""
-    from app.services import airline_logos
-
-    code, data = airline_logos.logo_for(code, name)
-    if data:
-        try:
-            reader = ImageReader(io.BytesIO(data))
-            width_px, height_px = reader.getSize()
-            image = Image(io.BytesIO(data), width=min(height * width_px / height_px, 3.2 * height), height=height)
-            image.hAlign = "LEFT"
-            return image
-        except Exception:  # noqa: BLE001 - an unreadable image: the badge instead
-            pass
-    return _code_badge(code, height) if code else None
-
-
-def _code_badge(code: str, height: float) -> Table:
-    """The airline's IATA code in a small rounded navy-outlined box, the same height as a logo."""
-    badge = Table([[_p(code, size=max(7.5, height / mm * 1.15), bold=True, color=NAVY, align=TA_CENTER)]],
-                  colWidths=[max(height * 1.4, 10 * mm)], rowHeights=[height])
-    badge.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), SOFT), ("BOX", (0, 0), (-1, -1), 0.8, NAVY), ("ROUNDEDCORNERS", [3, 3, 3, 3]),
-        ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-    ]))
-    badge.hAlign = "LEFT"
-    return badge
+    document.brand = common.brand(agency_id)
+    document.agency_name, document.agency_contact = document.brand.name, document.brand.contacts
 
 
 # ---------- the document ----------
@@ -279,7 +246,7 @@ class Itinerary:
     card_fee_minor: int = 0  # card fee paid on top of the fare (travelian#74); printed under Paid when not 0
     kind: str = "itinerary"  # "invoice": a sale invoice (no status banner; issued by `issuer`)
     issuer: str | None = None  # the agency that issues an invoice
-    logo: bytes | None = None  # an agency's own logo (PNG or JPEG) printed in place of Travelian's; None: Travelian's
+    brand: object | None = None  # the letterhead (app.documents.model.Brand); None: Travelian's
     #: An agency's own document (issue 373): its filled-in [phone, email, website] (possibly none) replace Travelian's contact details
     #: in the footer and the contact card. None: a Travelian document, printed with Travelian's details exactly as before.
     agency_contact: list[str] | None = None
@@ -313,157 +280,16 @@ def _section(title: str, width: float) -> KeepTogether:
                          HRFlowable(width="100%", thickness=0.6, color=NAVY, spaceBefore=1, spaceAfter=4)])
 
 
-def _header(doc: Itinerary, width: float) -> Table:
-    logo = _agency_logo(doc.logo, 15 * mm) if doc.logo else None
-    if logo is None:  # an agency's document never borrows Travelian's logo (travelian#422): its name stands in
-        logo = (_p(doc.agency_name or "", size=14, bold=True, color=NAVY) if doc.agency_contact is not None
-                else _image(ASSETS / "travelian-logo.png", 15 * mm))
-    title = "SALE INVOICE" if doc.kind == "invoice" else ("E-TICKET & ITINERARY" if doc.state == "issued" else "BOOKING ITINERARY")
-    right = [_p(title, size=13, bold=True, color=NAVY, align=TA_RIGHT), Spacer(1, 2),
-             _p(f"{'Invoice for booking' if doc.kind == 'invoice' else 'Booking reference'}  {doc.reference}", size=9.5, bold=True, align=TA_RIGHT)]
-    if doc.pnr:
-        right.append(_p(f"PNR  {doc.pnr}", size=12, bold=True, color=TEAL, align=TA_RIGHT))
-    table = Table([[logo, right]], colWidths=[width * 0.5, width * 0.5])
-    table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, 0), 1.2, NAVY),
-                               ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
-    return table
-
-
-def _issued_by(doc: Itinerary, width: float) -> Table:
-    """A sale invoice: who issues it (the agency), the date and the customer; the booking is Travelian's."""
-    left = [_p(doc.issuer or doc.agency_name or ("" if doc.agency_contact is not None else TRAVELIAN["name"]), size=10, bold=True, color=NAVY),
-            _line("Invoice date", pkt(doc.created_at))]
-    if doc.customer:
-        left.append(_line("Customer", doc.customer))
-    if doc.agency_contact is None:
-        right = [_p("Booked through Travelian", size=10, bold=True, color=NAVY), _p(f"{_travelian()['email']}  ·  {TRAVELIAN['website']}", size=9)]
-    else:  # an agency's invoice never names Travelian or prints its details
-        right = [_p(part, size=9) for part in doc.agency_contact] or [_p(" ", size=9)]
-    return _card([[left, right]], [width / 2, width / 2], [("LINEAFTER", (0, 0), (0, 0), 0.6, LINE)])
-
-
-def _travelers(doc: Itinerary, width: float) -> Table:
-    issued = doc.state == "issued"
-    head = ["SR", "NAME", "TYPE", "PASSPORT"] + (["TICKET NO."] if issued else []) + (["FARE"] if doc.show_fare else [])
-    count = len(head)
-    rows = [[_p(h, size=7.5, bold=True, color=colors.white, align=TA_RIGHT if h == "FARE" else TA_LEFT) for h in head]]
-    for index, traveler in enumerate(doc.travelers, start=1):
-        name = " ".join(part for part in (title_text(traveler.title), traveler.first_name, traveler.last_name) if part)
-        row = [_p(str(index)), _p(name, bold=True, color=NAVY), _p(TYPE_LABEL.get(traveler.passenger_type, traveler.passenger_type)),
-               _p(traveler.passport or "-")]
-        if issued:
-            row.append(_p(traveler.ticket_number or "-"))
-        if doc.show_fare:
-            row.append(_p(money(traveler.fare_minor, doc.currency), align=TA_RIGHT))
-        rows.append(row)
-    if not doc.travelers:
-        rows.append([_p(""), _p("Travelers not recorded", color=MUTED)] + [_p("")] * (count - 2))
-    last_traveler = len(rows) - 1
-    paid = doc.paid_minor or 0
-    totals = (("Total", money(doc.total_minor, doc.currency), True), ("Paid", money(paid, doc.currency), False),
-              *((("Card fee paid", money(doc.card_fee_minor, doc.currency), False),) if doc.card_fee_minor else ()),
-              ("Due", money(max((doc.total_minor or 0) - paid, 0), doc.currency), True)) if doc.show_fare else ()
-    for label, value, strong in totals:
-        rows.append([""] * (count - 2) + [_p(label, bold=strong, align=TA_RIGHT), _p(value, size=10 if strong else 9, bold=strong, color=NAVY, align=TA_RIGHT)])
-    shares = [0.05, 0.33, 0.09, 0.17] + ([0.19] if issued else []) + ([0.17] if doc.show_fare else [])
-    table = Table(rows, colWidths=[width * share / sum(shares) for share in shares], repeatRows=1)
-    table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("ROWBACKGROUNDS", (0, 1), (-1, last_traveler), [colors.white, SOFT]),
-                               ("BOX", (0, 0), (-1, last_traveler), 0.8, LINE), ("LINEABOVE", (count - 2, len(rows) - 1), (-1, len(rows) - 1), 0.8, NAVY),
-                               ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-    return table
-
-
-def _leg(doc: Itinerary, segment: dict, width: float) -> KeepTogether:
-    code, airline, flight = airline_of(segment)
-    origin, destination = (segment.get("origin") or "").upper(), (segment.get("destination") or "").upper()
-    leg = segment.get("leg")
-    direction = f"Flight {leg}" if isinstance(leg, int) and leg > 0 else "Return" if segment.get("direction") == "return" else "Outbound"
-    title = f"{direction}  ·  {city(origin) or origin}  to  {city(destination) or destination}"
-    bar = Table([[_p(title, size=10.5, bold=True, color=colors.white)]], colWidths=[width])
-    bar.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), TEAL), ("LEFTPADDING", (0, 0), (-1, -1), 10),
-                             ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5), ("ROUNDEDCORNERS", [6, 6, 0, 0])]))
-
-    def end(prefix: str, airport: str, when: str | None) -> list:
-        day, clock = _local(when)
-        cells = [_label("Departure" if prefix == "departure" else "Arrival")]
-        if day:
-            cells.append(_p(day, size=8.5))
-        cells.append(_p(clock, size=18, bold=True, color=NAVY, leading=21) if clock else _p("Time not provided", size=8.5, color=MUTED))
-        cells.append(_p(airport or "-", size=11.5, bold=True, color=NAVY))
-        if city(airport):
-            cells.append(_p(city(airport), size=8.5, color=MUTED))
-        if segment.get(f"{prefix}_terminal"):
-            cells.append(_p(f"Terminal {segment[f'{prefix}_terminal']}", size=8, color=MUTED))
-        return cells
-
-    status = None if doc.kind == "quotation" else {"issued": "Ticketed", "paid": "Confirmed, not ticketed", "hold": "On hold"}.get(doc.state) or doc.booking_status.replace("_", " ").capitalize()
-    logo = _airline_logo(code, airline, 8 * mm)
-    side = ([logo, Spacer(1, 2)] if logo else []) + [_p(airline or "Airline not recorded", size=9.5, bold=True, color=NAVY)]
-    if flight:
-        side.append(_p(f"Flight {flight}", size=9, bold=True, color=TEAL))
-    for label, value in (("Cabin", segment.get("cabin")), ("Baggage", baggage.of_segment(segment).short()),
-                         ("Meal", meal(segment.get("meal"))), ("Status", status)):
-        if value:
-            side.append(_line(label, str(value)))
-    body = _card([[end("departure", origin, segment.get("departure_local")), _p("→", size=18, color=MUTED),
-                   end("arrival", destination, segment.get("arrival_local")), side]],
-                 [width * 0.31, width * 0.07, width * 0.31, width * 0.31],
-                 [("LINEBEFORE", (3, 0), (3, 0), 0.6, LINE), ("VALIGN", (1, 0), (1, 0), "MIDDLE"), ("ROUNDEDCORNERS", [0, 0, 6, 6])])
-    return KeepTogether([bar, body, Spacer(1, 3 * mm)])
-
-
 def render(doc: Itinerary, now: datetime) -> bytes:
-    """The PDF: the itinerary print (app.services.itinerary_print), or the sale invoice below."""
-    if doc.kind != "invoice":
-        from app.services import itinerary_print
+    """The PDF, from the shared document module (app.documents.itinerary)."""
+    from app.documents import itinerary, render as documents
 
-        return itinerary_print.render(doc, now)
-    buffer = io.BytesIO()
-    page_w, page_h = A4
-    margin = 14 * mm
-    width = page_w - 2 * margin
-    regular, _ = _fonts()
-
-    def frame(canvas, document) -> None:
-        canvas.saveState()
-        canvas.setStrokeColor(NAVY)
-        canvas.setLineWidth(4)
-        canvas.rect(6 * mm, 6 * mm, page_w - 12 * mm, page_h - 12 * mm)
-        canvas.setFillColor(NAVY)
-        canvas.rect(6 * mm, 6 * mm, page_w - 12 * mm, 11 * mm, fill=1, stroke=0)
-        canvas.setFillColor(colors.white)
-        draw_footer_line(canvas, regular, page_w, footer_parts(doc.agency_contact))
-        canvas.setFillColor(MUTED)
-        canvas.setFont(regular, 7)
-        canvas.drawString(margin, 19.5 * mm, f"Generated {pkt(now)}. Flight times are local at each airport.")
-        canvas.drawRightString(page_w - margin, 19.5 * mm, f"Page {document.page}")
-        canvas.restoreState()
-
-    name = (doc.agency_name or doc.issuer or "") if doc.agency_contact is not None else TRAVELIAN["name"]
-    template = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin, bottomMargin=26 * mm,
-                                 title=f"{name} {doc.reference}".strip(), author=name, subject="Sale invoice", creator=name)
-    story = [_header(doc, width), Spacer(1, 4 * mm), _section("Issued by", width), _issued_by(doc, width),
-             _section("Travelers", width), _travelers(doc, width), Spacer(1, 2 * mm),
-             _p("This is a sale invoice for the booking above. It does not include tax details.", size=8.5, color=MUTED)]
-    if doc.fare_note:
-        story += [Spacer(1, 1.5 * mm), _p(doc.fare_note, size=8.5, bold=True, color=NAVY, align=TA_RIGHT)]
-    story.append(_section("Flights", width))
-    if doc.segments:
-        story += [_leg(doc, segment, width) for segment in doc.segments]
-    else:
-        story.append(_p("Flight details were not recorded for this booking.", color=MUTED))
-    if doc.terms:
-        story += [_section("Terms", width),
-                  _card([[_p(f"{index}.", bold=True, color=TEAL), _p(term)] for index, term in enumerate(doc.terms, start=1)], [8 * mm, width - 8 * mm])]
-    template.build(story, onFirstPage=frame, onLaterPages=frame)
-    return buffer.getvalue()
+    return documents.pdf(itinerary.document(doc, now))
 
 
 def render_png(doc: Itinerary, now: datetime) -> bytes:
-    """The itinerary as one image, laid out narrower than A4 so it reads on a phone."""
-    from app.services import itinerary_print
-
-    return itinerary_print.render_png(doc, now)
+    """The same PDF as one image, its pages one under another."""
+    return to_png(render(doc, now))
 
 
 # ---------- PNG ----------

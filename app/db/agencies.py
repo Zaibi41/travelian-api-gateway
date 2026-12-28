@@ -13,7 +13,7 @@ from app.schemas.agency_applications import AgencyApplicationResponse
 
 _SELECT = """
 SELECT a.id AS agency_id, a.name AS agency_name, a.status AS agency_status,
-       p.status AS application_status, p.submitted_at, a.revision, a.contact_name, a.contact_email, a.contact_phone, a.website
+       p.status AS application_status, p.submitted_at, a.revision, a.contact_name, a.contact_email, a.contact_phone, a.website, a.tagline, a.office_address
 FROM agencies a JOIN agency_applications p ON p.agency_id = a.id
 """
 
@@ -172,7 +172,7 @@ def change(user, body, action, agency_id=None):
         }
         contacts = {
             key: getattr(record, key)
-            for key in ("contact_name", "contact_email", "contact_phone", "website")
+            for key in ("contact_name", "contact_email", "contact_phone", "website", "tagline", "office_address")
         }
         if action == "profile_updated":
             contacts.update(
@@ -186,7 +186,7 @@ def change(user, body, action, agency_id=None):
         params.update(contacts)
         connection.execute(
             text(
-                "UPDATE agencies SET contact_name=:contact_name, contact_email=:contact_email, contact_phone=:contact_phone, website=:website, name=:name, status=:status, revision=:revision, updated_at=now() WHERE id=:id"
+                "UPDATE agencies SET contact_name=:contact_name, contact_email=:contact_email, contact_phone=:contact_phone, website=:website, tagline=:tagline, office_address=:office_address, name=:name, status=:status, revision=:revision, updated_at=now() WHERE id=:id"
             ),
             params,
         )

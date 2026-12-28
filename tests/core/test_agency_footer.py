@@ -11,9 +11,10 @@ from app.api.routes import agency_bookings
 from app.api.routes.agency_dashboard import AgencyViewer, require_agency_user
 from app.db import agencies, agency_logos, booking_people
 from app.db import bookings as booking_store
+from app.db import quotations as quotation_store
 from app.schemas.agencies import AgencyUpdate
 from app.services import itinerary_pdf as base
-from app.services import quotation_pdf
+from tests.documents import quotation_pdf
 from tests.core.test_agency_bookings import row
 from tests.core.test_itinerary_pdf import people, traveler
 from tests.test_quotations import NOW, quotation
@@ -35,7 +36,7 @@ def text_of(content: bytes) -> str:
 
 
 def footer_of(content: bytes) -> str:
-    """The text of the bottom bar only (below the 'Generated ...' line)."""
+    """The text of the bottom bar only."""
     with pymupdf.open(stream=content, filetype="pdf") as pdf:
         page = pdf[0]
         bar = pymupdf.Rect(0, page.rect.height - 18 * 72 / 25.4, page.rect.width, page.rect.height)
@@ -51,24 +52,24 @@ def test_footer_parts_rules():
 
 
 def test_a_staff_or_travelian_quotation_keeps_travelians_footer():
-    footer = footer_of(quotation_pdf.render(quotation(), NOW))
+    footer = footer_of(quotation_pdf(quotation(), NOW))
     assert all(part in footer for part in TRAVELIAN_LINE)
 
 
 def test_an_agency_quotation_prints_only_the_agencys_filled_in_details():
-    full = footer_of(quotation_pdf.render(quotation(agency_id="a-1", agency_name="Sky", contact_phone=FULL[0], contact_email=FULL[1], website=FULL[2]), NOW))
+    full = footer_of(quotation_pdf(quotation(agency_id="a-1", agency_name="Sky", contact_phone=FULL[0], contact_email=FULL[1], website=FULL[2]), NOW))
     assert "+923001234567" in full and "office@sky.example" in full and "https://sky.example.pk" in full
     assert full.index("+923001234567") < full.index("office@sky.example") < full.index("https://sky.example.pk")
     assert not any(part in full for part in TRAVELIAN_LINE)
-    partial = footer_of(quotation_pdf.render(quotation(agency_id="a-1", agency_name="Sky", contact_email=FULL[1]), NOW))
+    partial = footer_of(quotation_pdf(quotation(agency_id="a-1", agency_name="Sky", contact_email=FULL[1]), NOW))
     assert "office@sky.example" in partial and "+923001234567" not in partial and not any(part in partial for part in TRAVELIAN_LINE)
-    none = footer_of(quotation_pdf.render(quotation(agency_id="a-1", agency_name="Sky"), NOW))
+    none = footer_of(quotation_pdf(quotation(agency_id="a-1", agency_name="Sky"), NOW))
     assert not any(part in none for part in TRAVELIAN_LINE) and "@" not in none and "http" not in none and "+" not in none
 
 
 def test_a_very_long_website_still_fits_the_footer_bar():
     site = "https://" + "a" * 150 + ".example.pk"
-    content = quotation_pdf.render(quotation(agency_id="a-1", agency_name="Sky", website=site), NOW)
+    content = quotation_pdf(quotation(agency_id="a-1", agency_name="Sky", website=site), NOW)
     with pymupdf.open(stream=content, filetype="pdf") as pdf:
         page = pdf[0]
         for block in page.get_text("dict")["blocks"]:
@@ -82,6 +83,8 @@ def client(monkeypatch, contact):
     monkeypatch.setattr(agency_logos, "get", lambda agency_id: None)
     monkeypatch.setattr(agency_logos, "agency_name", lambda agency_id: "Sky Travels")
     monkeypatch.setattr(agencies, "footer_contact", lambda agency_id: contact)
+    monkeypatch.setattr(quotation_store, "sender", lambda agency_id: {"agency_name": "Sky Travels", "has_logo": False,
+                                                                    **{key: value for key, value in zip(("contact_phone", "contact_email", "website"), contact)}})
     app = FastAPI()
     app.include_router(agency_bookings.router, prefix="/v1")
     app.dependency_overrides[require_agency_user] = lambda: AgencyViewer(user_id="u1", role="agency_owner", agency_id="ag-1")
@@ -114,7 +117,7 @@ def test_the_staff_itinerary_keeps_travelians_footer(monkeypatch):
     everything = text_of(answer.content)
     assert all(part in everything for part in TRAVELIAN_LINE)          # header: phone, email, website
     footer = footer_of(answer.content)
-    assert "Travelian · +92 324 4440014 · info@travelian.pk · 904-J2, Johar Town, Lahore" in " ".join(footer.split())
+    assert "+92 324 4440014 info@travelian.pk www.travelian.pk 904-J2, Johar Town, Lahore" in " ".join(footer.split())
 
 
 def agency_outputs(monkeypatch, contact):
@@ -142,7 +145,7 @@ def test_the_agency_png_is_drawn_from_the_same_agency_document(monkeypatch):
     seen = []
     monkeypatch.setattr(base, "render_png", lambda document, now: seen.append(document) or b"png")
     assert client(monkeypatch, FULL).get("/v1/agency/bookings/B1/itinerary.pdf?format=png").content == b"png"
-    assert seen[0].agency_contact == FULL and seen[0].agency_name == "Sky Travels" and seen[0].logo is None
+    assert seen[0].agency_contact == FULL and seen[0].agency_name == "Sky Travels" and seen[0].brand.logo is None
 
 
 @pytest.mark.parametrize("value", ["https://sky.example.pk", "http://sky.example.pk/about?x=1", "HTTPS://Sky.Example", ""])

@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.services import airline_logos
 from app.core.authentication import require_authenticated_user
 from app.main import app
 from app.services import itinerary_pdf
@@ -18,7 +19,7 @@ BODY = {"text": "2 PK 303 Y 15JAN 5 KHILHE HK1 0800 0945"}
 
 def test_agency_and_staff_may_convert_and_a_customer_may_not(database, monkeypatch):
     connection, _, _ = database
-    monkeypatch.setattr(itinerary_pdf, "_airline_logo", lambda *args: None)
+    monkeypatch.setattr(airline_logos, "logo_for", lambda code, name=None: (code, None))
     admin, _ = person(connection, "pnr-admin", 5)
     app.dependency_overrides[require_authenticated_user] = lambda: admin
     try:
@@ -50,7 +51,7 @@ INVOICE = {**BODY, "invoice_number": "INV-000001", "bill_to_name": "Sample Payer
 
 def test_invoice_carries_the_issuers_letterhead_and_records_nothing(database, monkeypatch):
     connection, _, _ = database
-    monkeypatch.setattr(itinerary_pdf, "_airline_logo", lambda *args: None)
+    monkeypatch.setattr(airline_logos, "logo_for", lambda code, name=None: (code, None))
     admin, _ = person(connection, "inv-admin", 5)
     app.dependency_overrides[require_authenticated_user] = lambda: admin
     try:
@@ -68,7 +69,7 @@ def test_invoice_carries_the_issuers_letterhead_and_records_nothing(database, mo
             app.dependency_overrides[require_authenticated_user] = lambda: identity
             answer = http.post("/v1/agent-tools/pnr/invoice", json={**INVOICE, **changes})
             assert answer.status_code == 200, answer.text
-            assert answer.headers["cache-control"] == "no-store"
+            assert answer.headers["cache-control"] == "private, no-store"
             return " ".join("".join(page.get_text() for page in fitz.open(stream=answer.content)).split())
 
         def number(identity):
@@ -78,7 +79,7 @@ def test_invoice_carries_the_issuers_letterhead_and_records_nothing(database, mo
         owner = member(connection, agency, "inv-owner", ids["agency_owner"])
         theirs = printed(owner)
         assert "Sample Agency One" in theirs and "Travelian" not in theirs and "Synthetic Bank" not in theirs
-        for expected in ("INV-000001", "Sample Payer", "Sample Road, Lahore", "Rs 51,000", "Rs 1,000", "Rs 50,000", "Rs 20,000"):
+        for expected in ("INV-000001", "Sample Payer", "Sample Road, Lahore", "PKR 51,000", "PKR 1,000", "PKR 50,000", "PKR 20,000"):
             assert expected in theirs, expected
         ours = printed(admin)
         assert "Synthetic Bank" in ours and "PK36SCBL0000001123456702" in ours

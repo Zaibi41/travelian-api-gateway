@@ -31,10 +31,10 @@ from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
 from app.db import bookings as booking_store
 from app.db import quotations as store
-from app.db.quotations import Quotation, extra_amount
+from app.db.quotations import Quotation, extra_amount, hotel_nights
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
-from app.schemas.quotations import (ROOM_KINDS, ManualHotel, ManualPriceLine, ServiceExtraLine, UmrahPackageView, VisaExtraLine, ManualQuotationCreate, PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
+from app.schemas.quotations import (ROOM_KINDS, ManualHotel, ManualPriceLine, ServiceExtraLine, UmrahPackageView, HotelExtraLine, VisaExtraLine, ManualQuotationCreate, PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
                                     QuotationView, Revalidation, Travelers, Trip)
 from app.services import baggage, group_terms, itinerary_pdf, live_flights
 from app.services.group_ticketing_view import Party
@@ -237,7 +237,7 @@ async def preview(viewer: BackOfficeUser, body: QuotationPreview) -> tuple[Quota
         itinerary=flights, currency=currency, fare_minor=fare_minor, markup_minor=_markup(fare_minor, markup_minor, percent),
         valid_until=_valid_until(body.valid_until), stored_status="draft", sent_at=None, accepted_at=None, revision=1, created_at=now(),
         has_logo=bool(sender.get("has_logo")), contact_phone=sender.get("contact_phone"), contact_email=sender.get("contact_email"),
-        website=sender.get("website"))
+        website=sender.get("website"), tagline=sender.get("tagline"), office_address=sender.get("office_address"), prepared_by=await run_in_threadpool(store.user_name, viewer.user_id))
     return quotation, percent
 
 
@@ -289,37 +289,41 @@ def _manual_fields(body: ManualQuotationCreate, markup_minor: int | None, percen
     lines, cost, markup = _price_lines(body, markup_minor, percent)
     request = {"source": "manual", **({"markup_percent": percent} if percent is not None else {"markup_minor": markup_minor or 0})}
     request.update({tick: True for tick in ("show_per_person", "show_validity") if getattr(body, tick)})
+    if body.pnr:
+        request["pnr"] = body.pnr
+    if body.passengers:
+        request["passengers"] = [passenger.model_dump() for passenger in body.passengers]
     multi = body.trip_type == "multicity"
     return {"customer_name": (body.customer_name or "").strip() or None, "search_request": request,
             "itinerary": [_manual_flight(flight, index + 1 if multi else None) for index, flight in enumerate(body.flights)],
             "price_lines": lines, "package": body.umrah.model_dump(mode="json") if body.umrah else None,
             "refund_note": (body.refund_note or "").strip() or None, "notes": (body.notes or "").strip() or None,
-            "extra_lines": [line.model_dump() for line in body.extra_lines] or None, "discount_minor": body.discount_minor,
+            "extra_lines": [line.model_dump(mode="json", exclude_none=True) for line in body.extra_lines] or None, "discount_minor": body.discount_minor, "tax_minor": body.tax_minor,
             "customer_phone": body.customer_phone, "customer_email": body.customer_email, "show_contact": body.show_contact,
             "fare_minor": cost, "markup_minor": markup}
 
 
-def _check_amounts(cost: int, markup: int, extra_lines: list[dict] | None, discount: int, received: int = 0) -> int:
+def _check_amounts(cost: int, markup: int, extra_lines: list[dict] | None, discount: int, received: int = 0, tax: int = 0) -> int:
     """The total, refusing a discount bigger than the subtotal or a total below what was already received."""
     subtotal = cost + markup + sum(extra_amount(line) for line in extra_lines or [])
     if discount > subtotal:
         raise QuotationError(422, "The discount is more than the subtotal. Lower the discount.", "discount_too_large")
-    if received > subtotal - discount:
+    if received > subtotal - discount + tax:
         raise QuotationError(422, "The amount received is more than the total. Change the amount received first.", "received_too_large")
-    return subtotal - discount
+    return subtotal - discount + tax
 
 
 def _draft(viewer: BackOfficeUser, body: ManualQuotationCreate, fields: dict) -> Quotation:
     """The quotation as it would be saved, for the preview image."""
     agency = agency_id_of(viewer)
     sender = store.sender(agency) if agency else {}
-    _check_amounts(fields["fare_minor"], fields["markup_minor"], fields["extra_lines"], fields["discount_minor"])
+    _check_amounts(fields["fare_minor"], fields["markup_minor"], fields["extra_lines"], fields["discount_minor"], tax=fields["tax_minor"])
     return Quotation(
-        quote_terms=sender.get("quote_terms") if agency else store.quote_terms(None),
+        quote_terms=sender.get("quote_terms") if agency else store.quote_terms(None), prepared_by=store.user_name(viewer.user_id),
         id="", share_token="", agency_id=agency, agency_name=sender.get("agency_name"), created_by_user_id=viewer.user_id, currency="PKR",
         valid_until=_valid_until(body.valid_until), stored_status="draft", sent_at=None, accepted_at=None, revision=1, created_at=now(),
         has_logo=bool(sender.get("has_logo")), contact_phone=sender.get("contact_phone"), contact_email=sender.get("contact_email"),
-        website=sender.get("website"), source="manual", product=body.product, **fields)
+        website=sender.get("website"), tagline=sender.get("tagline"), office_address=sender.get("office_address"), source="manual", product=body.product, **fields)
 
 
 async def manual_preview(viewer: BackOfficeUser, body: ManualQuotationCreate) -> tuple[Quotation, float | None]:
@@ -356,7 +360,8 @@ def _typed(quotation: Quotation) -> ManualQuotationCreate:
         product=quotation.product, trip_type=trip_type, customer_name=quotation.customer_name, flights=flights, umrah=quotation.package,
         prices=[{key: line[key] for key in ("kind", "count", "cost_minor")} for line in quotation.price_lines],
         markup_minor=quotation.search_request.get("markup_minor"), markup_percent=quotation.search_request.get("markup_percent"),
-        extra_lines=quotation.extra_lines or [], discount_minor=quotation.discount_minor, customer_phone=quotation.customer_phone,
+        extra_lines=quotation.extra_lines or [], discount_minor=quotation.discount_minor, tax_minor=quotation.tax_minor,
+        pnr=quotation.search_request.get("pnr"), passengers=quotation.search_request.get("passengers") or [], customer_phone=quotation.customer_phone,
         customer_email=quotation.customer_email, show_contact=quotation.show_contact,
         show_per_person=added(quotation, "show_per_person"), show_validity=added(quotation, "show_validity"),
         refund_note=quotation.refund_note, notes=quotation.notes, valid_until=quotation.valid_until)
@@ -417,11 +422,15 @@ def manual_parts(quotation: Quotation, public: bool = False) -> dict:
     if not is_manual(quotation):
         return {}
     money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
-    extras = _stored(lambda: [(VisaExtraLine if line["kind"] == "visa" else ServiceExtraLine)(**line, amount=money(extra_amount(line)))
-                              for line in quotation.extra_lines or []])
+    def extra(line: dict):
+        if line["kind"] == "hotel":
+            return HotelExtraLine(**line, nights=hotel_nights(line), amount=money(extra_amount(line)))
+        return (VisaExtraLine if line["kind"] == "visa" else ServiceExtraLine)(**line, amount=money(extra_amount(line)))
+
+    extras = _stored(lambda: [extra(line) for line in quotation.extra_lines or []])
     contact, balance = not public or quotation.show_contact, not public or quotation.show_balance
     return {"price_lines": _stored(lambda: price_lines_view(quotation)), "package": package_view(quotation), "extra_lines": extras or None,
-            "subtotal": money(quotation.subtotal_minor), "discount": money(quotation.discount_minor),
+            "subtotal": money(quotation.subtotal_minor), "discount": money(quotation.discount_minor), "tax": money(quotation.tax_minor),
             "customer_phone": quotation.customer_phone if contact else None, "customer_email": quotation.customer_email if contact else None,
             "received": money(quotation.received_minor) if balance else None,
             "balance": money(quotation.total_minor - quotation.received_minor) if balance else None,
@@ -488,7 +497,7 @@ def manual_price_text(quotation: Quotation) -> list[str]:
 
 
 def extra_blocks(quotation: Quotation) -> list[list[str]]:
-    """One block per visa, transport or other line."""
+    """One block per visa, hotel, transport or other line."""
     money = functools.partial(itinerary_pdf.money, currency=quotation.currency)
     blocks = []
     for line in quotation.extra_lines or []:
@@ -496,16 +505,23 @@ def extra_blocks(quotation: Quotation) -> list[list[str]]:
             count = line["passengers"]
             blocks.append([f"Visa: {line['country']}, {line['visa_type']}, {line['entries']}", f"Processing time: {line['processing_time']}",
                            f"{count} passenger{'' if count == 1 else 's'} × {money(line['fee_minor'])}: {money(extra_amount(line))}"])
+        elif line["kind"] == "hotel":
+            nights, rooms = hotel_nights(line), line["rooms"]
+            blocks.append([f"Hotel: {', '.join(part for part in (line['hotel'], line.get('city')) if part)}",
+                           f"{rooms} room{'' if rooms == 1 else 's'} × {nights} night{'' if nights == 1 else 's'} × {money(line['rate_minor'])}: "
+                           f"{money(extra_amount(line))}"])
         else:
             blocks.append([line["name"], f"{line['quantity']} × {money(line['rate_minor'])}: {money(extra_amount(line))}"])
     return blocks
 
 
 def total_lines(quotation: Quotation) -> tuple[list[str], str, list[str]]:
-    """(lines above the total, the total, lines below it): subtotal and discount; amount received and balance due."""
+    """(lines above the total, the total, lines below it): subtotal, discount and tax; amount received and balance due."""
     money = functools.partial(itinerary_pdf.money, currency=quotation.currency)
-    above = ([f"Subtotal: {money(quotation.subtotal_minor)}", f"Discount: -{money(quotation.discount_minor)}"]
-             if quotation.discount_minor else [])
+    above = ([f"Subtotal: {money(quotation.subtotal_minor)}",
+              *([f"Discount: -{money(quotation.discount_minor)}"] if quotation.discount_minor else []),
+              *([f"Tax: {money(quotation.tax_minor)}"] if quotation.tax_minor else [])]
+             if quotation.discount_minor or quotation.tax_minor else [])
     below = ([f"Amount received: {money(quotation.received_minor)}",
               f"Balance due: {money(quotation.total_minor - quotation.received_minor)}"] if quotation.show_balance else [])
     return above, f"Total: {money(quotation.total_minor)}", below
@@ -713,7 +729,7 @@ async def revise(quotation: Quotation, viewer: BackOfficeUser, body: QuotationRe
         stored = {**_manual_revision(quotation, body), **fields}
         _check_amounts(stored.get("fare_minor", quotation.fare_minor), stored.get("markup_minor", quotation.markup_minor),
                        stored.get("extra_lines", quotation.extra_lines), stored.get("discount_minor", quotation.discount_minor),
-                       quotation.received_minor)
+                       quotation.received_minor, stored.get("tax_minor", quotation.tax_minor))
         fare_minor = stored.pop("fare_minor", None)
         return await run_in_threadpool(store.revise, quotation.id, fields=stored, fare_minor=fare_minor)
     if body.manual is not None:
@@ -735,7 +751,7 @@ async def send(quotation: Quotation) -> Quotation:
 
 # ---------- views ----------
 
-def _trip(quotation: Quotation) -> tuple[Trip, Travelers]:
+def trip_of(quotation: Quotation) -> tuple[Trip, Travelers]:
     if is_manual(quotation):
         return _manual_trip(quotation)
     request = quotation.search_request
@@ -765,7 +781,7 @@ def quoted_by(quotation: Quotation) -> str:
 
 
 def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
-    trip, travelers = _trip(quotation)
+    trip, travelers = trip_of(quotation)
     money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
     at = now()
     return QuotationView(
@@ -780,7 +796,7 @@ def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
 
 
 def public_view(quotation: Quotation) -> PublicQuotationView:
-    trip, travelers = _trip(quotation)
+    trip, travelers = trip_of(quotation)
     at = now()
     return PublicQuotationView(
         product=product_of(quotation), **manual_parts(quotation, public=True),
@@ -850,7 +866,7 @@ def _airline_line(flight: dict) -> str:
     return line if stringWidth(line, itinerary_pdf._fonts()[1], size) <= room else ""
 
 
-def _stops_line(flight: dict, group: bool) -> str:
+def stops_line(flight: dict, group: bool) -> str:
     """"1 stop via Sharjah, 8h 40m" (the wait at the stop); "" for a direct flight."""
     cities = flight.get("stop_cities") or []
     stops = flight.get("stops")
@@ -870,13 +886,6 @@ def _stops_line(flight: dict, group: bool) -> str:
     return f"{head} via " + ", ".join(_place(city) + (f" ({wait})" if wait else "") for city, wait in zip(cities, waits))
 
 
-def _bags(text: str) -> str:
-    """The short baggage form, with "hand baggage" and "checked" said only where the form itself says which ("7+20 kg" is hand +
-    checked); anything else (a lone "7 kg", "2 pc") is left as is, never guessed."""
-    found = re.fullmatch(r"(\d+)\+(\d+(?:\+\d+)*) kg", text.strip())
-    return f"{found[1]} kg hand baggage + {found[2]} kg checked" if found else text
-
-
 def flight_lines(flight: dict, group: bool) -> list[tuple[str, str]]:
     """(kind, text) for one flight: route, airline, date, times, stops, baggage. A line with nothing to say is left out."""
     origin, destination = (flight.get("origin") or "").upper(), (flight.get("destination") or "").upper()
@@ -885,19 +894,18 @@ def flight_lines(flight: dict, group: bool) -> list[tuple[str, str]]:
     days = (lands - leaves).days if leaves and lands else 0
     if arrives and days:
         arrives += f" ({days:+d})"  # arrives days later: there is no arrival date line
-    bags = _bags(flight.get("baggage") or baggage.UNKNOWN)
     lines = [("route", f"{_place(origin)} to {_place(destination)}"),
              ("airline", _airline_line(flight)),
              ("date", f"{leaves:%a}, {leaves.day} {leaves:%b %Y}" if leaves else ""),
              ("times", " · ".join(part for part in (f"Departs {departs}" if departs else "", f"Arrives {arrives}" if arrives else "") if part)),
-             ("stops", _stops_line(flight, group)),
-             ("baggage", bags if bags.startswith("Baggage") else f"Baggage: {bags}")]
+             ("stops", stops_line(flight, group)),
+             ("baggage", baggage.bags_text(flight.get("baggage")))]
     return [(kind, text) for kind, text in lines if text]
 
 
 def party_line(quotation: Quotation) -> str:
     """Who and which cabin the price is for; "" for the usual one adult in economy."""
-    trip, travelers = _trip(quotation)
+    trip, travelers = trip_of(quotation)
     if (travelers.adults, travelers.children, travelers.infants) == (1, 0, 0) and trip.cabin == "economy":
         return ""
     return f"{_travelers_text(travelers)} · {trip.cabin.replace('_', ' ').capitalize()}"

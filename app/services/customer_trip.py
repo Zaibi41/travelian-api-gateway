@@ -21,7 +21,8 @@ from app.core.field_visibility import NONE
 from app.core.titles import title_text
 from app.db import agencies, agency_logos, booking_people, bookings, customer_links, hotel_bookings as hotel_store
 from app.schemas.customer_links import PublicTrip, TripBrand, TripFlight, TripHotel, TripPassenger
-from app.services import admin_bookings, baggage, flight_words, itinerary_pdf, itinerary_print
+from app.documents import itinerary
+from app.services import admin_bookings, baggage, flight_words, itinerary_pdf
 from app.services.group_ticketing_status import ticketing_status
 
 DAYS_AFTER_TRAVEL = 30
@@ -194,7 +195,7 @@ def view(booking, now: datetime) -> PublicTrip:
         passengers = [p.model_copy(update={"ticket_number": t.ticket_number}) for p, t in zip(passengers, travelers)]
     pnr = document.pnr if document else admin_bookings.visible_pnr(booking, NONE)
     return PublicTrip(
-        brand=brand, reference=booking.booking_id, pnr=pnr, status=itinerary_print._status(full, now)[0],
+        brand=brand, reference=booking.booking_id, pnr=pnr, status=itinerary.status(full, now)[0],
         flights=[_flight(segment, booking.product) for segment in _legs(booking)], passengers=passengers,
         document=None if document is None or not document.segments else "eticket" if document.state == "issued" else "itinerary")
 

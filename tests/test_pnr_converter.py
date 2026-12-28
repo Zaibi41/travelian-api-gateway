@@ -7,6 +7,8 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
+from app.documents.model import Brand
+from app.services import airline_logos
 from app.core.agency_user import require_booking_user
 from app.core.field_visibility import BackOfficeUser, resolve_visibility
 from app.core.modules import module_for_path, required_level
@@ -238,7 +240,7 @@ def test_itinerary_file(client, monkeypatch, format, start):
     from app.core import modules
 
     monkeypatch.setattr(modules, "_check", lambda *args, **kwargs: None)
-    monkeypatch.setattr(itinerary_pdf, "_airline_logo", lambda *args: None)
+    monkeypatch.setattr(airline_logos, "logo_for", lambda code, name=None: (code, None))
     response = client.post(f"/v1/agent-tools/pnr/itinerary?format={format}", json={"text": SABRE_MULTI},
                            headers={"Authorization": "Bearer test"})
     assert response.status_code == 200, response.text
@@ -250,10 +252,11 @@ def test_itinerary_file(client, monkeypatch, format, start):
 def test_an_agency_print_carries_only_the_agencys_brand(monkeypatch):
     import fitz
 
-    monkeypatch.setattr(itinerary_pdf, "_airline_logo", lambda *args: None)
+    monkeypatch.setattr(airline_logos, "logo_for", lambda code, name=None: (code, None))
     document = pnr_itinerary.document(convert(AMADEUS_ROUND))
-    document.agency_name, document.agency_contact = "Sample Travel Agency With A Very Long Name (Private) Limited", ["0300 0000000"]
+    document.brand = Brand("Sample Travel Agency With A Very Long Name (Private) Limited", None, ["0300 0000000"])
     text = "".join(page.get_text() for page in fitz.open(stream=pnr_itinerary.render(document, pnr_converter.datetime.now(pnr_converter.timezone.utc), "pdf")))
+    text = " ".join(text.split())
     assert "Sample Travel Agency" in text and "0300 0000000" in text and "Alpha Tester" in text
     for absent in ("travelian.pk", "Travelian", "Status", "Passport\n"):
         assert absent not in text

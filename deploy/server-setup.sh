@@ -65,6 +65,8 @@ fi
 
 apt-get update -q
 apt-get install -y -q postgresql debian-keyring debian-archive-keyring apt-transport-https curl gnupg
+# Quotations and invoices (app/documents, WeasyPrint).
+apt-get install -y -q libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
 
 if ! command -v caddy >/dev/null; then
     echo "Installing Caddy..."

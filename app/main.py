@@ -91,6 +91,7 @@ if settings.cors_allowed_origins:
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         # X-Booking-Token: the website guest's booking token (GET /v1/public/bookings/{ref}, PayFast checkout).
         allow_headers=["Authorization", "Content-Type", "X-Booking-Token"],
+        expose_headers=["X-Page-Count"],  # quotation images: one per page
         max_age=600,
     )
 # Added last, so it is outermost: CORS preflights and error responses get the header too.

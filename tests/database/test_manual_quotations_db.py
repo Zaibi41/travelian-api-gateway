@@ -1,7 +1,6 @@
 """Manual quotations end to end (routes, store, renderers): prices worked out by the gateway, scope, accept without booking,
 and nothing internal on anything the customer receives."""
 
-import base64
 import json
 from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
@@ -16,7 +15,8 @@ from app.api.routes import quotations as routes
 from app.core.agency_user import AgencyViewer, require_booking_user
 from app.core.field_visibility import NONE, BackOfficeUser
 from app.db import quotations as store
-from app.services import live_flights, public_booking, quotation_image, quotation_pdf, quotations as service
+from app.services import live_flights, public_booking, quotations as service
+from tests.documents import quotation_pdf
 
 GO = (date.today() + timedelta(days=40)).isoformat()
 BACK_AGAIN = (date.today() + timedelta(days=54)).isoformat()
@@ -108,7 +108,7 @@ def test_a_markup_that_does_not_divide_keeps_each_price_whole_paisa_and_the_tota
 
 def test_the_preview_saves_nothing_and_saving_refuses_another_total(api):
     preview = api.post("/v1/quotations/manual/preview", json=UMRAH).json()
-    assert base64.b64decode(preview["image"])[:8] == b"\x89PNG\r\n\x1a\n" and count(api) == 0
+    assert "QUOTATION" in preview["html"] and count(api) == 0
     refused = api.post("/v1/quotations/manual", json={**UMRAH, "expected_total_minor": preview["total"]["amount_minor"] + 1})
     assert refused.status_code == 409 and refused.json()["code"] == "price_changed" and count(api) == 0
     made = create(api, expected_total_minor=preview["total"]["amount_minor"], valid_until=preview["valid_until"])
@@ -150,39 +150,39 @@ def test_a_wrong_flight_quote_is_refused(api, change):
              "Meals: Breakfast", "Madinah: Hotel Taiba", "6 nights · 200 m to Masjid an-Nabawi", "✓ Visa", "✓ Transport", "Ticket not included",
              "Private car, airport to hotel", "Price per person", "Sharing: Rs 202,611 × 2", "Quad: Rs 222,500", "Triple: Rs 242,500",
              "Double: Rs 282,500 × 1", "Child: Rs 152,500 × 1", "Infant: Rs 40,000 × 1", "Total: Rs 880,222", "Passport valid for 6 months.", "Valid until"],
-     ["Umrah Price Estimation", "Quotation for Ayesha Khan", "15-day Standard", "from Lahore", "Traveler Details", "Total Members", "Package Details",
-      "Makkah Stay", "8 Nights", "6 Nights", "Visa", "Transport", "Private car, airport to hotel", "Air Ticket", "Not included", "Hotel Details",
-      "Makkah Hotel", "Al Safwah", "450 m to the Haram", "Madinah Hotel", "Taiba", "200 m to Masjid", "Meals: Breakfast", "Estimated Total Cost",
-      "Rs 880,222", "Price per person", "Sharing: Rs 202,611 × 2", "Quad: Rs 222,500", "Child: Rs 152,500 × 1", "Important Note",
-      "Passport valid for 6 months.", "Valid until", "Prepared by Al Noor"]),
+     ["QUOTATION", "Al Noor", "PREPARED FOR", "Ayesha Khan", "TRIP SUMMARY", "15-day Standard · from Lahore", "ACCOMMODATION", "Hotel Al Safwah",
+      "8 nights", "450 m", "to the Haram", "Breakfast", "Hotel Taiba", "6 nights", "to Masjid an-Nabawi", "PACKAGE PRICE", "Adult · Sharing",
+      "PKR 202,611", "Adult · Quad room", "PKR 222,500", "Child", "PKR 152,500", "Infant", "PKR 40,000", "Adult · Triple room", "PKR 242,500", "INCLUSIONS",
+      "Visa", "Transport", "Ticket not included", "Private car, airport to hotel", "Total package price", "PKR 880,222", "Passport valid for 6 months.",
+      "Valid until", "Prepared by"]),
     (FLIGHT, ["Quotation for Bilal", "Saudia SV 735", "Baggage: 2x23 kg", "Adult: Rs 110,000 × 2", "Infant: Rs 11,000 × 1",
               "Total: Rs 231,000", "Non-refundable, date change Rs 5,000", "Valid until"],
-     ["Flight Price Estimation", "Quotation for Bilal", "Saudia SV 735", "Baggage: 2x23 kg", "Adult: Rs 110,000 × 2", "Infant: Rs 11,000 × 1",
-      "Estimated Total Cost", "Rs 231,000", "Non-refundable, date change Rs 5,000", "Valid until", "Prepared by Al Noor"]),
+     ["QUOTATION", "Al Noor", "PREPARED FOR", "Bilal", "SV 735", "Saudia", "Baggage: 2x23 kg", "AIR FARES", "PKR 110,000", "PKR 11,000",
+      "Total price", "PKR 231,000", "Non-refundable, date change Rs 5,000", "Valid until", "Prepared by"]),
 ])
 def test_the_image_pdf_message_and_public_page_have_the_quote_and_nothing_internal(api, body, shown, on_page):
     made = create(api, body)
     quotation = store.get(made["id"])
     png = api.get(f"/v1/quotations/{made['id']}/image")
-    assert png.content[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(png.content[16:20], "big") == 1080
-    image = words(quotation_image._pdf(quotation, service.now()))  # the text the PNG is drawn from
+    assert png.content[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(png.content[16:20], "big") == 1654
+    image = words(quotation_pdf(quotation, service.now()))  # the text the PNG is drawn from
     pdf = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
     share = api.get(f"/v1/quotations/{made['id']}/share").json()
     for text, parts in ((image, on_page), (pdf, on_page), (" ".join(share["image_text"].split()), shown)):
         for part in parts:
-            assert part in text, part
+            assert part.lower() in text.lower(), part
         assert "Al Noor" in text
     assert "+923001234567" in image and "travelian" not in image.lower() and "travelian" not in pdf.lower()
     public = api.get(f"/v1/public/quotations/{made['share_token']}").json()
     assert public["total"] == made["total"] and public["price_lines"] == made["price_lines"]
-    customer = "\n".join([image, pdf, share["image_text"], share["whatsapp_text"], json.dumps(public)]).lower().replace("estimated total cost", "")  # the page's heading, not a cost
+    customer = "\n".join([image, pdf, share["image_text"], share["whatsapp_text"], json.dumps(public)]).lower()
     costs = [line["cost_minor"] for line in body["prices"] if line["count"]]
     for internal in ("cost", "markup", "supplier", "ag-noor", "u-noor-secret", made["id"]):
         assert internal not in customer, internal
     for cost in costs:
         if cost % 1_000_000:  # a cost unlike any selling price
             assert f"{cost // 100:,}" not in customer and str(cost) not in customer
-    assert quotation_pdf.render(quotation, service.now())[:4] == b"%PDF"
+    assert quotation_pdf(quotation, service.now())[:4] == b"%PDF"
 
 
 def test_an_agency_sees_and_changes_only_its_own(api):
@@ -257,13 +257,28 @@ def test_visa_and_service_lines_are_priced_by_the_gateway_and_counted_in_the_tot
     assert [line["amount"]["amount_minor"] for line in made["extra_lines"]] == [7_500_000, 2_000_000]
     assert made["total"]["amount_minor"] == made["subtotal"]["amount_minor"] == plain + 9_500_000
     assert store.get(made["id"]).extra_lines == [VISA, CAR]
-    text = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
-    for part in ("Visa: Saudi Arabia, Umrah visa, Single entry", "Processing time: 5 days", "3 passengers × Rs 25,000: Rs 75,000",
-                 "Private transport", "2 × Rs 10,000: Rs 20,000"):
+    text = " ".join(words(api.get(f"/v1/quotations/{made['id']}/pdf").content).split())
+    for part in ("VISA SERVICES", "Saudi Arabia", "Umrah visa", "Single entry", "5 days", "3 PKR 25,000 PKR 75,000",
+                 "Private transport 2 PKR 10,000 PKR 20,000"):
         assert part in text, part
 
 
-@pytest.mark.parametrize("line", [{**VISA, "passengers": 0}, {**VISA, "fee_minor": -1}, {**CAR, "quantity": 0}, {**CAR, "amount": 1},
+HOTEL = {"kind": "hotel", "hotel": "Synthetic Hotel", "city": "Dubai", "check_in": "2027-03-12", "check_out": "2027-03-16", "rooms": 2,
+         "rate_minor": 1_000_000}
+
+
+def test_a_priced_hotel_stay_is_rooms_times_nights_times_rate_and_prints_as_accommodation(api):
+    plain = create(api, FLIGHT)["total"]["amount_minor"]
+    made = create(api, FLIGHT, extra_lines=[HOTEL])
+    line = made["extra_lines"][0]
+    assert (line["nights"], line["amount"]["amount_minor"]) == (4, 8_000_000)
+    assert made["total"]["amount_minor"] == plain + 8_000_000
+    assert store.get(made["id"]).extra_lines == [HOTEL]
+    text = " ".join(words(api.get(f"/v1/quotations/{made['id']}/pdf").content).split())
+    assert "ACCOMMODATION" in text and "Synthetic Hotel" in text and "PKR 80,000" in text and "4 nights" in text
+
+
+@pytest.mark.parametrize("line", [{**HOTEL, "check_out": "2027-03-12"}, {**HOTEL, "rooms": 0}, {**VISA, "passengers": 0}, {**VISA, "fee_minor": -1}, {**CAR, "quantity": 0}, {**CAR, "amount": 1},
                                   {"kind": "hotel", "name": "x", "quantity": 1, "rate_minor": 1}])
 def test_a_wrong_extra_line_is_refused(api, line):
     assert api.post("/v1/quotations/manual", json={**UMRAH, "extra_lines": [line]}).status_code == 422 and count(api) == 0
@@ -273,7 +288,7 @@ def test_nights_are_worked_out_from_check_in_and_check_out(api):
     made = create(api)
     assert (made["package"]["makkah"]["nights"], made["package"]["madinah"]["nights"]) == (8, 6)
     assert "nights" not in made["manual"]["umrah"]["makkah"]
-    assert "6 Feb to 14 Feb" in words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    assert "6 Feb 2027 – 14 Feb 2027" in words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
     for change in ({"check_out": GO}, {"nights": 3}):
         package = {**UMRAH["umrah"], "makkah": {**UMRAH["umrah"]["makkah"], **change}}
         assert api.post("/v1/quotations/manual", json={**UMRAH, "umrah": package}).status_code == 422
@@ -286,8 +301,8 @@ def test_a_discount_shows_subtotal_discount_and_total_and_cannot_exceed_the_subt
         assert refused.status_code == 422 and refused.json()["code"] == "discount_too_large"
     made = create(api, discount_minor=1_000_000)
     assert made["total"]["amount_minor"] == subtotal - 1_000_000 and made["discount"]["amount_minor"] == 1_000_000
-    text = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
-    assert "Subtotal: Rs 880,222" in text and "Discount: -Rs 10,000" in text and "Total: Rs 870,222" in text
+    text = " ".join(words(api.get(f"/v1/quotations/{made['id']}/pdf").content).split())
+    assert "Subtotal PKR 880,222" in text and "Discount – PKR 10,000" in text and "Total package price PKR 870,222" in text
     assert create(api, discount_minor=subtotal)["total"]["amount_minor"] == 0
 
 
@@ -314,8 +329,8 @@ def test_amount_received_gives_a_balance_and_posts_nothing(api):
     assert "balance" not in api.get(f"/v1/public/quotations/{made['share_token']}").json()
     api.post(f"/v1/quotations/{made['id']}/accept", json={})  # money often comes after the yes
     assert api.post(url, json={"received_minor": 5_000_000, "show_balance": True}).status_code == 200
-    text = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
-    assert "Amount received: Rs 50,000" in text and "Balance due: Rs 830,222" in text
+    text = " ".join(words(api.get(f"/v1/quotations/{made['id']}/pdf").content).split())
+    assert "Amount received PKR 50,000" in text and "Balance due PKR 830,222" in text
     assert api.post(url, json={"received_minor": total + 1}).json()["code"] == "received_too_large"
     assert [api.connection.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in money_tables] == before
     api.state["viewer"] = OTHER
@@ -398,7 +413,7 @@ def test_what_was_not_added_is_not_on_the_quote(api):
     share = api.get(f"/v1/quotations/{made['id']}/share").json()
     printed = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
     for text in (printed, share["image_text"]):
-        assert "Hotel One" in text and "Rs 200,000" in text
+        assert "Hotel One" in text and ("Rs 200,000" in text or "PKR 200,000" in text)
         for absent in ("Quotation for", "Departure", "Departs", "Check-in", "Night", " m to ", "Meals", "per person", "Valid until", "None"):
             assert absent not in text, absent
     public = api.get(f"/v1/public/quotations/{made['share_token']}").json()

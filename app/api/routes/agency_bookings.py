@@ -22,6 +22,7 @@ from app.core.field_visibility import NONE
 from app.db import booking_people
 from app.schemas.admin_bookings import BookingDetail, BookingList, BookingStatus, Card, DateType, IssuanceStatus, PaymentStatus, Product
 from app.schemas.admin_dashboard import Period
+from app.documents import common as document_common, invoice as invoice_document, respond
 from app.services import admin_bookings as service
 from app.services import itinerary_pdf as itinerary_pdf_service
 
@@ -155,9 +156,9 @@ async def agency_invoice(viewer: Viewer, booking_id: Annotated[str, Path(max_len
     except SQLAlchemyError:
         raise HTTPException(503, "Booking details are not available.") from None
     document = itinerary_pdf_service.document_for(booking, people, pnr=service.visible_pnr(booking, NONE), show_fare=True)
-    document.kind = "invoice"
-    await run_in_threadpool(itinerary_pdf_service.brand_for_agency, document, viewer.agency_id)
-    document.issuer = document.agency_name
-    content = await run_in_threadpool(itinerary_pdf_service.render, document, _now())
+
+    def invoice():
+        return invoice_document.from_booking(document, document_common.brand(viewer.agency_id), _now())
+
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
-    return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{safe}-invoice.pdf"', "Cache-Control": "no-store"})
+    return await run_in_threadpool(lambda: respond.pdf(invoice(), f"{safe}-invoice.pdf", "attachment"))

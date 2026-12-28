@@ -15,12 +15,20 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.agency_user import BookingViewer, agency_id_of
 from app.db import pnr_invoice_numbers
 from app.schemas.pnr_converter import PnrConversion, PnrInvoice, PnrInvoiceNumber, PnrText
-from app.services import itinerary_pdf, pnr_converter, pnr_invoice, pnr_itinerary
+from app.documents import common as document_common, invoice as invoice_document, respond
+from app.services import itinerary_pdf, pnr_converter, pnr_itinerary
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/agent-tools/pnr", tags=["agent tools"],
                    responses={401: {"description": "Not signed in."}, 403: {"description": "Role may not use agent tools."}})
+
+
+def _travelian_accounts() -> list:
+    """Travelian's bank accounts as the checkout shows them, those with a number or IBAN to print."""
+    from app.services import public_booking
+
+    return [account for account in public_booking.bank_accounts() if account.account_number or account.iban]
 
 
 def _now() -> datetime:
@@ -84,13 +92,14 @@ async def pnr_invoice_file(viewer: BookingViewer, body: PnrInvoice):
     conversion = await _convert(body.text)
     if not conversion.flights:
         raise HTTPException(422, "No flights were found in this text.")
-    document = pnr_itinerary.document(conversion)
-    accounts = []
-    if agency_id := agency_id_of(viewer):
-        await run_in_threadpool(itinerary_pdf.brand_for_agency, document, agency_id)
-    else:  # agencies store no bank details, so only Travelian's invoice has them
-        accounts = await run_in_threadpool(pnr_invoice.travelian_accounts)
-    content = await run_in_threadpool(pnr_invoice.render, document, conversion, body, accounts, _now())
+    document_itinerary = pnr_itinerary.document(conversion)
+    agency_id, accounts = agency_id_of(viewer), []
+    if not agency_id:  # agencies store no bank details, so only Travelian's invoice has them
+        accounts = await run_in_threadpool(_travelian_accounts)
+
+    def document():
+        brand = document_common.brand(agency_id)
+        return invoice_document.from_pnr(body, conversion, document_itinerary.travelers, brand, accounts, _now(), document_itinerary.pnr)
+
     name = re.sub(r"[^A-Za-z0-9_-]", "-", body.invoice_number)
-    return Response(content, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{name}.pdf"', "Cache-Control": "no-store"})
+    return await run_in_threadpool(lambda: respond.pdf(document(), f"{name}.pdf", "attachment"))

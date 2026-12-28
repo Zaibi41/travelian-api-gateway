@@ -12,7 +12,8 @@ from app.main import app
 
 pytestmark = pytest.mark.module_access
 TERMS = {"body": "## 1. Booking Terms\nText.\n\n{group-fare-notice}"}
-CONTACT = {"phone": "+92 300 1234567", "whatsapp": "923001234567", "email": "help@travelian.pk"}
+CONTACT = {"phone": "+92 300 1234567", "whatsapp": "923001234567", "email": "help@travelian.pk",
+           "tagline": "Synthetic tagline", "office_address": "1 Sample Road, Lahore"}
 
 
 def sign_in(connection, role_id):

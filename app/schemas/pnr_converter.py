@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.quotations import ExtraHotelInput
+
 #: A booking's text is a few thousand characters; this leaves room for long portal pages.
 MAX_TEXT = 20_000
 #: Rs 1,000,000,000 in paisa.
@@ -21,7 +23,8 @@ class PnrText(BaseModel):
 class PnrInvoiceLine(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     description: str = Field(min_length=1, max_length=160)
-    amount_minor: int = Field(ge=0, le=MAX_AMOUNT, description="Paisa, as typed by the agent.")
+    quantity: int = Field(default=1, ge=1, le=999, description="Printed as Qty: the amount is quantity x amount_minor.")
+    amount_minor: int = Field(ge=0, le=MAX_AMOUNT, description="The rate: paisa for one, as typed by the agent.")
 
 
 class PnrInvoice(PnrText):
@@ -31,18 +34,25 @@ class PnrInvoice(PnrText):
     bill_to_name: str = Field(min_length=1, max_length=120)
     bill_to_details: str | None = Field(default=None, max_length=200, description="Phone, email or address, as typed.")
     lines: list[PnrInvoiceLine] = Field(min_length=1, max_length=20)
+    hotels: list[ExtraHotelInput] = Field(default_factory=list, max_length=10, description="Priced hotel stays: rooms x nights x rate per night.")
     discount_minor: int = Field(default=0, ge=0, le=MAX_AMOUNT)
+    tax_minor: int = Field(default=0, ge=0, le=MAX_AMOUNT, description="Added after the discount; printed only when entered.")
     amount_due_minor: int | None = Field(default=None, ge=0, le=MAX_AMOUNT,
-                                         description="Absent: the items' total less the discount.")
+                                         description="Absent: the items' total less the discount, plus the tax.")
+
+    @property
+    def items_total(self) -> int:
+        hotels = sum(hotel.rooms * (hotel.check_out - hotel.check_in).days * hotel.rate_minor for hotel in self.hotels)
+        return sum(line.quantity * line.amount_minor for line in self.lines) + hotels
 
     @model_validator(mode="after")
     def amounts_fit(self) -> "PnrInvoice":
         if not self.bill_to_name.strip():
             raise ValueError("Enter who the invoice is billed to.")
-        total = sum(line.amount_minor for line in self.lines)
+        total = self.items_total
         if self.discount_minor > total:
             raise ValueError("The discount is more than the items' total.")
-        if self.amount_due_minor is not None and self.amount_due_minor > total - self.discount_minor:
+        if self.amount_due_minor is not None and self.amount_due_minor > total - self.discount_minor + self.tax_minor:
             raise ValueError("The amount due is more than the total.")
         return self
 
