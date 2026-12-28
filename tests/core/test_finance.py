@@ -130,3 +130,82 @@ def test_audit_log_hides_cost_details_without_cost_grant(monkeypatch):
     monkeypatch.setattr(finance, "audit_people", lambda: [])
     body = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()
     assert body["entries"][0]["after"] is None and body["entries"][0]["action"] == "supplier_charge_recorded"
+
+
+def _audit_entry(action, entity_type, before=None, after=None, reason="Supplier billed Rs 457.70", entity_id="e1"):
+    from datetime import datetime, timezone
+
+    from app.db import finance
+
+    return finance.AuditEntry(1, datetime.now(timezone.utc), "u", "super_admin", action, entity_type, entity_id, None, before, after, reason)
+
+
+#: Each audit action that carries supplier cost, balances or margin, with 45770 standing for the amount.
+_COST_ENTRIES = [
+    ("ticket_sale_recorded", "ticket_sale", None, {"cost_minor": 45_770, "sale_minor": 50_000}),
+    ("ticket_sale_corrected", "ticket_sale", {"cost_minor": 45_770, "passengers": [["A B", "214-1", 45_770, 50_000]]},
+     {"cost_minor": 45_770, "passengers": [["A B", "214-1", 45_770, 50_000]]}),
+    ("ticket_sale_voided", "ticket_sale", {"cost_minor": 45_770, "passengers": [["A B", None, 45_770, 50_000]]}, {"state": "deleted"}),
+    ("ticket_sale_supplier_paid", "ticket_sale", {"supplier_payment": "unpaid"}, {"supplier_payment": "bank_transfer", "amount_minor": 45_770}),
+    ("ticket_sale_charge_recorded", "ticket_sale", None, {"charge_type": "penalty", "amount_minor": 45_770, "passed_on_minor": 45_770}),
+    ("supplier_billable_set", "booking", {"billable_minor": 45_770}, {"billable_minor": 45_770}),
+    ("supplier_payment_settled", "booking", None, {"billable_minor": 45_770, "credit_used_minor": 45_770, "method": "fresh"}),
+    ("supplier_refund_opened", "supplier_refund", None, {"supplier_id": "airsial", "amount_minor": 45_770}),
+    ("supplier_opening_set", "supplier", None, {"amount_minor": 45_770}),
+    ("supplier_updated", "supplier", {"low_threshold_minor": 45_770}, {"low_threshold_minor": 45_770}),
+    ("supplier_charge_recorded", "supplier_charge", None, {"amount_minor": 45_770}),
+    ("pricing_rule_changed", "pricing_rule", {"amount_minor": 45_770}, {"percent_bp": 45_770}),
+    ("agency_pricing_rule_added", "agency", None, {"amount_minor": 45_770}),
+    ("a_new_action", "booking", None, {"nested": [{"supplier_cost_minor": 45_770}]}),
+]
+
+
+@pytest.mark.parametrize("action,entity_type,before,after", _COST_ENTRIES, ids=[e[0] for e in _COST_ENTRIES])
+def test_audit_log_leaves_out_cost_without_cost_grant(monkeypatch, action, entity_type, before, after):
+    from app.api.routes.finance import COST_ACTIONS, COST_ENTITIES
+    from app.db import finance
+
+    # Only the actions about a supplier amount carry a reason that could name it.
+    reasoned = action in COST_ACTIONS or entity_type in COST_ENTITIES
+    entry = _audit_entry(action, entity_type, before, after, reason="Billed 45770" if reasoned else None)
+    monkeypatch.setattr(finance, "list_audit", lambda **kw: ([entry], 1))
+    monkeypatch.setattr(finance, "audit_names", lambda entries: {})
+    monkeypatch.setattr(finance, "audit_people", lambda: [])
+    response = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log")
+    assert response.status_code == 200 and "45770" not in response.text
+    app.dependency_overrides.clear()
+    assert "45770" in _client(monkeypatch, "staff", {fv.FINANCE, fv.SEE_COST_AND_MARGIN}).get("/v1/admin/finance/audit-log").text
+
+
+def test_audit_log_keeps_what_is_not_cost(monkeypatch):
+    from app.db import finance
+
+    entries = [_audit_entry("ticket_sale_corrected", "ticket_sale", {"sale_minor": 100},
+                            {"sale_minor": 200, "passengers": [["A B", "214-1", 9, 200]]}, reason="Wrong sale price"),
+               _audit_entry("agency_wallet_adjustment", "agency_wallet", {"balance_minor": 5}, {"amount_minor": 6}, reason="Correction")]
+    monkeypatch.setattr(finance, "list_audit", lambda **kw: (entries, 2))
+    monkeypatch.setattr(finance, "audit_names", lambda entries: {})
+    monkeypatch.setattr(finance, "audit_people", lambda: [])
+    first, second = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()["entries"]
+    assert first["after"] == {"sale_minor": 200, "passengers": [["A B", "214-1", 200]]} and first["reason"] == "Wrong sale price"
+    assert second["before"] == {"balance_minor": 5} and second["after"] == {"amount_minor": 6}
+
+
+@pytest.mark.parametrize("kind", sorted(["ticket_without_charge", "charge_differs_from_cost", "supplier_line_not_found",
+                                         "supplier_statement_differs", "bank_line_not_found"]))
+def test_audit_log_hides_supplier_mismatches_without_cost_grant(monkeypatch, kind):
+    """The same kinds the reconciliation screen keeps from viewers without cost and margin."""
+    from app.db import finance
+    from app.db.reconciliation import SUPPLIER_KINDS
+
+    entry = _audit_entry("mismatch_resolved", "recon_mismatch", {"status": "open", "kind": kind}, {"status": "resolved"},
+                         reason="Supplier charged 45770")
+    monkeypatch.setattr(finance, "list_audit", lambda **kw: ([entry], 1))
+    monkeypatch.setattr(finance, "audit_names", lambda entries: {})
+    monkeypatch.setattr(finance, "audit_people", lambda: [])
+    hidden = kind in SUPPLIER_KINDS
+    seen = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()["entries"][0]
+    assert (seen["reason"] is None, seen["before"] is None, seen["after"] is None) == (hidden, hidden, hidden)
+    app.dependency_overrides.clear()
+    full = _client(monkeypatch, "staff", {fv.FINANCE, fv.SEE_COST_AND_MARGIN}).get("/v1/admin/finance/audit-log").json()["entries"][0]
+    assert full["reason"] == "Supplier charged 45770" and full["before"]["kind"] == kind
