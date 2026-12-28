@@ -145,15 +145,22 @@ def test_a_wrong_flight_quote_is_refused(api, change):
     assert api.post("/v1/quotations/manual", json={**FLIGHT, **change}).status_code == 422 and count(api) == 0
 
 
-@pytest.mark.parametrize("body,shown", [
+@pytest.mark.parametrize("body,shown,on_page", [
     (UMRAH, ["Quotation for Ayesha Khan", "15-day Standard", "Departure from Lahore", "Makkah: Hotel Al Safwah", "Check-in", "Check-out", "8 nights · 450 m to the Haram",
              "Meals: Breakfast", "Madinah: Hotel Taiba", "6 nights · 200 m to Masjid an-Nabawi", "✓ Visa", "✓ Transport", "Ticket not included",
              "Private car, airport to hotel", "Price per person", "Sharing: Rs 202,611 × 2", "Quad: Rs 222,500", "Triple: Rs 242,500",
-             "Double: Rs 282,500 × 1", "Child: Rs 152,500 × 1", "Infant: Rs 40,000 × 1", "Total: Rs 880,222", "Passport valid for 6 months.", "Valid until"]),
+             "Double: Rs 282,500 × 1", "Child: Rs 152,500 × 1", "Infant: Rs 40,000 × 1", "Total: Rs 880,222", "Passport valid for 6 months.", "Valid until"],
+     ["Umrah Price Estimation", "Quotation for Ayesha Khan", "15-day Standard", "from Lahore", "Traveler Details", "Total Members", "Package Details",
+      "Makkah Stay", "8 Nights", "6 Nights", "Visa", "Transport", "Private car, airport to hotel", "Air Ticket", "Not included", "Hotel Details",
+      "Makkah Hotel", "Al Safwah", "450 m to the Haram", "Madinah Hotel", "Taiba", "200 m to Masjid", "Meals: Breakfast", "Estimated Total Cost",
+      "Rs 880,222", "Price per person", "Sharing: Rs 202,611 × 2", "Quad: Rs 222,500", "Child: Rs 152,500 × 1", "Important Note",
+      "Passport valid for 6 months.", "Valid until", "Prepared by Al Noor"]),
     (FLIGHT, ["Quotation for Bilal", "Saudia SV 735", "Baggage: 2x23 kg", "Adult: Rs 110,000 × 2", "Infant: Rs 11,000 × 1",
-              "Total: Rs 231,000", "Non-refundable, date change Rs 5,000", "Valid until"]),
+              "Total: Rs 231,000", "Non-refundable, date change Rs 5,000", "Valid until"],
+     ["Flight Price Estimation", "Quotation for Bilal", "Saudia SV 735", "Baggage: 2x23 kg", "Adult: Rs 110,000 × 2", "Infant: Rs 11,000 × 1",
+      "Estimated Total Cost", "Rs 231,000", "Non-refundable, date change Rs 5,000", "Valid until", "Prepared by Al Noor"]),
 ])
-def test_the_image_pdf_message_and_public_page_have_the_quote_and_nothing_internal(api, body, shown):
+def test_the_image_pdf_message_and_public_page_have_the_quote_and_nothing_internal(api, body, shown, on_page):
     made = create(api, body)
     quotation = store.get(made["id"])
     png = api.get(f"/v1/quotations/{made['id']}/image")
@@ -161,14 +168,14 @@ def test_the_image_pdf_message_and_public_page_have_the_quote_and_nothing_intern
     image = words(quotation_image._pdf(quotation, service.now()))  # the text the PNG is drawn from
     pdf = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
     share = api.get(f"/v1/quotations/{made['id']}/share").json()
-    for text in (image, pdf, " ".join(share["image_text"].split())):
-        for part in shown:
+    for text, parts in ((image, on_page), (pdf, on_page), (" ".join(share["image_text"].split()), shown)):
+        for part in parts:
             assert part in text, part
         assert "Al Noor" in text
     assert "+923001234567" in image and "travelian" not in image.lower() and "travelian" not in pdf.lower()
     public = api.get(f"/v1/public/quotations/{made['share_token']}").json()
     assert public["total"] == made["total"] and public["price_lines"] == made["price_lines"]
-    customer = "\n".join([image, pdf, share["image_text"], share["whatsapp_text"], json.dumps(public)]).lower()
+    customer = "\n".join([image, pdf, share["image_text"], share["whatsapp_text"], json.dumps(public)]).lower().replace("estimated total cost", "")  # the page's heading, not a cost
     costs = [line["cost_minor"] for line in body["prices"] if line["count"]]
     for internal in ("cost", "markup", "supplier", "ag-noor", "u-noor-secret", made["id"]):
         assert internal not in customer, internal
@@ -266,7 +273,7 @@ def test_nights_are_worked_out_from_check_in_and_check_out(api):
     made = create(api)
     assert (made["package"]["makkah"]["nights"], made["package"]["madinah"]["nights"]) == (8, 6)
     assert "nights" not in made["manual"]["umrah"]["makkah"]
-    assert "Check-in" in words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    assert "6 Feb to 14 Feb" in words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
     for change in ({"check_out": GO}, {"nights": 3}):
         package = {**UMRAH["umrah"], "makkah": {**UMRAH["umrah"]["makkah"], **change}}
         assert api.post("/v1/quotations/manual", json={**UMRAH, "umrah": package}).status_code == 422
