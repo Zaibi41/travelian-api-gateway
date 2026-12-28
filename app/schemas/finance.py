@@ -401,6 +401,53 @@ class StatementImportRequest(StatementPreviewRequest):
     date_format: Literal["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD", "DD-MMM-YYYY"] = "DD/MM/YYYY"
 
 
+class AlfalahFileRequest(BaseModel):
+    """A Bank Alfalah settlement file (travelian#498). Read for this request only; not kept."""
+    content_base64: str = Field(min_length=1, max_length=2_800_000, description="The CSV or .xlsx file, base64. Up to 2 MB.")
+    header_row: int = Field(1, ge=1, le=50, description="The row of the file that holds the column names.")
+
+
+class AlfalahColumns(BaseModel):
+    reference: str = Field(min_length=1, max_length=500, description="The bank's transaction id, or the order id sent to it.")
+    amount: str = Field(min_length=1, max_length=500)
+    date: str = Field(min_length=1, max_length=500)
+    fee: str | None = Field(None, max_length=500, description="Shown only; nothing is recorded.")
+
+
+class AlfalahMatchRequest(AlfalahFileRequest):
+    columns: AlfalahColumns
+    date_format: Literal["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD", "DD-MMM-YYYY"] = "DD/MM/YYYY"
+
+
+class AlfalahFileRow(BaseModel):
+    line_no: int
+    reference: str | None = None
+    occurred_on: date | None = None
+    amount: BookingMoney
+    fee: BookingMoney | None = None
+    recorded: BookingMoney | None = Field(None, description="Charged to the customer (fare plus card fee).")
+    booking_reference: str | None = None
+    note: str | None = None
+
+
+class AlfalahRecordedPayment(BaseModel):
+    booking_reference: str
+    reference: str | None = Field(None, description="The bank's transaction id, or the order id.")
+    order_id: str | None = None
+    received_on: date
+    amount: BookingMoney
+
+
+class AlfalahMatchResult(BaseModel):
+    rows: int
+    date_from: date
+    date_to: date
+    matched: list[AlfalahFileRow]
+    amount_differs: list[AlfalahFileRow]
+    file_only: list[AlfalahFileRow]
+    not_in_file: list[AlfalahRecordedPayment] = Field(description="Payments dated within the file's dates that no row matches.")
+
+
 class StatementImportResult(BaseModel):
     import_id: str
     lines: int

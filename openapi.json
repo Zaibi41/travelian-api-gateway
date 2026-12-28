@@ -3301,6 +3301,300 @@
         "title": "AirlineTicketName",
         "type": "object"
       },
+      "AlfalahColumns": {
+        "properties": {
+          "amount": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Amount",
+            "type": "string"
+          },
+          "date": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Date",
+            "type": "string"
+          },
+          "fee": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown only; nothing is recorded.",
+            "title": "Fee"
+          },
+          "reference": {
+            "description": "The bank's transaction id, or the order id sent to it.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "amount",
+          "date"
+        ],
+        "title": "AlfalahColumns",
+        "type": "object"
+      },
+      "AlfalahFileRequest": {
+        "description": "A Bank Alfalah settlement file (travelian#498). Read for this request only; not kept.",
+        "properties": {
+          "content_base64": {
+            "description": "The CSV or .xlsx file, base64. Up to 2 MB.",
+            "maxLength": 2800000,
+            "minLength": 1,
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "header_row": {
+            "default": 1,
+            "description": "The row of the file that holds the column names.",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Header Row",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_base64"
+        ],
+        "title": "AlfalahFileRequest",
+        "type": "object"
+      },
+      "AlfalahFileRow": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "booking_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Booking Reference"
+          },
+          "fee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "line_no": {
+            "title": "Line No",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "occurred_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred On"
+          },
+          "recorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Charged to the customer (fare plus card fee)."
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "line_no",
+          "amount"
+        ],
+        "title": "AlfalahFileRow",
+        "type": "object"
+      },
+      "AlfalahMatchRequest": {
+        "properties": {
+          "columns": {
+            "$ref": "#/components/schemas/AlfalahColumns"
+          },
+          "content_base64": {
+            "description": "The CSV or .xlsx file, base64. Up to 2 MB.",
+            "maxLength": 2800000,
+            "minLength": 1,
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "date_format": {
+            "default": "DD/MM/YYYY",
+            "enum": [
+              "DD/MM/YYYY",
+              "MM/DD/YYYY",
+              "YYYY-MM-DD",
+              "DD-MMM-YYYY"
+            ],
+            "title": "Date Format",
+            "type": "string"
+          },
+          "header_row": {
+            "default": 1,
+            "description": "The row of the file that holds the column names.",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Header Row",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_base64",
+          "columns"
+        ],
+        "title": "AlfalahMatchRequest",
+        "type": "object"
+      },
+      "AlfalahMatchResult": {
+        "properties": {
+          "amount_differs": {
+            "items": {
+              "$ref": "#/components/schemas/AlfalahFileRow"
+            },
+            "title": "Amount Differs",
+            "type": "array"
+          },
+          "date_from": {
+            "format": "date",
+            "title": "Date From",
+            "type": "string"
+          },
+          "date_to": {
+            "format": "date",
+            "title": "Date To",
+            "type": "string"
+          },
+          "file_only": {
+            "items": {
+              "$ref": "#/components/schemas/AlfalahFileRow"
+            },
+            "title": "File Only",
+            "type": "array"
+          },
+          "matched": {
+            "items": {
+              "$ref": "#/components/schemas/AlfalahFileRow"
+            },
+            "title": "Matched",
+            "type": "array"
+          },
+          "not_in_file": {
+            "description": "Payments dated within the file's dates that no row matches.",
+            "items": {
+              "$ref": "#/components/schemas/AlfalahRecordedPayment"
+            },
+            "title": "Not In File",
+            "type": "array"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "date_from",
+          "date_to",
+          "matched",
+          "amount_differs",
+          "file_only",
+          "not_in_file"
+        ],
+        "title": "AlfalahMatchResult",
+        "type": "object"
+      },
+      "AlfalahRecordedPayment": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "booking_reference": {
+            "title": "Booking Reference",
+            "type": "string"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "received_on": {
+            "format": "date",
+            "title": "Received On",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The bank's transaction id, or the order id.",
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "booking_reference",
+          "received_on",
+          "amount"
+        ],
+        "title": "AlfalahRecordedPayment",
+        "type": "object"
+      },
       "AnnouncementList": {
         "properties": {
           "items": {
@@ -39021,6 +39315,98 @@
           }
         ],
         "summary": "Pending Tickets",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/reconciliation/alfalah/match": {
+      "post": {
+        "description": "Compare a Bank Alfalah settlement file with the recorded Bank Alfalah payments. Read only: the file isn't kept and\nno payment, booking, fee or ledger changes.",
+        "operationId": "match_alfalah_v1_admin_finance_reconciliation_alfalah_match_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlfalahMatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlfalahMatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller doesn't have the Finance permission."
+          },
+          "422": {
+            "description": "Unreadable file or rows (listed)."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Match Alfalah",
+        "tags": [
+          "admin finance"
+        ]
+      }
+    },
+    "/v1/admin/finance/reconciliation/alfalah/preview": {
+      "post": {
+        "description": "A Bank Alfalah file's columns and first rows, so staff can say which column is which. Nothing is saved.",
+        "operationId": "preview_alfalah_v1_admin_finance_reconciliation_alfalah_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlfalahFileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller doesn't have the Finance permission."
+          },
+          "422": {
+            "description": "Not a readable CSV or .xlsx."
+          },
+          "503": {
+            "description": "Database not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Alfalah",
         "tags": [
           "admin finance"
         ]
