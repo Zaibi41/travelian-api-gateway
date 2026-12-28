@@ -12,10 +12,11 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser, require_super_admin
 from app.db import flight_pricing_rules as store
+from app.schemas.fare_simulator import FareSimulation, FareSimulationResult
 from app.schemas.flight_pricing import (DeletedFlightPricingRule, FlightPricingRule, FlightPricingRuleInput, FlightPricingRuleList, FlightSupplier,
                                         FlightSupplierList, SupplierSource)
 from app.db.finance import Actor
-from app.services import flight_pricing_rules as rules_service, public_booking, suppliers
+from app.services import fare_simulator, flight_pricing_rules as rules_service, public_booking, suppliers
 from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
@@ -116,3 +117,16 @@ async def delete_rule(rule_id: RuleId, viewer: SuperAdmin):
         raise HTTPException(503, "Pricing rules are not available.") from None
     _rules_changed()
     return DeletedFlightPricingRule(id=rule_id)
+
+
+@router.post("/simulate", response_model=FareSimulationResult, response_model_exclude_none=True,
+             responses={422: {"description": "A base fare above the total, or a rule of another supplier."}})
+async def simulate_fare(body: FareSimulation, _: SuperAdmin):
+    """Fare Simulator (travelian#474): the selling price, cost and margin of one supplier fare. Nothing is saved and no
+    supplier is called."""
+    try:
+        return await run_in_threadpool(fare_simulator.simulate, body)
+    except fare_simulator.SimulationRefused as error:
+        raise HTTPException(422, error.message) from None
+    except SQLAlchemyError:
+        raise HTTPException(503, "Pricing rules are not available.") from None

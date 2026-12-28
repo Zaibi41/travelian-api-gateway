@@ -25,6 +25,7 @@ from app.api.routes.agency_integrations import router as agency_integrations_rou
 from app.api.routes.auth_sessions import router as auth_sessions_router
 from app.api.routes.blog import public_router as public_blog_router, router as blog_router
 from app.api.routes.finance import router as finance_router
+from app.api.routes.customer_board import router as customer_board_router
 from app.api.routes.finance_ops import booking_router as finance_ops_booking_router, router as finance_ops_router
 from app.api.routes.flight_operations import router as flight_operations_router
 from app.api.routes.flight_pricing import router as flight_pricing_router
@@ -101,6 +102,7 @@ router.include_router(flight_pricing_router)
 router.include_router(suppliers_router)
 router.include_router(system_settings_router)
 router.include_router(saved_people_router)
+router.include_router(customer_board_router)
 router.include_router(ticket_names_router)
 router.include_router(ticket_names_preview_router)
 router.include_router(saved_travelers_router)

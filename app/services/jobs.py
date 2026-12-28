@@ -42,6 +42,18 @@ async def _reminders() -> str | None:
     return await journey_reminders.run_once()
 
 
+async def _follow_ups() -> str | None:
+    from app.services import follow_up_reminders
+
+    return await follow_up_reminders.run_once()
+
+
+def _every_follow_ups() -> float:
+    from app.services.follow_up_reminders import INTERVAL_SECONDS
+
+    return INTERVAL_SECONDS
+
+
 async def _expiry() -> str | None:
     from app.services import group_hold_expiry
 
@@ -112,6 +124,7 @@ JOBS = {job.id: job for job in (
     Job("alfalah_recheck", "Bank Alfalah open payments", lambda: settings.alfalah_recheck_interval_seconds, _alfalah_recheck),
     Job("ticket_deadlines", "Ticketing deadline alerts", _every_ticket_deadlines, _ticket_deadlines),
     Job("supplier_health", "Failing group supplier check", _every_supplier_health, _supplier_health),
+    Job("follow_up_reminders", "Customer board follow-up reminders", _every_follow_ups, _follow_ups),
 )}
 
 

@@ -48,6 +48,7 @@ PATH_MODULES: dict[str, str] = {
     "/quotations": "bookings",  # not /public/quotations: the customer's shared link works without sign-in
     "/admin/customers": "customers",
     "/admin/travelers": "customers",
+    "/customer-board": "customers",
     "/admin/finance": "finance",
     "/admin/agencies": "b2b",
     "/admin/flight-pricing": "pricing",

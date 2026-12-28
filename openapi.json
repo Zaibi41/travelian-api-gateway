@@ -4449,6 +4449,377 @@
         "title": "BlogPostView",
         "type": "object"
       },
+      "Board": {
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "today": {
+            "format": "date",
+            "title": "Today",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cards",
+          "today"
+        ],
+        "title": "Board",
+        "type": "object"
+      },
+      "BoardCard": {
+        "properties": {
+          "customer_name": {
+            "title": "Customer Name",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "follow_up_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Up On"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "quotation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardQuotation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "enum": [
+              "enquiry",
+              "quoted",
+              "accepted",
+              "won",
+              "lost"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customer_name",
+          "stage",
+          "updated_at"
+        ],
+        "title": "BoardCard",
+        "type": "object"
+      },
+      "BoardCardCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "customer_name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Customer Name",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "pattern": "^([^@\\s]+@[^@\\s]+\\.[^@\\s]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "follow_up_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Up On"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(\\+?[0-9 ()-]{7,20})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "quotation_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quotation Id"
+          },
+          "stage": {
+            "default": "enquiry",
+            "enum": [
+              "enquiry",
+              "quoted",
+              "accepted",
+              "won",
+              "lost"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customer_name"
+        ],
+        "title": "BoardCardCreate",
+        "type": "object"
+      },
+      "BoardCardUpdate": {
+        "additionalProperties": false,
+        "description": "Only the fields sent are changed; an empty value clears an optional one.",
+        "properties": {
+          "customer_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "pattern": "^([^@\\s]+@[^@\\s]+\\.[^@\\s]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "follow_up_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Up On"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(\\+?[0-9 ()-]{7,20})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "quotation_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quotation Id"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "enquiry",
+                  "quoted",
+                  "accepted",
+                  "won",
+                  "lost"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          }
+        },
+        "title": "BoardCardUpdate",
+        "type": "object"
+      },
+      "BoardQuotation": {
+        "properties": {
+          "destination": {
+            "title": "Destination",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/FlightMoney"
+          }
+        },
+        "required": [
+          "id",
+          "origin",
+          "destination",
+          "total",
+          "status"
+        ],
+        "title": "BoardQuotation",
+        "type": "object"
+      },
       "BookingAuditEntry": {
         "properties": {
           "action": {
@@ -10352,6 +10723,206 @@
           "selling_each"
         ],
         "title": "FarePerPassenger",
+        "type": "object"
+      },
+      "FareSimulation": {
+        "additionalProperties": false,
+        "properties": {
+          "adults": {
+            "default": 1,
+            "maximum": 9.0,
+            "minimum": 1.0,
+            "title": "Adults",
+            "type": "integer"
+          },
+          "agency_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Adds this agency's own pricing rule (and prices as B2B).",
+            "title": "Agency Id"
+          },
+          "airline_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Airline Code"
+          },
+          "base_fare_minor": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Fare Minor"
+          },
+          "channel": {
+            "default": "b2c",
+            "enum": [
+              "b2c",
+              "b2b"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "fare_minor": {
+            "description": "The supplier's total fare per adult, in paisa.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000.0,
+            "title": "Fare Minor",
+            "type": "integer"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Try this saved flight rule, on or off, instead of the active one.",
+            "title": "Rule Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SooperFare's source; any when left out.",
+            "title": "Source"
+          },
+          "supplier": {
+            "enum": [
+              "southair",
+              "sooperfare",
+              "kyte",
+              "hitit"
+            ],
+            "title": "Supplier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier",
+          "fare_minor"
+        ],
+        "title": "FareSimulation",
+        "type": "object"
+      },
+      "FareSimulationResult": {
+        "properties": {
+          "adults": {
+            "title": "Adults",
+            "type": "integer"
+          },
+          "agency_adjustment_minor": {
+            "title": "Agency Adjustment Minor",
+            "type": "integer"
+          },
+          "agency_rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Rule Id"
+          },
+          "currency": {
+            "const": "PKR",
+            "default": "PKR",
+            "title": "Currency",
+            "type": "string"
+          },
+          "margin_minor": {
+            "title": "Margin Minor",
+            "type": "integer"
+          },
+          "markup_minor": {
+            "title": "Markup Minor",
+            "type": "integer"
+          },
+          "platform_fee_minor": {
+            "title": "Platform Fee Minor",
+            "type": "integer"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
+          },
+          "selling_minor": {
+            "title": "Selling Minor",
+            "type": "integer"
+          },
+          "supplier_fare_minor": {
+            "title": "Supplier Fare Minor",
+            "type": "integer"
+          },
+          "taxes_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxes Minor"
+          },
+          "total_cost_minor": {
+            "title": "Total Cost Minor",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "adults",
+          "supplier_fare_minor",
+          "markup_minor",
+          "agency_adjustment_minor",
+          "platform_fee_minor",
+          "selling_minor",
+          "total_cost_minor",
+          "total_minor",
+          "margin_minor"
+        ],
+        "title": "FareSimulationResult",
         "type": "object"
       },
       "FareTermsView": {
@@ -43838,6 +44409,55 @@
         ]
       }
     },
+    "/v1/admin/flight-pricing/simulate": {
+      "post": {
+        "description": "Fare Simulator (travelian#474): the selling price, cost and margin of one supplier fare. Nothing is saved and no\nsupplier is called.",
+        "operationId": "simulate_fare_v1_admin_flight_pricing_simulate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FareSimulation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FareSimulationResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "description": "A base fare above the total, or a rule of another supplier."
+          },
+          "503": {
+            "description": "Pricing rules unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Simulate Fare",
+        "tags": [
+          "admin flight pricing"
+        ]
+      }
+    },
     "/v1/admin/flight-pricing/suppliers": {
       "get": {
         "description": "The flight suppliers a rule can be set on, whether each is searched for customers, and SooperFare's sources.",
@@ -54401,6 +55021,202 @@
         "summary": "Reset Password",
         "tags": [
           "identity"
+        ]
+      }
+    },
+    "/v1/customer-board": {
+      "get": {
+        "description": "Every card in the caller's scope, the earliest follow-up first.",
+        "operationId": "get_board_v1_customer_board_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Board"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use the customer board."
+          },
+          "503": {
+            "description": "The customer board is not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Board",
+        "tags": [
+          "customer board"
+        ]
+      },
+      "post": {
+        "operationId": "create_card_v1_customer_board_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardCardCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardCard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use the customer board."
+          },
+          "422": {
+            "description": "A missing name, a bad value, or a customer or quotation that isn't the caller's."
+          },
+          "503": {
+            "description": "The customer board is not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Card",
+        "tags": [
+          "customer board"
+        ]
+      }
+    },
+    "/v1/customer-board/{card_id}": {
+      "delete": {
+        "operationId": "delete_card_v1_customer_board__card_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Card Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use the customer board."
+          },
+          "404": {
+            "description": "No such card."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The customer board is not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Card",
+        "tags": [
+          "customer board"
+        ]
+      },
+      "patch": {
+        "operationId": "update_card_v1_customer_board__card_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Card Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardCardUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardCard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use the customer board."
+          },
+          "404": {
+            "description": "No such card."
+          },
+          "422": {
+            "description": "A bad value or link."
+          },
+          "503": {
+            "description": "The customer board is not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Card",
+        "tags": [
+          "customer board"
         ]
       }
     },
