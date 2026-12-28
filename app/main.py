@@ -52,12 +52,16 @@ async def lifespan(app: FastAPI):
     from app.services import supplier_health_check
 
     group_health = asyncio.create_task(supplier_health_check.run_forever(stop))
+    # Customer board: the follow-up date's reminder email to whoever added the card (travelian#474).
+    from app.services import follow_up_reminders
+
+    follow_ups = asyncio.create_task(follow_up_reminders.run_forever(stop))
     try:
         yield
     finally:
         app.state.ready = False
         stop.set()
-        for task in (job, recovery, balances, reminders, alfalah_recheck, deadlines, group_health):
+        for task in (job, recovery, balances, reminders, alfalah_recheck, deadlines, group_health, follow_ups):
             task.cancel()
             try:
                 await task
