@@ -212,6 +212,12 @@ def client():
 def test_the_module_check_is_bookings_view():
     assert module_for_path("/v1/agent-tools/pnr/convert") == "bookings"
     assert required_level("POST", "/v1/agent-tools/pnr/convert") == "view" == required_level("POST", "/v1/agent-tools/pnr/itinerary")
+    assert required_level("POST", "/v1/agent-tools/pnr/invoice") == "view"
+
+
+def test_taking_an_invoice_number_changes_a_counter_so_it_needs_edit():
+    assert module_for_path("/v1/agent-tools/pnr/invoice-number") == "bookings"
+    assert required_level("POST", "/v1/agent-tools/pnr/invoice-number") == "edit"
 
 
 def test_convert_route_logs_nothing_of_the_text(client, caplog, monkeypatch):

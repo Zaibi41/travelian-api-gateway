@@ -78,7 +78,7 @@ def module_for_path(path: str) -> str | None:
 
 
 #: POSTs that only read (searches and price checks): they need "view", like a GET.
-READ_ONLY_POST_SUFFIXES = ("/search", "/calendar", "/check-availability", "/flight-quotes", "/pnr/convert", "/pnr/itinerary", "/pnr/invoice", "/pnr/invoice-number")
+READ_ONLY_POST_SUFFIXES = ("/search", "/calendar", "/check-availability", "/flight-quotes", "/pnr/convert", "/pnr/itinerary", "/pnr/invoice")
 
 
 def required_level(method: str, path: str = "") -> str:
