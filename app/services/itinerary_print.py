@@ -116,7 +116,10 @@ def _status(doc: base.Itinerary, now: datetime) -> tuple[str, str, str]:
 
 def _boxes(doc: base.Itinerary, now: datetime, width: float) -> Table:
     word, tone, under = _status(doc, now)
-    status = [_p("Status", size=9, color=MUTED), _p(word, bold=True, color=STATUS_INK[tone])] + ([_p("Pay before", size=8.5, color=STATUS_INK[tone]), _p(under, size=8.5, bold=True, color=STATUS_INK[tone])] if under else [])
+    status = [_p("Status", size=9, color=MUTED), _p(word, bold=True, color=STATUS_INK[tone])]
+    if doc.mark_not_ticketed:
+        status.append(_p("Not ticketed", bold=True, color=STATUS_INK[tone]))
+    status += ([_p("Pay before", size=8.5, color=STATUS_INK[tone]), _p(under, size=8.5, bold=True, color=STATUS_INK[tone])] if under else [])
     boxes = [status]
     if doc.pnr:
         boxes.append([_p("Airline PNR", size=9, color=MUTED), _p(doc.pnr, bold=True)])

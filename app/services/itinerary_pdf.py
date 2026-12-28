@@ -283,6 +283,7 @@ class Itinerary:
     #: An agency's own document (issue 373): its filled-in [phone, email, website] (possibly none) replace Travelian's contact details
     #: in the footer and the contact card. None: a Travelian document, printed with Travelian's details exactly as before.
     agency_contact: list[str] | None = None
+    mark_not_ticketed: bool = False  # the website's and email's download of an unissued flight (travelian#540)
     agency_name: str | None = None  # an agency's own document: the name beside its logo, and "Booked by"
     #: (base fare, taxes and fees) in minor units, only when the booking kept the airline's split and it adds up to the total.
     fare_split: tuple[int, int] | None = None
