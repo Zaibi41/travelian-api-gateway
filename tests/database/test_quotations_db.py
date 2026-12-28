@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 
 from app.db import quotations as store
 
@@ -136,3 +137,35 @@ def test_the_latest_markup_and_the_senders_details_are_per_scope(database):
     assert store.latest_markup(None) == (9_000_000, 111, None)
     sender = store.sender("ag-q9")
     assert (sender["agency_name"], sender["contact_phone"], sender["has_logo"]) == ("Al Noor", "+923001234567", False)
+
+
+def test_manual_quotation_columns_leave_search_rows_as_they_were(database):
+    """Migration 0079: a row written the old way is a 'search' quotation with nothing typed; a manual one names its product."""
+    connection, _, _ = database
+    quotation = make()
+    row = connection.execute(sa.text("SELECT source, product, price_lines, package, refund_note, notes FROM quotations WHERE id = :id"),
+                             {"id": quotation.id}).one()
+    assert tuple(row) == ("search", None, None, None, None, None)
+
+    def change(assignment):
+        with connection.begin_nested():
+            connection.execute(sa.text(f"UPDATE quotations SET {assignment} WHERE id = :id"), {"id": quotation.id})
+
+    change("source = 'manual', product = 'umrah'")
+    change("source = 'manual', product = 'flight'")
+    change("source = 'group', product = NULL")
+    for refused in ("source = 'other'", "product = 'hotel'", "source = 'manual', product = NULL", "notes = repeat('x', 301)",
+                    "refund_note = repeat('x', 121)"):
+        with pytest.raises(sa.exc.DBAPIError):
+            change(refused)
+
+
+def test_migration_0079_marks_existing_group_quotations(database):
+    connection, _, config = database
+    search = make()
+    group = store.insert(agency_id=None, user_id="u1", customer_name=None, search_request={**REQUEST, "product": "group"}, itinerary=FLIGHTS,
+                         currency="PKR", fare_minor=100, markup_minor=0, valid_until=NOW + timedelta(hours=1))
+    command.downgrade(config, "0075_customer_board")
+    command.upgrade(config, "head")
+    sources = dict(connection.execute(sa.text("SELECT id, source FROM quotations WHERE id IN (:a, :b)"), {"a": search.id, "b": group.id}).all())
+    assert sources == {search.id: "search", group.id: "group"}
