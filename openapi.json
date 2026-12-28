@@ -10686,6 +10686,103 @@
         "title": "ExpenseView",
         "type": "object"
       },
+      "ExtraServiceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "service",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Transport or another service.",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "rate_minor": {
+            "description": "The price of one, as the customer pays it: no markup is added.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "quantity",
+          "rate_minor"
+        ],
+        "title": "ExtraServiceInput",
+        "type": "object"
+      },
+      "ExtraVisaInput": {
+        "additionalProperties": false,
+        "properties": {
+          "country": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Country",
+            "type": "string"
+          },
+          "entries": {
+            "description": "e.g. \"Single entry\".",
+            "maxLength": 30,
+            "minLength": 1,
+            "title": "Entries",
+            "type": "string"
+          },
+          "fee_minor": {
+            "description": "The price per passenger, as the customer pays it: no markup is added.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Fee Minor",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "visa",
+            "title": "Kind",
+            "type": "string"
+          },
+          "passengers": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Passengers",
+            "type": "integer"
+          },
+          "processing_time": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Processing Time",
+            "type": "string"
+          },
+          "visa_type": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Visa Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "country",
+          "visa_type",
+          "entries",
+          "processing_time",
+          "passengers",
+          "fee_minor"
+        ],
+        "title": "ExtraVisaInput",
+        "type": "object"
+      },
       "FarePerPassenger": {
         "properties": {
           "count": {
@@ -18090,7 +18187,7 @@
           },
           "flight_number": {
             "maxLength": 10,
-            "minLength": 1,
+            "pattern": "^[A-Za-z0-9 -]{1,10}$",
             "title": "Flight Number",
             "type": "string"
           },
@@ -18143,9 +18240,59 @@
         "title": "ManualFlightInput",
         "type": "object"
       },
+      "ManualHotel": {
+        "properties": {
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "distance_m": {
+            "title": "Distance M",
+            "type": "integer"
+          },
+          "meals": {
+            "title": "Meals",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "check_in",
+          "check_out",
+          "nights",
+          "distance_m",
+          "meals"
+        ],
+        "title": "ManualHotel",
+        "type": "object"
+      },
       "ManualHotelInput": {
         "additionalProperties": false,
         "properties": {
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
           "distance_m": {
             "description": "Metres to the Haram (Makkah) or to Masjid an-Nabawi (Madinah).",
             "maximum": 100000.0,
@@ -18164,17 +18311,12 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
-          },
-          "nights": {
-            "maximum": 90.0,
-            "minimum": 1.0,
-            "title": "Nights",
-            "type": "integer"
           }
         },
         "required": [
           "name",
-          "nights",
+          "check_in",
+          "check_out",
           "distance_m",
           "meals"
         ],
@@ -18262,6 +18404,19 @@
         "additionalProperties": false,
         "description": "What is typed. Selling prices, the markup amount and the total are worked out by the gateway.",
         "properties": {
+          "customer_email": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Email"
+          },
           "customer_name": {
             "anyOf": [
               {
@@ -18273,6 +18428,27 @@
               }
             ],
             "title": "Customer Name"
+          },
+          "customer_phone": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Phone"
+          },
+          "discount_minor": {
+            "default": 0,
+            "description": "Taken off the subtotal; never more than it.",
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Discount Minor",
+            "type": "integer"
           },
           "expected_total_minor": {
             "anyOf": [
@@ -18286,6 +18462,29 @@
             ],
             "description": "The total seen in the preview: 409 price_changed when it differs.",
             "title": "Expected Total Minor"
+          },
+          "extra_lines": {
+            "description": "Visa, transport and other priced lines.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "service": "#/components/schemas/ExtraServiceInput",
+                  "visa": "#/components/schemas/ExtraVisaInput"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ExtraVisaInput"
+                },
+                {
+                  "$ref": "#/components/schemas/ExtraServiceInput"
+                }
+              ]
+            },
+            "maxItems": 20,
+            "title": "Extra Lines",
+            "type": "array"
           },
           "flights": {
             "description": "Umrah: none means no flight is listed.",
@@ -18366,6 +18565,12 @@
             "description": "Flight quotes only.",
             "title": "Refund Note"
           },
+          "show_contact": {
+            "default": false,
+            "description": "Print the customer's phone and email on the quotation.",
+            "title": "Show Contact",
+            "type": "boolean"
+          },
           "trip_type": {
             "anyOf": [
               {
@@ -18416,6 +18621,9 @@
       },
       "ManualQuotationPreviewView": {
         "properties": {
+          "discount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
           "fare": {
             "$ref": "#/components/schemas/FlightMoney",
             "description": "The cost typed, for every traveler."
@@ -18446,6 +18654,10 @@
             "title": "Price Lines",
             "type": "array"
           },
+          "subtotal": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "Every price and extra line."
+          },
           "total": {
             "$ref": "#/components/schemas/FlightMoney"
           },
@@ -18461,6 +18673,8 @@
           "price_lines",
           "fare",
           "markup",
+          "subtotal",
+          "discount",
           "total",
           "valid_until"
         ],
@@ -22554,6 +22768,27 @@
             ],
             "description": "Present (possibly empty) only on an agency's quotation: the page shows these and none of Travelian's details. Absent on Travelian's own."
           },
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "customer_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Email"
+          },
           "customer_name": {
             "anyOf": [
               {
@@ -22565,9 +22800,52 @@
             ],
             "title": "Customer Name"
           },
+          "customer_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the sender chose to print it.",
+            "title": "Customer Phone"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expired": {
             "title": "Expired",
             "type": "boolean"
+          },
+          "extra_lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VisaExtraLine"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceExtraLine"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Lines"
           },
           "flights": {
             "items": {
@@ -22602,7 +22880,7 @@
           "package": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UmrahPackage"
+                "$ref": "#/components/schemas/UmrahPackageView"
               },
               {
                 "type": "null"
@@ -22637,6 +22915,17 @@
             "title": "Quoted By",
             "type": "string"
           },
+          "received": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the sender chose to print the balance."
+          },
           "refund_note": {
             "anyOf": [
               {
@@ -22647,6 +22936,16 @@
               }
             ],
             "title": "Refund Note"
+          },
+          "subtotal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "total": {
             "$ref": "#/components/schemas/FlightMoney"
@@ -23107,6 +23406,29 @@
         "title": "QuotationPreviewView",
         "type": "object"
       },
+      "QuotationReceived": {
+        "additionalProperties": false,
+        "description": "Money the customer has paid so far, as noted by the sender. It is only shown: nothing is posted to a ledger or wallet.",
+        "properties": {
+          "received_minor": {
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Received Minor",
+            "type": "integer"
+          },
+          "show_balance": {
+            "default": false,
+            "description": "Print the amount received and the balance due on the quotation.",
+            "title": "Show Balance",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "received_minor"
+        ],
+        "title": "QuotationReceived",
+        "type": "object"
+      },
       "QuotationRevise": {
         "properties": {
           "customer_name": {
@@ -23242,6 +23564,17 @@
             ],
             "title": "Accepted At"
           },
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "total - received."
+          },
           "booking_id": {
             "anyOf": [
               {
@@ -23264,6 +23597,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "customer_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Email"
+          },
           "customer_name": {
             "anyOf": [
               {
@@ -23275,10 +23619,52 @@
             ],
             "title": "Customer Name"
           },
+          "customer_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Phone"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expiring": {
             "description": "Not expired, and valid for less than 2 more hours.",
             "title": "Expiring",
             "type": "boolean"
+          },
+          "extra_lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VisaExtraLine"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServiceExtraLine"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Lines"
           },
           "fare": {
             "$ref": "#/components/schemas/FlightMoney",
@@ -23323,7 +23709,7 @@
           "package": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UmrahPackage"
+                "$ref": "#/components/schemas/UmrahPackageView"
               },
               {
                 "type": "null"
@@ -23362,6 +23748,16 @@
             "title": "Quoted By",
             "type": "string"
           },
+          "received": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "refund_note": {
             "anyOf": [
               {
@@ -23394,6 +23790,28 @@
             "title": "Share Token",
             "type": "string"
           },
+          "show_balance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Balance"
+          },
+          "show_contact": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Contact"
+          },
           "source": {
             "default": "search",
             "description": "search: a flight search; group: a group fare; manual: typed by hand.",
@@ -23415,6 +23833,17 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "subtotal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Manual quotations: before the discount."
           },
           "total": {
             "$ref": "#/components/schemas/FlightMoney",
@@ -23629,6 +24058,27 @@
           "adults"
         ],
         "title": "QuoteRoom",
+        "type": "object"
+      },
+      "QuoteTerms": {
+        "additionalProperties": false,
+        "description": "The terms printed at the foot of the caller's manual quotations (an agency's own; back office: Travelian's).",
+        "properties": {
+          "quote_terms": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty or null: nothing is printed.",
+            "title": "Quote Terms"
+          }
+        },
+        "title": "QuoteTerms",
         "type": "object"
       },
       "ReceiptUpload": {
@@ -28153,6 +28603,48 @@
         "title": "SellingPriceResult",
         "type": "object"
       },
+      "ServiceExtraLine": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "kind": {
+            "const": "service",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Transport or another service.",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "rate_minor": {
+            "description": "The price of one, as the customer pays it: no markup is added.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "quantity",
+          "rate_minor",
+          "amount"
+        ],
+        "title": "ServiceExtraLine",
+        "type": "object"
+      },
       "SetSellingPriceRequest": {
         "description": "The selling price (Group Ticketing and Flights): before any payment, while the booking is on hold and not issued.",
         "properties": {
@@ -31560,6 +32052,59 @@
         "title": "UmrahPackage",
         "type": "object"
       },
+      "UmrahPackageView": {
+        "properties": {
+          "departure_city": {
+            "title": "Departure City",
+            "type": "string"
+          },
+          "departure_date": {
+            "format": "date",
+            "title": "Departure Date",
+            "type": "string"
+          },
+          "inclusions": {
+            "$ref": "#/components/schemas/UmrahInclusions"
+          },
+          "madinah": {
+            "$ref": "#/components/schemas/ManualHotel"
+          },
+          "makkah": {
+            "$ref": "#/components/schemas/ManualHotel"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "return_date": {
+            "format": "date",
+            "title": "Return Date",
+            "type": "string"
+          },
+          "transport_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport Note"
+          }
+        },
+        "required": [
+          "name",
+          "departure_date",
+          "return_date",
+          "departure_city",
+          "makkah",
+          "madinah",
+          "inclusions"
+        ],
+        "title": "UmrahPackageView",
+        "type": "object"
+      },
       "UpdatePaymentSettings": {
         "properties": {
           "card_fee_bps": {
@@ -32198,6 +32743,69 @@
           "duration_ms"
         ],
         "title": "VendorResult",
+        "type": "object"
+      },
+      "VisaExtraLine": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "country": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Country",
+            "type": "string"
+          },
+          "entries": {
+            "description": "e.g. \"Single entry\".",
+            "maxLength": 30,
+            "minLength": 1,
+            "title": "Entries",
+            "type": "string"
+          },
+          "fee_minor": {
+            "description": "The price per passenger, as the customer pays it: no markup is added.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Fee Minor",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "visa",
+            "title": "Kind",
+            "type": "string"
+          },
+          "passengers": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Passengers",
+            "type": "integer"
+          },
+          "processing_time": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Processing Time",
+            "type": "string"
+          },
+          "visa_type": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Visa Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "country",
+          "visa_type",
+          "entries",
+          "processing_time",
+          "passengers",
+          "fee_minor",
+          "amount"
+        ],
+        "title": "VisaExtraLine",
         "type": "object"
       },
       "WalletEntryRequest": {
@@ -60494,6 +61102,95 @@
         ]
       }
     },
+    "/v1/quotations/terms": {
+      "get": {
+        "description": "The terms printed on the caller's manual quotations: an agency's own, or Travelian's for back office.",
+        "operationId": "get_quote_terms_v1_quotations_terms_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuoteTerms"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Quote Terms",
+        "tags": [
+          "quotations"
+        ]
+      },
+      "put": {
+        "operationId": "save_quote_terms_v1_quotations_terms_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuoteTerms"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Quote Terms",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
     "/v1/quotations/{quotation_id}": {
       "get": {
         "operationId": "get_quotation_v1_quotations__quotation_id__get",
@@ -60794,6 +61491,67 @@
           }
         ],
         "summary": "Quotation Pdf File",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/received": {
+      "post": {
+        "description": "Note what the customer has paid on a saved manual quotation. Only shown: nothing is posted to a ledger or wallet.",
+        "operationId": "record_quotation_received_v1_quotations__quotation_id__received_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotationReceived"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "description": "Not a manual quotation, or more than the total."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record Quotation Received",
         "tags": [
           "quotations"
         ]

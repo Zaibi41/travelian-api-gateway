@@ -20,6 +20,7 @@ from app.services import live_flights, public_booking, quotation_image, quotatio
 
 GO = (date.today() + timedelta(days=40)).isoformat()
 BACK_AGAIN = (date.today() + timedelta(days=54)).isoformat()
+MID = (date.today() + timedelta(days=48)).isoformat()
 STAFF = BackOfficeUser(user_id="u-staff-secret", role="staff", visibility=NONE)
 NOOR = AgencyViewer(user_id="u-noor-secret", role="agency_owner", visibility=NONE, agency_id="ag-noor")
 OTHER = AgencyViewer(user_id="u-other", role="agency_owner", visibility=NONE, agency_id="ag-other")
@@ -32,8 +33,8 @@ UMRAH = {
                {"kind": "triple", "count": 0, "cost_minor": 24_000_000}, {"kind": "double", "count": 1, "cost_minor": 28_000_000},
                {"kind": "child", "count": 1, "cost_minor": 15_000_000}, {"kind": "infant", "count": 1, "cost_minor": 4_000_000}],
     "umrah": {"name": "15-day Standard", "departure_date": GO, "return_date": BACK_AGAIN, "departure_city": "Lahore",
-              "makkah": {"name": "Hotel Al Safwah", "nights": 8, "distance_m": 450, "meals": "Breakfast"},
-              "madinah": {"name": "Hotel Taiba", "nights": 6, "distance_m": 200, "meals": "Half board"},
+              "makkah": {"name": "Hotel Al Safwah", "check_in": GO, "check_out": MID, "distance_m": 450, "meals": "Breakfast"},
+              "madinah": {"name": "Hotel Taiba", "check_in": MID, "check_out": BACK_AGAIN, "distance_m": 200, "meals": "Half board"},
               "inclusions": {"visa": True, "transport": True, "ziyarat": False, "ticket": False},
               "transport_note": "Private car, airport to hotel"},
     "notes": "Passport valid for 6 months."}
@@ -145,7 +146,7 @@ def test_a_wrong_flight_quote_is_refused(api, change):
 
 
 @pytest.mark.parametrize("body,shown", [
-    (UMRAH, ["Quotation for Ayesha Khan", "15-day Standard", "Departure from Lahore", "Makkah: Hotel Al Safwah", "8 nights · 450 m to the Haram",
+    (UMRAH, ["Quotation for Ayesha Khan", "15-day Standard", "Departure from Lahore", "Makkah: Hotel Al Safwah", "Check-in", "Check-out", "8 nights · 450 m to the Haram",
              "Meals: Breakfast", "Madinah: Hotel Taiba", "6 nights · 200 m to Masjid an-Nabawi", "✓ Visa", "✓ Transport", "Ticket not included",
              "Private car, airport to hotel", "Price per person", "Sharing: Rs 202,611 × 2", "Quad: Rs 222,500", "Triple: Rs 242,500",
              "Double: Rs 282,500 × 1", "Child: Rs 152,500 × 1", "Infant: Rs 40,000 × 1", "Total: Rs 880,222", "Passport valid for 6 months.", "Valid until"]),
@@ -235,3 +236,133 @@ def test_accepting_only_marks_it_accepted_and_never_searches_holds_or_books(api)
 def test_a_manual_quote_does_not_set_the_search_previews_markup(api):
     create(api, FLIGHT)
     assert store.latest_markup("ag-noor") is None
+
+
+VISA = {"kind": "visa", "country": "Saudi Arabia", "visa_type": "Umrah visa", "entries": "Single entry", "processing_time": "5 days",
+        "passengers": 3, "fee_minor": 2_500_000}
+CAR = {"kind": "service", "name": "Private transport", "quantity": 2, "rate_minor": 1_000_000}
+
+
+@pytest.mark.parametrize("body", [UMRAH, FLIGHT])
+def test_visa_and_service_lines_are_priced_by_the_gateway_and_counted_in_the_total(api, body):
+    plain = create(api, body)["total"]["amount_minor"]
+    made = create(api, body, extra_lines=[VISA, CAR])
+    assert [line["amount"]["amount_minor"] for line in made["extra_lines"]] == [7_500_000, 2_000_000]
+    assert made["total"]["amount_minor"] == made["subtotal"]["amount_minor"] == plain + 9_500_000
+    assert store.get(made["id"]).extra_lines == [VISA, CAR]
+    text = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    for part in ("Visa: Saudi Arabia, Umrah visa, Single entry", "Processing time: 5 days", "3 passengers × Rs 25,000: Rs 75,000",
+                 "Private transport", "2 × Rs 10,000: Rs 20,000"):
+        assert part in text, part
+
+
+@pytest.mark.parametrize("line", [{**VISA, "passengers": 0}, {**VISA, "fee_minor": -1}, {**CAR, "quantity": 0}, {**CAR, "amount": 1},
+                                  {"kind": "hotel", "name": "x", "quantity": 1, "rate_minor": 1}])
+def test_a_wrong_extra_line_is_refused(api, line):
+    assert api.post("/v1/quotations/manual", json={**UMRAH, "extra_lines": [line]}).status_code == 422 and count(api) == 0
+
+
+def test_nights_are_worked_out_from_check_in_and_check_out(api):
+    made = create(api)
+    assert (made["package"]["makkah"]["nights"], made["package"]["madinah"]["nights"]) == (8, 6)
+    assert "nights" not in made["manual"]["umrah"]["makkah"]
+    assert "Check-in" in words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    for change in ({"check_out": GO}, {"nights": 3}):
+        package = {**UMRAH["umrah"], "makkah": {**UMRAH["umrah"]["makkah"], **change}}
+        assert api.post("/v1/quotations/manual", json={**UMRAH, "umrah": package}).status_code == 422
+
+
+def test_a_discount_shows_subtotal_discount_and_total_and_cannot_exceed_the_subtotal(api):
+    subtotal = create(api)["subtotal"]["amount_minor"]
+    for path in ("/v1/quotations/manual", "/v1/quotations/manual/preview"):
+        refused = api.post(path, json={**UMRAH, "discount_minor": subtotal + 1})
+        assert refused.status_code == 422 and refused.json()["code"] == "discount_too_large"
+    made = create(api, discount_minor=1_000_000)
+    assert made["total"]["amount_minor"] == subtotal - 1_000_000 and made["discount"]["amount_minor"] == 1_000_000
+    text = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    assert "Subtotal: Rs 880,222" in text and "Discount: -Rs 10,000" in text and "Total: Rs 870,222" in text
+    assert create(api, discount_minor=subtotal)["total"]["amount_minor"] == 0
+
+
+@pytest.mark.parametrize("show", [True, False])
+def test_the_customers_phone_and_email_print_only_when_ticked(api, show):
+    made = create(api, customer_phone="+923007654321", customer_email="ayesha@example.com", show_contact=show)
+    public = api.get(f"/v1/public/quotations/{made['share_token']}").json()
+    text = words(api.get(f"/v1/quotations/{made['id']}/pdf").content) + api.get(f"/v1/quotations/{made['id']}/share").json()["image_text"]
+    for value in ("+923007654321", "ayesha@example.com"):
+        assert (value in text) is show and (value in json.dumps(public)) is show
+    assert made["customer_phone"] == "+923007654321"  # the sender always sees it
+    assert api.post("/v1/quotations/manual", json={**UMRAH, "customer_email": "not-an-email"}).status_code == 422
+
+
+def test_amount_received_gives_a_balance_and_posts_nothing(api):
+    made = create(api)
+    total = made["total"]["amount_minor"]
+    url = f"/v1/quotations/{made['id']}/received"
+    money_tables = ("journals", "journal_lines", "agency_wallet_entries", "booking_payments")
+    before = [api.connection.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in money_tables]
+    hidden = api.post(url, json={"received_minor": 5_000_000}).json()
+    assert hidden["balance"]["amount_minor"] == total - 5_000_000 and hidden["revision"] == 1 and hidden["total"] == made["total"]
+    assert "Balance due" not in words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    assert "balance" not in api.get(f"/v1/public/quotations/{made['share_token']}").json()
+    api.post(f"/v1/quotations/{made['id']}/accept", json={})  # money often comes after the yes
+    assert api.post(url, json={"received_minor": 5_000_000, "show_balance": True}).status_code == 200
+    text = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    assert "Amount received: Rs 50,000" in text and "Balance due: Rs 830,222" in text
+    assert api.post(url, json={"received_minor": total + 1}).json()["code"] == "received_too_large"
+    assert [api.connection.scalar(sa.text(f"SELECT count(*) FROM {table}")) for table in money_tables] == before
+    api.state["viewer"] = OTHER
+    assert api.post(url, json={"received_minor": 0}).status_code == 404
+    api.state["viewer"] = STAFF
+    assert api.post(url, json={"received_minor": 0}).status_code == 403
+
+
+def test_a_revision_cannot_take_the_total_below_the_amount_received(api):
+    made = create(api)
+    api.post(f"/v1/quotations/{made['id']}/received", json={"received_minor": made["total"]["amount_minor"]})
+    refused = api.post(f"/v1/quotations/{made['id']}/revise", json={"manual": {**made["manual"], "discount_minor": 100}})
+    assert refused.status_code == 422 and refused.json()["code"] == "received_too_large"
+
+
+def test_quote_terms_are_per_agency_and_travelians_and_print_at_the_foot(api):
+    assert api.put("/v1/quotations/terms", json={"quote_terms": "  Al Noor terms apply.  "}).json() == {"quote_terms": "Al Noor terms apply."}
+    assert api.put("/v1/quotations/terms", json={"quote_terms": "x" * 301}).status_code == 422
+    mine = create(api)
+    text = words(api.get(f"/v1/quotations/{mine['id']}/pdf").content)
+    assert text.index("Valid until") < text.index("Al Noor terms apply.")
+    api.state["viewer"] = STAFF
+    assert api.put("/v1/quotations/terms", json={"quote_terms": "Staff"}).status_code == 403
+    api.state["viewer"] = BackOfficeUser(user_id="u-root", role="super_admin", visibility=NONE)
+    assert api.get("/v1/quotations/terms").json() == {"quote_terms": None}
+    api.put("/v1/quotations/terms", json={"quote_terms": "Travelian terms."})
+    ours = create(api)
+    text = words(api.get(f"/v1/quotations/{ours['id']}/pdf").content)
+    assert "Travelian terms." in text and "Al Noor terms" not in text
+    api.state["viewer"] = OTHER
+    assert api.get("/v1/quotations/terms").json() == {"quote_terms": None}
+    api.state["viewer"] = AgencyViewer(user_id="u-x", role="agency_staff", visibility=NONE, agency_id="ag-noor")
+    assert api.put("/v1/quotations/terms", json={"quote_terms": "no"}).status_code == 403
+
+
+def test_a_flight_number_is_upper_cased_while_validating_so_a_stored_one_stays_valid(api):
+    body = {**FLIGHT, "flights": [{**FLIGHT_ROW, "flight_number": "sv 735"}]}
+    made = create(api, body)
+    assert made["flights"][0]["flight_number"] == "SV 735" and made["manual"]["flights"][0]["flight_number"] == "SV 735"
+    for bad in ("ß" * 10, "x" * 11, "PK;1"):
+        answer = api.post("/v1/quotations/manual", json={**FLIGHT, "flights": [{**FLIGHT_ROW, "flight_number": bad}]})
+        assert answer.status_code == 422, bad
+    late = {**FLIGHT, "flights": [{**FLIGHT_ROW, "date": "9999-12-31"}]}
+    assert api.post("/v1/quotations/manual", json=late).status_code == 422
+
+
+def test_a_stored_row_that_fails_validation_does_not_break_the_list(api):
+    made = create(api)
+    good = create(api, FLIGHT)
+    api.connection.execute(sa.text("UPDATE quotations SET package = jsonb_set(package, '{name}', to_jsonb(repeat('x', 500))) WHERE id = :id"),
+                           {"id": made["id"]})
+    api.connection.execute(sa.text("UPDATE quotations SET itinerary = jsonb_set(itinerary, '{0,flight_number}', to_jsonb(repeat('S', 20)))"
+                                   " WHERE id = :id"), {"id": good["id"]})
+    listed = api.get("/v1/quotations")
+    assert listed.status_code == 200 and listed.json()["total"] == 2
+    assert all("manual" not in item for item in listed.json()["items"])
+    assert api.get(f"/v1/quotations/{good['id']}").status_code == 200

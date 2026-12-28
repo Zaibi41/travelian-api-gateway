@@ -69,4 +69,13 @@ The PDF footer of an agency's quotation prints that agency's own phone, email an
 - The view has `source` (`search`, `group`, `manual`), `price_lines` (no cost), `package`, and, only for a caller who can
   change it, `manual` (what was typed, with costs). The public view has no `manual` and no cost or markup.
 - Revise: send `manual` to replace what was typed, or `markup_minor` to price the same costs again.
+- `extra_lines`: visa lines (`country`, `visa_type`, `entries`, `processing_time`, `passengers`, `fee_minor`) and service lines
+  (`name`, `quantity`, `rate_minor`). Their prices are what the customer pays: no markup is added.
+- Umrah hotels take `check_in` and `check_out`; the gateway works out the nights (1 to 90).
+- `discount_minor` comes off the subtotal (422 `discount_too_large` when bigger than it).
+- `customer_phone` and `customer_email` print, and reach the public view, only with `show_contact`.
+- `POST /v1/quotations/{id}/received` `{received_minor, show_balance}` notes what was paid (422 `received_too_large`); the
+  balance prints only with `show_balance`. Nothing is posted to a ledger or wallet.
+- `GET`/`PUT /v1/quotations/terms`: up to 300 characters printed at the foot of manual quotations' image and PDF. An agency
+  owner sets the agency's; a Super Admin or Admin sets Travelian's.
 - Accept marks it Accepted and nothing else: no supplier call, hold, booking or charge. It can't be linked to a booking.

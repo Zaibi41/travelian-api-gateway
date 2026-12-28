@@ -90,7 +90,10 @@ def _manual_story(quotation: Quotation, at: datetime) -> list:
         if not named:
             story.append(_text(quoted_by(quotation), 14, True, base.NAVY))
         story += [_text(part, 12) for part in (quotation.contact_phone, quotation.contact_email, quotation.website) if part]
-    story += [Spacer(1, 6), _text(quotations.customer_line(quotation), 13, True, base.NAVY), Spacer(1, 6)]
+    story += [Spacer(1, 6), _text(quotations.customer_line(quotation), 13, True, base.NAVY)]
+    if quotations.contact_line(quotation):
+        story.append(_text(quotations.contact_line(quotation), 12))
+    story.append(Spacer(1, 6))
     if quotation.status(at) == "expired":
         story += [_text("This quotation has expired. Ask for a new one.", 13, True, colors.HexColor("#7f1d1d")), Spacer(1, 6)]
     if quotation.package:
@@ -103,9 +106,15 @@ def _manual_story(quotation: Quotation, at: datetime) -> list:
             story += [_box([_text(title, 14, True, base.NAVY), *(_text(line, 13) for line in rest)]), Spacer(1, 6)]
         story += [*(_text(line, 13, row == 0, base.TEAL if row == 0 else base.TEXT)
                     for row, line in enumerate(quotations.inclusion_lines(quotation))), Spacer(1, 6)]
+    for title, *rest in quotations.extra_blocks(quotation):
+        story += [_box([_text(title, 14, True, base.NAVY), *(_text(line, 13) for line in rest)]), Spacer(1, 6)]
+    above, total, below = quotations.total_lines(quotation)
     story.append(_box([_text("Price per person", 12.5), *(_text(line, 14, False, base.NAVY) for line in quotations.manual_price_text(quotation)),
-                       _text(quotations.total_line(quotation), 20, True, base.NAVY)], band=True))
+                       *(_text(line, 13) for line in above), _text(total, 20, True, base.NAVY), *(_text(line, 13, True) for line in below)],
+                      band=True))
     story += [Spacer(1, 6), *(_text(line, 12) for line in quotations.manual_footer(quotation))]
+    if quotation.quote_terms:
+        story += [Spacer(1, 4), *(_text(line, 11.5, color=base.MUTED) for line in quotation.quote_terms.splitlines() if line.strip())]
     return story
 
 
