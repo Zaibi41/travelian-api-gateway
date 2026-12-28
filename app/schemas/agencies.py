@@ -26,8 +26,16 @@ def clean_website(value: str) -> str:
 
 
 AgencyWebsite = Annotated[str, Field(strict=True, max_length=200), AfterValidator(clean_website)]
-#: Phone, email and website may be cleared by sending "" (explicit null stays refused).
-CLEARABLE_FIELDS = ("contact_email", "contact_phone", "website")
+#: Phone, email, website, tagline and office address may be cleared by sending "" (explicit null stays refused).
+CLEARABLE_FIELDS = ("contact_email", "contact_phone", "website", "tagline", "office_address")
+
+
+def clean_line(value: str) -> str:
+    """One line of letterhead text; "" clears it."""
+    value = " ".join(value.split())
+    if any(unicodedata.category(c).startswith("C") for c in value):
+        raise ValueError("Use plain text.")
+    return value
 
 
 class AgencyUpdate(BaseModel):
@@ -40,6 +48,8 @@ class AgencyUpdate(BaseModel):
     contact_email: ContactEmail | Literal[""] | None = None
     contact_phone: ContactPhone | Literal[""] | None = None
     website: AgencyWebsite | None = None
+    tagline: Annotated[str, Field(strict=True, max_length=100), AfterValidator(clean_line)] | None = None
+    office_address: Annotated[str, Field(strict=True, max_length=200), AfterValidator(clean_line)] | None = None
 
     @field_validator("agency_name")
     @classmethod

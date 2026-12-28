@@ -1,0 +1,100 @@
+/* The one stylesheet of every customer document (docs/design/documents/ in the website repo is its reference).
+   Print (the PDF, and the PNG rasterised from it) repeats the letterhead and footer on every page; a browser shows one sheet. */
+:root{--navy:#0B1F3A;--muted:#6B7280;--accent:#1E4E8C;--line:#E5E7EB;--head:#F3F4F6;--box:#FAFAFB}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,InterFallback,Arial,sans-serif;color:var(--navy);font-size:9.5pt;line-height:1.35;background:#fff}
+table{width:100%;border-collapse:collapse}
+td,th{vertical-align:top;text-align:left}
+
+.hdr-in{border-bottom:1.5px solid var(--accent)}
+.hdr-in > tbody > tr > td{padding-bottom:4mm}
+.brand{width:60%}
+.brand table{width:auto}
+.brand td{vertical-align:middle}
+.brand .logo{padding-right:3mm}
+.brand .logo img{display:block;height:14mm;max-width:45mm;object-fit:contain}
+.brand .initial{display:block;width:14mm;height:14mm;border-radius:3mm;background:var(--accent);color:#fff;font-weight:700;font-size:12pt;text-align:center;line-height:14mm}
+.brand h1{font-size:13pt;font-weight:700;line-height:1.25}
+.brand p{font-size:7.5pt;color:var(--muted)}
+.doc{text-align:right}
+.doc h2{color:var(--accent);font-size:15pt;font-weight:700;letter-spacing:.5px}
+.doc p{font-size:7.5pt;color:var(--muted)}
+.doc b{color:var(--navy);font-weight:600}
+
+.alert{margin-top:4mm;color:#B91C1C;font-weight:600}
+.boxes{margin:5mm 0 0;table-layout:fixed;border-collapse:separate;border-spacing:0}
+.boxes td.gap{width:4mm}
+.boxes td.box,.boxes .stack .box{border:1px solid var(--line);border-radius:2mm;padding:3mm;background:var(--box)}
+.boxes .stack .box + .box{margin-top:4mm}
+.boxes.three > tbody > tr > td.box{width:54%}
+.lbl{font-size:6.5pt;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);font-weight:600;margin-bottom:1.5mm}
+.box .v{font-weight:600;overflow-wrap:anywhere}
+.box .s{font-size:8pt;color:var(--muted);overflow-wrap:anywhere}
+
+h3{font-size:7.5pt;text-transform:uppercase;letter-spacing:.8px;color:var(--accent);font-weight:700;margin:5mm 0 2mm;break-after:avoid}
+.lines.bare{margin-top:5mm}
+.lines th{background:var(--head);font-size:6.5pt;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);font-weight:600;padding:2mm}
+.lines td{padding:2.2mm 2mm;border-bottom:1px solid var(--line);overflow-wrap:break-word}
+.lines tr{break-inside:avoid}
+.lines .narrow{width:8mm}
+th.r,td.r{text-align:right;white-space:nowrap}
+th.c,td.c{text-align:center}
+.sub{display:block;font-size:7.5pt;color:var(--muted);font-weight:400}
+table.air{width:auto;white-space:nowrap}
+table.air .sub{white-space:normal}
+.nowrap{white-space:nowrap}
+.lines table.air td{border:0;padding:0}
+.lines table.air td.mark{padding-right:2mm;width:10mm}
+.air img{display:block;width:8mm;height:8mm;object-fit:contain}
+.badge{display:block;width:8mm;height:8mm;border-radius:1.5mm;background:var(--accent);color:#fff;font-size:7pt;font-weight:700;text-align:center;line-height:8mm}
+
+.keep{break-inside:avoid}
+.incl{margin-top:1mm}
+.incl span{display:inline-block;margin-right:5mm}
+.incl i{color:#0E7C3A;font-weight:700;font-style:normal}
+.note{margin-top:1.5mm;font-size:8pt;color:var(--muted)}
+
+.totals{margin:5mm 0 0 auto;width:85mm;break-inside:avoid}
+.totals td{vertical-align:middle}
+.totals .r{text-align:right}
+.totals .row td{padding:1.3mm 2mm}
+.totals .bar{background:var(--accent);color:#fff;font-weight:700;border-radius:1.5mm;margin-top:1.5mm;font-size:10.5pt;border-collapse:separate;border-spacing:0}
+.totals .bar td{padding:2.8mm 3mm}
+.totals .due{font-weight:600}
+
+.foot2{margin-top:6mm;break-inside:avoid}
+.terms{font-size:7.5pt;color:var(--muted);overflow-wrap:anywhere}
+.terms b{color:var(--navy)}
+.terms .head{color:var(--accent)}
+.terms p + p{margin-top:1mm}
+.stamp-cell{width:45mm;text-align:right;vertical-align:bottom}
+.stamp{display:inline-block;border:2px solid var(--accent);color:var(--accent);font-weight:700;font-size:8pt;letter-spacing:1px;padding:1mm 3mm;border-radius:1.5mm;transform:rotate(-6deg)}
+.stamp.unpaid{border-color:#B45309;color:#B45309}
+
+.ftr{text-align:center;font-size:7.5pt;color:var(--muted);overflow-wrap:anywhere}
+.ftr .contacts{border-top:1px solid var(--line);padding:3mm 0 2mm}
+.ftr .rule{height:2px;background:var(--accent);margin-bottom:6mm}
+
+@media screen{
+  body{background:#e5e7eb}
+  .page{width:210mm;min-height:297mm;margin:0 auto;background:#fff;padding:12mm 12mm 0;display:flex;flex-direction:column}
+  .content{flex:1 0 auto}
+  .ftr{order:2;margin-top:6mm}
+}
+
+@media print{
+  @page{size:A4;margin:40mm 12mm 22mm;
+    @top-center{content:element(letterhead);width:100%;vertical-align:top;padding-top:12mm}
+    @bottom-center{content:element(foot);width:100%;vertical-align:bottom}}
+  /* The header grows with its lines; each height is its own page rule. */
+  @page h2{margin-top:38mm}
+  @page h3{margin-top:38.5mm}
+  @page h4{margin-top:42mm}
+  @page h5{margin-top:45.7mm}
+  @page h6{margin-top:49.3mm}
+  @page h7{margin-top:53mm}
+  body.h2{page:h2} body.h3{page:h3} body.h4{page:h4} body.h5{page:h5} body.h6{page:h6} body.h7{page:h7}
+  .hdr{position:running(letterhead)}
+  .ftr{position:running(foot)}
+  .content > :first-child{margin-top:0}
+}

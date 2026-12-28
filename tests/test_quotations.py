@@ -21,6 +21,7 @@ from app.schemas.live_flights import (FareView, FlightMoney, FlightSearchView, F
                                       JourneyView)
 from app.schemas.quotations import QuotationCreate, QuotationPreview, QuotationRevise
 from app.services import live_flights, public_booking, quotations as service
+from tests.documents import quotation_pdf, words
 
 def async_test(function):
     @functools.wraps(function)
@@ -674,8 +675,7 @@ def test_an_agency_quote_with_a_logo_serves_that_agencys_logo_and_links_it(api):
         with patch.object(store, "logo_of_agency", return_value=("image/png", _png())):
             assert api.get("/v1/public/quotations/" + "T" * 32 + "/pdf").content.startswith(b"%PDF")
     with patch.object(store, "logo_of_agency", return_value=("image/png", _png())) as lookup:
-        from app.services import quotation_pdf
-        assert quotation_pdf.render(mine, NOW).startswith(b"%PDF")
+        assert quotation_pdf(mine, NOW).startswith(b"%PDF")
         assert lookup.called   # the agency's logo is the one the PDF header reads
 
 
@@ -684,8 +684,7 @@ def test_an_agency_quote_without_a_logo_has_no_logo_link_and_names_the_agency(ap
     with patch.object(store, "get_by_token", return_value=plain), patch.object(store, "logo_of_agency") as lookup:
         assert "logo_url" not in api.get("/v1/public/quotations/" + "T" * 32).json()
         assert api.get("/v1/public/quotations/" + "T" * 32 + "/logo").status_code == 404
-        from app.services import quotation_pdf
-        assert quotation_pdf.render(plain, NOW).startswith(b"%PDF")
+        assert quotation_pdf(plain, NOW).startswith(b"%PDF")
         lookup.assert_not_called()
 
 
@@ -697,9 +696,8 @@ def test_a_back_office_quote_never_has_an_agency_logo(api):
 
 
 def test_an_unreadable_agency_logo_names_the_agency_in_the_pdf():
-    from app.services import quotation_pdf
     with patch.object(store, "logo_of_agency", return_value=("image/png", b"not an image")):
-        assert quotation_pdf.render(quotation(agency_id="agency-a", agency_name="Al Noor", has_logo=True), NOW).startswith(b"%PDF")
+        assert quotation_pdf(quotation(agency_id="agency-a", agency_name="Al Noor", has_logo=True), NOW).startswith(b"%PDF")
 
 
 def test_the_logo_route_is_public_like_the_rest_of_the_share_link(guarded):
@@ -721,6 +719,7 @@ def patched(session, total=9_000_000, latest=None):
     return reprice, [patch.object(live_flights, "get_session", return_value=session),
                      patch.object(live_flights, "_selected_refs", return_value=list(session.fares.values())),
                      patch.object(live_flights, "reprice", new=reprice), patch.object(store, "latest_markup", return_value=latest),
+                     patch.object(store, "user_name", return_value="Sana"),
                      patch.object(store, "sender", return_value={"agency_name": "Al Noor", "contact_phone": "+92 300 1", "has_logo": False})]
 
 
@@ -788,21 +787,20 @@ def test_refundability_is_read_only_from_the_fare_data(flag, text, expected):
     assert live_flights.refund_status(flag, text) is expected
 
 
-def test_the_image_is_a_phone_width_png_and_an_agencys_carries_only_its_own_details():
-    from app.services import itinerary_pdf, quotation_image
+def test_the_image_is_an_a4_png_and_an_agencys_carries_only_its_own_details():
+    from app.documents import quotation as quotation_document, render
+    from app.services import itinerary_pdf
 
     mine = quotation(agency_id="agency-a", agency_name="Al Noor", contact_phone="+92 300 1234567")
-    data = quotation_image.render(mine, NOW)
-    assert data.startswith(b"\x89PNG") and int.from_bytes(data[16:20], "big") == 1080
-    import pymupdf
-    with pymupdf.open(stream=quotation_image._pdf(mine, NOW), filetype="pdf") as document:
-        words = document[0].get_text()
-    assert "+92 300 1234567" in words and "Total Price" in words and "Rs 95,000" in words and "Al Noor" in words
-    assert all(line in " ".join(words.split()) for _, line in service.flight_lines(mine.itinerary[0], False))
-    for dropped in ("Valid", "Meal", "Total fare", "local at each airport", "Fare:", "Travelian"):
-        assert dropped not in words
-    for leaked in (itinerary_pdf.TRAVELIAN["phone"], itinerary_pdf.TRAVELIAN["email"], "AIRSIALAPI", "southair", "Rs 5,000", "Rs 90,000"):
-        assert leaked not in words
+    data, pages = render.pages_png(quotation_pdf(mine, NOW))
+    assert data.startswith(b"\x89PNG") and pages == 1
+    assert (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")) == (1654, 2339)
+    printed = " ".join(words(quotation_pdf(mine, NOW)).split())
+    assert "+92 300 1234567" in printed and "Total price" in printed and "PKR 95,000" in printed and "Al Noor" in printed
+    assert "Travelian" not in printed
+    page = render.html(quotation_document.document(mine, NOW))
+    for leaked in (itinerary_pdf.TRAVELIAN["phone"], itinerary_pdf.TRAVELIAN["email"], "AIRSIALAPI", "southair", "PKR 5,000", "PKR 90,000"):
+        assert leaked not in printed and leaked not in page
 
 
 @pytest.mark.parametrize("short, said", [("7+20 kg", "7 kg hand baggage + 20 kg checked"), ("7 kg", "7 kg"), ("20 kg checked", "20 kg checked"),

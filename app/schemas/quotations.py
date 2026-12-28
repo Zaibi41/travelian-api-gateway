@@ -54,7 +54,7 @@ class QuotationPreview(QuotationCreate):
 
 
 class QuotationPreviewView(BaseModel):
-    image: str = Field(description="The image the customer would get, as a base64 PNG. Nothing is saved.")
+    html: str = Field(description="The document the customer would get (the same page as its PDF and image). Nothing is saved.")
     fare: FlightMoney
     markup: FlightMoney
     markup_percent: float | None = Field(None, description="Set when the markup is a percentage of the fare.")
@@ -167,6 +167,11 @@ class UmrahPackage(_Typed):
         return self
 
 
+class ManualPassenger(_Typed):
+    name: _text(80)
+    type: Literal["adult", "child", "infant"] = "adult"
+
+
 class ManualQuotationCreate(_Typed):
     """What is typed. Selling prices, the markup amount and the total are worked out by the gateway."""
     product: Literal["flight", "umrah"]
@@ -180,6 +185,9 @@ class ManualQuotationCreate(_Typed):
     valid_until: datetime | None = Field(None, description="Default: 24 hours from now. At most 30 days ahead.")
     extra_lines: list[ExtraLineInput] = Field(default_factory=list, max_length=20, description="Visa, transport and other priced lines.")
     discount_minor: int = Field(0, ge=0, le=100_000_000_000, description="Taken off the subtotal; never more than it.")
+    tax_minor: int = Field(0, ge=0, le=100_000_000_000, description="Added after the discount; printed only when entered.")
+    pnr: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z0-9]{5,10}$")] | None = Field(None, description="Flight quotes only.")
+    passengers: list[ManualPassenger] = Field(default_factory=list, max_length=20, description="Flight quotes only: names to print.")
     customer_phone: _text(30) | None = None
     customer_email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")] | None = None
     show_contact: bool = Field(False, description="Print the customer's phone and email on the quotation.")
@@ -211,6 +219,8 @@ class ManualQuotationCreate(_Typed):
             if not 1 <= adults <= 9 or counts.get("child", 0) > 8:
                 raise ValueError("adults 1 to 9 and children 0 to 8")
         else:
+            if self.pnr or self.passengers:
+                raise ValueError("a PNR and passenger names are for flight quotes")
             if self.umrah is None:
                 raise ValueError("an Umrah quote needs the package details")
             if self.trip_type is not None or self.refund_note or "adult" in counts:
@@ -274,13 +284,14 @@ class QuoteTerms(BaseModel):
 
 
 class ManualQuotationPreviewView(BaseModel):
-    image: str = Field(description="The image the customer would get, as a base64 PNG. Nothing is saved.")
+    html: str = Field(description="The document the customer would get (the same page as its PDF and image). Nothing is saved.")
     price_lines: list[ManualPriceLine]
     fare: FlightMoney = Field(description="The cost typed, for every traveler.")
     markup: FlightMoney
     markup_percent: float | None = None
     subtotal: FlightMoney = Field(description="Every price and extra line.")
     discount: FlightMoney
+    tax: FlightMoney
     total: FlightMoney
     valid_until: datetime = Field(description="Send it back to save the quotation exactly as previewed.")
 
@@ -348,6 +359,7 @@ class QuotationView(BaseModel):
     extra_lines: list[VisaExtraLine | ServiceExtraLine] | None = None
     subtotal: FlightMoney | None = Field(None, description="Manual quotations: before the discount.")
     discount: FlightMoney | None = None
+    tax: FlightMoney | None = None
     customer_phone: str | None = None
     customer_email: str | None = None
     show_contact: bool | None = None
@@ -409,6 +421,7 @@ class PublicQuotationView(BaseModel):
     extra_lines: list[VisaExtraLine | ServiceExtraLine] | None = None
     subtotal: FlightMoney | None = None
     discount: FlightMoney | None = None
+    tax: FlightMoney | None = None
     customer_phone: str | None = Field(None, description="Only when the sender chose to print it.")
     customer_email: str | None = None
     received: FlightMoney | None = Field(None, description="Only when the sender chose to print the balance.")

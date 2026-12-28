@@ -32,8 +32,9 @@ class PnrInvoice(PnrText):
     bill_to_details: str | None = Field(default=None, max_length=200, description="Phone, email or address, as typed.")
     lines: list[PnrInvoiceLine] = Field(min_length=1, max_length=20)
     discount_minor: int = Field(default=0, ge=0, le=MAX_AMOUNT)
+    tax_minor: int = Field(default=0, ge=0, le=MAX_AMOUNT, description="Added after the discount; printed only when entered.")
     amount_due_minor: int | None = Field(default=None, ge=0, le=MAX_AMOUNT,
-                                         description="Absent: the items' total less the discount.")
+                                         description="Absent: the items' total less the discount, plus the tax.")
 
     @model_validator(mode="after")
     def amounts_fit(self) -> "PnrInvoice":
@@ -42,7 +43,7 @@ class PnrInvoice(PnrText):
         total = sum(line.amount_minor for line in self.lines)
         if self.discount_minor > total:
             raise ValueError("The discount is more than the items' total.")
-        if self.amount_due_minor is not None and self.amount_due_minor > total - self.discount_minor:
+        if self.amount_due_minor is not None and self.amount_due_minor > total - self.discount_minor + self.tax_minor:
             raise ValueError("The amount due is more than the total.")
         return self
 

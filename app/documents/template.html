@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ doc.title }}</title>
+<style>{{ css|safe }}</style>
+</head>
+<body class="h{{ header_lines }}">
+<div class="page">
+  <div class="hdr">
+    <table class="hdr-in"><tr>
+      <td class="brand">
+        <table><tr>
+          <td class="logo">{% if doc.brand.logo %}<img src="{{ doc.brand.logo }}" alt="">{% else %}<span class="initial">{{ doc.brand.name[:1]|upper }}</span>{% endif %}</td>
+          <td><h1>{{ doc.brand.name }}</h1>{% if doc.brand.tagline %}<p>{{ doc.brand.tagline }}</p>{% endif %}</td>
+        </tr></table>
+      </td>
+      <td class="doc">
+        <h2>{{ doc.kind }}</h2>
+        {% for line in doc.meta %}
+        <p>{% for label, value in line %}{% if not loop.first %} · {% endif %}{{ label }} <b>{{ value }}</b>{% endfor %}</p>
+        {% endfor %}
+      </td>
+    </tr></table>
+  </div>
+
+  <div class="ftr">
+    {% if doc.brand.contacts %}<div class="contacts">{{ doc.brand.contacts|join(' · ') }}</div>{% endif %}
+    <div class="rule"></div>
+  </div>
+
+  <div class="content">
+    {% if doc.alert %}<p class="alert">{{ doc.alert }}</p>{% endif %}
+
+    {% if doc.boxes or doc.side_boxes %}
+    <table class="boxes{% if doc.side_boxes %} three{% endif %}"><tr>
+      {% for box in doc.boxes %}
+      {% if not loop.first %}<td class="gap"></td>{% endif %}
+      <td class="box"><div class="lbl">{{ box.label }}</div>{% if box.value %}<div class="v">{{ box.value }}</div>{% endif %}{% for line in box.lines %}<div class="s">{{ line }}</div>{% endfor %}</td>
+      {% endfor %}
+      {% if doc.side_boxes %}
+      {% if doc.boxes %}<td class="gap"></td>{% endif %}
+      <td class="stack">
+        {% for box in doc.side_boxes %}
+        <div class="box"><div class="lbl">{{ box.label }}</div>{% if box.value %}<div class="v">{{ box.value }}</div>{% endif %}{% for line in box.lines %}<div class="s">{{ line }}</div>{% endfor %}</div>
+        {% endfor %}
+      </td>
+      {% endif %}
+    </tr></table>
+    {% endif %}
+
+    {% for section in doc.sections %}
+    {% if section.heading %}<h3>{{ section.heading }}</h3>{% endif %}
+    <table class="lines{% if not section.heading %} bare{% endif %}">
+      <thead><tr>{% for column in section.columns %}<th class="{{ column.align }} {{ column.width }}">{{ column.label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for row in section.rows %}
+      <tr>{% for cell in row %}<td class="{{ section.columns[loop.index0].align }}">
+        {% if cell.logo or cell.badge %}<table class="air"><tr><td class="mark">{% if cell.logo %}<img src="{{ cell.logo }}" alt="">{% else %}<span class="badge">{{ cell.badge }}</span>{% endif %}</td><td>{% endif %}
+        {% if cell.lead %}<b>{{ cell.lead }}</b>{% if cell.main %} · {% endif %}{% endif %}{% if cell.strong %}<b>{{ cell.main }}</b>{% else %}{{ cell.main }}{% endif %}
+        {% for line in cell.sub %}<span class="sub">{{ line }}</span>{% endfor %}
+        {% if cell.logo or cell.badge %}</td></tr></table>{% endif %}
+      </td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endfor %}
+
+    {% if doc.included or doc.included_notes %}
+    <div class="keep">
+      <h3>Inclusions</h3>
+      {% if doc.included %}<div class="incl">{% for item in doc.included %}<span><i>✓</i> {{ item }}</span> {% endfor %}</div>{% endif %}
+      {% for note in doc.included_notes %}<div class="note">{{ note }}</div>{% endfor %}
+    </div>
+    {% endif %}
+
+    {% if doc.bar %}
+    <div class="totals">
+      {% for label, value in doc.rows %}<table class="row"><tr><td>{{ label }}</td><td class="r">{{ value }}</td></tr></table>{% endfor %}
+      <table class="bar"><tr><td>{{ doc.bar[0] }}</td><td class="r">{{ doc.bar[1] }}</td></tr></table>
+      {% for label, value, strong in doc.after %}<table class="row{% if strong %} due{% endif %}"><tr><td>{{ label }}</td><td class="r">{{ value }}</td></tr></table>{% endfor %}
+    </div>
+    {% endif %}
+
+    {% if doc.valid_until or doc.terms or doc.stamp %}
+    <table class="foot2"><tr>
+      <td class="terms">
+        {% if doc.terms_heading %}<div class="lbl head">{{ doc.terms_heading }}</div>{% endif %}
+        {% if doc.valid_until %}<p><b>Valid until {{ doc.valid_until }}.</b></p>{% endif %}
+        {% for line in doc.terms %}<p>{{ line }}</p>{% endfor %}
+      </td>
+      {% if doc.stamp %}<td class="stamp-cell"><span class="stamp{% if doc.stamp_warning %} unpaid{% endif %}">{{ doc.stamp }}</span></td>{% endif %}
+    </tr></table>
+    {% endif %}
+  </div>
+</div>
+</body>
+</html>

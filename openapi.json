@@ -1245,6 +1245,17 @@
             ],
             "title": "Contact Phone"
           },
+          "office_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Office Address"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -1253,6 +1264,17 @@
             "format": "date-time",
             "title": "Submitted At",
             "type": "string"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagline"
           },
           "website": {
             "anyOf": [
@@ -2709,6 +2731,30 @@
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "office_address": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Office Address"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagline"
           },
           "website": {
             "anyOf": [
@@ -18608,6 +18654,32 @@
         "title": "ManualHotelInput",
         "type": "object"
       },
+      "ManualPassenger": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "default": "adult",
+            "enum": [
+              "adult",
+              "child",
+              "infant"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ManualPassenger",
+        "type": "object"
+      },
       "ManualPriceInput": {
         "additionalProperties": false,
         "properties": {
@@ -18820,6 +18892,28 @@
             ],
             "title": "Notes"
           },
+          "passengers": {
+            "description": "Flight quotes only: names to print.",
+            "items": {
+              "$ref": "#/components/schemas/ManualPassenger"
+            },
+            "maxItems": 20,
+            "title": "Passengers",
+            "type": "array"
+          },
+          "pnr": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9]{5,10}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flight quotes only.",
+            "title": "Pnr"
+          },
           "prices": {
             "items": {
               "$ref": "#/components/schemas/ManualPriceInput"
@@ -18867,6 +18961,14 @@
             "description": "Print until when the price holds.",
             "title": "Show Validity",
             "type": "boolean"
+          },
+          "tax_minor": {
+            "default": 0,
+            "description": "Added after the discount; printed only when entered.",
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Tax Minor",
+            "type": "integer"
           },
           "trip_type": {
             "anyOf": [
@@ -18925,9 +19027,9 @@
             "$ref": "#/components/schemas/FlightMoney",
             "description": "The cost typed, for every traveler."
           },
-          "image": {
-            "description": "The image the customer would get, as a base64 PNG. Nothing is saved.",
-            "title": "Image",
+          "html": {
+            "description": "The document the customer would get (the same page as its PDF and image). Nothing is saved.",
+            "title": "Html",
             "type": "string"
           },
           "markup": {
@@ -18955,6 +19057,9 @@
             "$ref": "#/components/schemas/FlightMoney",
             "description": "Every price and extra line."
           },
+          "tax": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
           "total": {
             "$ref": "#/components/schemas/FlightMoney"
           },
@@ -18966,12 +19071,13 @@
           }
         },
         "required": [
-          "image",
+          "html",
           "price_lines",
           "fare",
           "markup",
           "subtotal",
           "discount",
+          "tax",
           "total",
           "valid_until"
         ],
@@ -21895,7 +22001,7 @@
                 "type": "null"
               }
             ],
-            "description": "Absent: the items' total less the discount.",
+            "description": "Absent: the items' total less the discount, plus the tax.",
             "title": "Amount Due Minor"
           },
           "bill_to_details": {
@@ -21937,6 +22043,14 @@
             "minItems": 1,
             "title": "Lines",
             "type": "array"
+          },
+          "tax_minor": {
+            "default": 0,
+            "description": "Added after the discount; printed only when entered.",
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Tax Minor",
+            "type": "integer"
           },
           "text": {
             "description": "The pasted booking text. Never stored or logged.",
@@ -23429,6 +23543,16 @@
               }
             ]
           },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "total": {
             "$ref": "#/components/schemas/FlightMoney"
           },
@@ -23923,9 +24047,9 @@
           "fare": {
             "$ref": "#/components/schemas/FlightMoney"
           },
-          "image": {
-            "description": "The image the customer would get, as a base64 PNG. Nothing is saved.",
-            "title": "Image",
+          "html": {
+            "description": "The document the customer would get (the same page as its PDF and image). Nothing is saved.",
+            "title": "Html",
             "type": "string"
           },
           "markup": {
@@ -23954,7 +24078,7 @@
           }
         },
         "required": [
-          "image",
+          "html",
           "fare",
           "markup",
           "total",
@@ -24401,6 +24525,16 @@
               }
             ],
             "description": "Manual quotations: before the discount."
+          },
+          "tax": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlightMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "total": {
             "$ref": "#/components/schemas/FlightMoney",
@@ -61817,9 +61951,9 @@
         ]
       }
     },
-    "/v1/public/quotations/{token}/image": {
+    "/v1/public/quotations/{token}/document": {
       "get": {
-        "operationId": "public_quotation_image_v1_public_quotations__token__image_get",
+        "operationId": "public_quotation_page_v1_public_quotations__token__document_get",
         "parameters": [
           {
             "in": "path",
@@ -61835,12 +61969,83 @@
         "responses": {
           "200": {
             "content": {
-              "image/png": {}
+              "text/html": {}
             },
             "description": "Successful Response"
           },
           "404": {
             "description": "No such quotation."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Public Quotation Page",
+        "tags": [
+          "public quotations"
+        ]
+      }
+    },
+    "/v1/public/quotations/{token}/image": {
+      "get": {
+        "operationId": "public_quotation_image_v1_public_quotations__token__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{20,64}$",
+              "title": "Token",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which page of the document; X-Page-Count says how many there are.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Which page of the document; X-Page-Count says how many there are.",
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Page-Count": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such quotation or page."
           },
           "422": {
             "content": {
@@ -62320,7 +62525,7 @@
     },
     "/v1/quotations/manual/preview": {
       "post": {
-        "description": "The image and prices of a quotation typed by hand. Nothing is saved.",
+        "description": "The document and prices of a quotation typed by hand. Nothing is saved.",
         "operationId": "preview_manual_quotation_v1_quotations_manual_preview_post",
         "requestBody": {
           "content": {
@@ -62369,7 +62574,7 @@
     },
     "/v1/quotations/preview": {
       "post": {
-        "description": "The image and price the customer would get for these search fares and this markup. Nothing is saved.",
+        "description": "The document and price the customer would get for these search fares and this markup. Nothing is saved.",
         "operationId": "preview_quotation_v1_quotations_preview_post",
         "requestBody": {
           "content": {
@@ -62748,10 +62953,10 @@
         ]
       }
     },
-    "/v1/quotations/{quotation_id}/image": {
+    "/v1/quotations/{quotation_id}/document": {
       "get": {
-        "description": "The quotation as one portrait PNG, made to be read on a phone: the ticket details of the WhatsApp text.",
-        "operationId": "quotation_image_file_v1_quotations__quotation_id__image_get",
+        "description": "The quotation as a web page: the same page as its PDF and image.",
+        "operationId": "quotation_page_html_v1_quotations__quotation_id__document_get",
         "parameters": [
           {
             "in": "path",
@@ -62767,7 +62972,7 @@
         "responses": {
           "200": {
             "content": {
-              "image/png": {}
+              "text/html": {}
             },
             "description": "Successful Response"
           },
@@ -62776,6 +62981,84 @@
           },
           "403": {
             "description": "Role may not use quotations."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Quotation Page Html",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/{quotation_id}/image": {
+      "get": {
+        "description": "One page of the quotation as a PNG (the PDF rasterised).",
+        "operationId": "quotation_image_file_v1_quotations__quotation_id__image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which page of the document; X-Page-Count says how many there are.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Which page of the document; X-Page-Count says how many there are.",
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Page-Count": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "404": {
+            "description": "No such quotation or page."
           },
           "422": {
             "content": {

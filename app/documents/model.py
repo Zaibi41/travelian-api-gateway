@@ -1,0 +1,74 @@
+"""What a customer document says. No layout here: template.html and document.css hold the only one."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Cell:
+    main: str = ""
+    sub: list[str] = field(default_factory=list)
+    lead: str = ""  # a bold start of the main line ("04:30")
+    strong: bool = False
+    logo: str | None = None  # data: URI of an airline logo
+    badge: str | None = None  # the airline's two letters, when there is no logo
+
+    def empty(self) -> bool:
+        return not (self.main or self.lead or self.sub or self.logo or self.badge)
+
+
+@dataclass
+class Column:
+    label: str
+    align: str = ""  # "", "c" or "r"
+    width: str = ""  # "narrow" for the number column
+
+
+@dataclass
+class Section:
+    columns: list[Column]
+    rows: list[list[Cell]]
+    heading: str | None = None
+
+    def trimmed(self) -> "Section":
+        """Without the columns that have nothing in any row (a column with no data is not printed)."""
+        keep = [i for i in range(len(self.columns)) if any(not row[i].empty() for row in self.rows)]
+        return Section([self.columns[i] for i in keep], [[row[i] for i in keep] for row in self.rows], self.heading)
+
+
+@dataclass
+class Box:
+    label: str
+    value: str = ""
+    lines: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Brand:
+    name: str
+    tagline: str | None = None
+    contacts: list[str] = field(default_factory=list)  # phone, email, website, office address: only what is filled in
+    logo: str | None = None  # data: URI
+
+
+@dataclass
+class Document:
+    kind: str  # "QUOTATION" or "INVOICE"
+    brand: Brand
+    meta: list[list[tuple[str, str]]] = field(default_factory=list)  # header lines: [(label, value), ...]
+    alert: str | None = None  # "This quotation has expired..."
+    boxes: list[Box] = field(default_factory=list)  # the left box(es)
+    side_boxes: list[Box] = field(default_factory=list)  # stacked on the right (invoice: bank and payment details)
+    sections: list[Section] = field(default_factory=list)
+    included: list[str] = field(default_factory=list)  # ticked inclusions
+    included_notes: list[str] = field(default_factory=list)
+    rows: list[tuple[str, str]] = field(default_factory=list)  # totals above the bar
+    bar: tuple[str, str] | None = None
+    after: list[tuple[str, str, bool]] = field(default_factory=list)  # totals under the bar: label, value, strong
+    valid_until: str | None = None
+    terms: list[str] = field(default_factory=list)
+    terms_heading: str | None = None
+    stamp: str | None = None
+    stamp_warning: bool = False
+    title: str = ""  # the PDF's title

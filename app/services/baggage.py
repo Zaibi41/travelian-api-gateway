@@ -249,3 +249,12 @@ def short(text: str | None) -> str:
 def detail(text: str | None) -> str:
     """Stored or supplier text in full words."""
     return parse_text(text).detail()
+
+
+def bags_text(text: str | None) -> str:
+    """A quotation's baggage line: "7 kg hand baggage + 20 kg checked" where the short form says which is which ("7+20 kg");
+    anything else is left as it is, never guessed; "Baggage info not available" when there is none."""
+    text = text or UNKNOWN
+    found = re.fullmatch(r"(\d+)\+(\d+(?:\+\d+)*) kg", text.strip())
+    shown = f"{found[1]} kg hand baggage + {found[2]} kg checked" if found else text
+    return shown if shown.startswith("Baggage") else f"Baggage: {shown}"

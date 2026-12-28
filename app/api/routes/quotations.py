@@ -5,7 +5,6 @@ The public routes (no sign-in) serve one quotation by its unguessable share toke
 supplier names, cost, margin, ids, or who made it beyond the agency's name.
 """
 
-import base64
 import logging
 from typing import Annotated
 
@@ -20,7 +19,8 @@ from app.db import quotations as store
 from app.schemas.quotations import (QuotationReceived, QuoteTerms, ManualQuotationCreate, ManualQuotationPreviewView, PublicQuotationView, QuotationAccept, QuotationAccepted, QuotationBooking, QuotationCreate, QuotationList,
                                     QuotationPreview, QuotationPreviewView,
                                     QuotationRevise, QuotationShare, QuotationSummary, QuotationView, StatusFilter)
-from app.services import public_booking, quotation_image, quotation_pdf, quotations as service
+from app.documents import quotation as quotation_document, render as documents, respond
+from app.services import public_booking, quotations as service
 
 logger = logging.getLogger(__name__)
 
@@ -77,30 +77,30 @@ async def create_quotation(body: QuotationCreate, viewer: BookingViewer):
              responses={404: {"description": "Search expired."}, 409: {"description": "Fare gone or no selling price."},
                         422: {"description": "Selection can't be priced, or a bad valid-until time."}, 502: {"description": "Supplier failed."}})
 async def preview_quotation(body: QuotationPreview, viewer: BookingViewer):
-    """The image and price the customer would get for these search fares and this markup. Nothing is saved."""
+    """The document and price the customer would get for these search fares and this markup. Nothing is saved."""
     try:
         quotation, percent = await service.preview(viewer, body)
     except service.QuotationError as error:
         return _refused(error)
-    image = await run_in_threadpool(quotation_image.render, quotation, service.now())
+    page = await run_in_threadpool(_page, quotation)
     money = lambda minor: {"amount_minor": minor, "currency": quotation.currency}  # noqa: E731
-    return QuotationPreviewView(image=base64.b64encode(image).decode(), fare=money(quotation.fare_minor), markup=money(quotation.markup_minor),
+    return QuotationPreviewView(html=page, fare=money(quotation.fare_minor), markup=money(quotation.markup_minor),
                                 markup_percent=percent, total=money(quotation.total_minor), valid_until=quotation.valid_until)
 
 
 @router.post("/manual/preview", response_model=ManualQuotationPreviewView, response_model_exclude_none=True,
              responses={422: {"description": "A field is missing or wrong, or a bad valid-until time."}})
 async def preview_manual_quotation(body: ManualQuotationCreate, viewer: BookingViewer):
-    """The image and prices of a quotation typed by hand. Nothing is saved."""
+    """The document and prices of a quotation typed by hand. Nothing is saved."""
     try:
         quotation, percent = await service.manual_preview(viewer, body)
     except service.QuotationError as error:
         return _refused(error)
-    image = await run_in_threadpool(quotation_image.render, quotation, service.now())
+    page = await run_in_threadpool(_page, quotation)
     money = lambda minor: {"amount_minor": minor, "currency": quotation.currency}  # noqa: E731
-    return ManualQuotationPreviewView(image=base64.b64encode(image).decode(), price_lines=service.price_lines_view(quotation),
+    return ManualQuotationPreviewView(html=page, price_lines=service.price_lines_view(quotation),
                                       fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), markup_percent=percent,
-                                      subtotal=money(quotation.subtotal_minor), discount=money(quotation.discount_minor),
+                                      subtotal=money(quotation.subtotal_minor), discount=money(quotation.discount_minor), tax=money(quotation.tax_minor),
                                       total=money(quotation.total_minor), valid_until=quotation.valid_until)
 
 
@@ -237,10 +237,36 @@ async def share_quotation(quotation_id: QuotationId, viewer: BookingViewer):
     return service.share(await _mine(quotation_id, viewer))
 
 
+def _document(quotation: store.Quotation):
+    return quotation_document.document(quotation, service.now())
+
+
+def _page(quotation: store.Quotation) -> str:
+    return documents.html(_document(quotation))
+
+
+def _html(quotation: store.Quotation) -> Response:
+    return respond.html(_document(quotation))
+
+
 def _pdf(quotation: store.Quotation) -> Response:
-    data = quotation_pdf.render(quotation, service.now())
-    return Response(data, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="travelian-quotation.pdf"',
-                                                                  "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"})
+    return respond.pdf(_document(quotation), "travelian-quotation.pdf")
+
+
+def _image(quotation: store.Quotation, page: int) -> Response:
+    return respond.png(_document(quotation), "fare-quotation.png", page)
+
+
+_HTML = {200: {"content": {"text/html": {}}}}
+_PNG = {200: {"content": {"image/png": {}}, "headers": {"X-Page-Count": {"schema": {"type": "integer"}}}},
+        404: {"description": "No such quotation or page."}}
+PageNumber = Annotated[int, Query(ge=1, le=20, description="Which page of the document; X-Page-Count says how many there are.")]
+
+
+@router.get("/{quotation_id}/document", response_class=Response, responses=_HTML)
+async def quotation_page_html(quotation_id: QuotationId, viewer: BookingViewer):
+    """The quotation as a web page: the same page as its PDF and image."""
+    return await run_in_threadpool(_html, await _mine(quotation_id, viewer))
 
 
 @router.get("/{quotation_id}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
@@ -248,16 +274,10 @@ async def quotation_pdf_file(quotation_id: QuotationId, viewer: BookingViewer):
     return await run_in_threadpool(_pdf, await _mine(quotation_id, viewer))
 
 
-def _image(quotation: store.Quotation) -> Response:
-    data = quotation_image.render(quotation, service.now())
-    return Response(data, media_type="image/png", headers={"Content-Disposition": 'inline; filename="fare-quotation.png"',
-                                                           "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"})
-
-
-@router.get("/{quotation_id}/image", response_class=Response, responses={200: {"content": {"image/png": {}}}})
-async def quotation_image_file(quotation_id: QuotationId, viewer: BookingViewer):
-    """The quotation as one portrait PNG, made to be read on a phone: the ticket details of the WhatsApp text."""
-    return await run_in_threadpool(_image, await _mine(quotation_id, viewer))
+@router.get("/{quotation_id}/image", response_class=Response, responses=_PNG)
+async def quotation_image_file(quotation_id: QuotationId, viewer: BookingViewer, page: PageNumber = 1):
+    """One page of the quotation as a PNG (the PDF rasterised)."""
+    return await run_in_threadpool(_image, await _mine(quotation_id, viewer), page)
 
 
 async def _shared(token: str, request: Request) -> store.Quotation:
@@ -275,14 +295,19 @@ async def public_quotation(token: Token, request: Request):
     return service.public_view(await _shared(token, request))
 
 
+@public_router.get("/{token}/document", response_class=Response, responses=_HTML)
+async def public_quotation_page(token: Token, request: Request):
+    return await run_in_threadpool(_html, await _shared(token, request))
+
+
 @public_router.get("/{token}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
 async def public_quotation_pdf(token: Token, request: Request):
     return await run_in_threadpool(_pdf, await _shared(token, request))
 
 
-@public_router.get("/{token}/image", response_class=Response, responses={200: {"content": {"image/png": {}}}})
-async def public_quotation_image(token: Token, request: Request):
-    return await run_in_threadpool(_image, await _shared(token, request))
+@public_router.get("/{token}/image", response_class=Response, responses=_PNG)
+async def public_quotation_image(token: Token, request: Request, page: PageNumber = 1):
+    return await run_in_threadpool(_image, await _shared(token, request), page)
 
 
 @public_router.get("/{token}/logo", response_class=Response, responses={200: {"content": {"image/png": {}, "image/jpeg": {}}},

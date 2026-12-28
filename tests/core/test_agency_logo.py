@@ -99,6 +99,9 @@ def test_the_sale_invoice_is_the_agencys_own_and_never_for_a_cancelled_booking(s
                         lambda agency_id: [row(1), row(2, status="cancelled"), row(3, total_minor=None)])
     monkeypatch.setattr(agency_bookings.booking_people, "read", lambda ref: people(traveler(0, "Ali")))
     monkeypatch.setattr(agency_logos, "agency_name", lambda agency_id: "Sky Travels")
+    from app.db import quotations as quotation_store
+
+    monkeypatch.setattr(quotation_store, "sender", lambda agency_id: {"agency_name": "Sky Travels", "has_logo": False})
     api = client()
     ok = api.get("/v1/agency/bookings/B1/invoice.pdf")
     assert ok.status_code == 200 and ok.content.startswith(b"%PDF")
@@ -107,7 +110,7 @@ def test_the_sale_invoice_is_the_agencys_own_and_never_for_a_cancelled_booking(s
 
     with pymupdf.open(stream=ok.content, filetype="pdf") as pdf:
         text = "".join(page.get_text() for page in pdf)
-    assert "SALE INVOICE" in text and "Sky Travels" in text and "Invoice for booking" in text
+    assert "INVOICE" in text and "Sky Travels" in text and "B1" in text
     assert "SooperFare" not in text and "supplier" not in text.lower().replace("supplier rules", "")
     assert api.get("/v1/agency/bookings/B2/invoice.pdf").status_code == 409
     assert api.get("/v1/agency/bookings/B3/invoice.pdf").status_code == 409

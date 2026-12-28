@@ -225,6 +225,10 @@ echo "Checking dependencies..."
 
 .venv/bin/python -m pip check
 
+# Quotations and invoices need the Pango system libraries (deploy/server-setup.sh). Without them this release is not
+# activated: the running one keeps serving documents.
+.venv/bin/python -c 'import weasyprint' || { echo "Pango is missing: install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0" >&2; exit 1; }
+
 echo "Validating Python source..."
 
 .venv/bin/python -m compileall -q app
