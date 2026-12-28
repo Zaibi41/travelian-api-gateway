@@ -83,3 +83,23 @@ def test_an_existing_cash_account_is_used_and_a_bank_receipt_keeps_no_cash_note(
     found = {x["id"]: x["balance_minor"] for x in books.accounts(a)}
     assert found == {drawer: RS, bank: RS}
     assert all(m["description"] is None for m in books.movements(a))
+
+
+def test_only_someone_with_accounts_switches_a_cash_account_back_on(two):
+    a, _ = two
+    drawer = books.add_account(a, ACTOR, kind="cash", name="Office cash", opening_balance_minor=0)
+    sale_id = books.add_sale(a, ACTOR, agency_sale(), booking_reference=None, received_minor=0, account_id=None)
+    books.update_account(a, drawer, name="Office cash", opening_balance_minor=0, active=False)
+
+    def pay(**kwargs):
+        books.receive(a, ACTOR, sale_id, amount_minor=RS, account_id=books.CASH_CHOICE, received_on=books.today(), note=None, **kwargs)
+
+    for attempt in (pay, lambda: books.add_sale(a, ACTOR, agency_sale(), booking_reference=None, received_minor=RS,
+                                                account_id=books.CASH_CHOICE)):
+        with pytest.raises(books.Refused) as error:
+            attempt()
+        assert (error.value.status, error.value.code) == (422, "cash_off")
+    assert [(x["id"], x["active"], x["balance_minor"]) for x in books.accounts(a)] == [(drawer, False, 0)]
+    assert len(books.sales(a)) == 1
+    pay(may_switch_on_cash=True)
+    assert [(x["id"], x["active"], x["balance_minor"]) for x in books.accounts(a)] == [(drawer, True, RS)]

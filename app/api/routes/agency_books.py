@@ -53,6 +53,10 @@ async def require(viewer: AgencyViewer, *menus: str) -> None:
         raise HTTPException(403, "Ask your agency owner for access to this page.")
 
 
+async def _has_accounts(viewer: AgencyViewer) -> bool:
+    return (await run_in_threadpool(_menus, viewer))["accounts"]
+
+
 # ---------- shapes ----------
 
 class BooksAccess(BaseModel):
@@ -413,7 +417,8 @@ async def add_sale(viewer: Viewer, body: BooksNewSale):
         raise HTTPException(422, "Choose one of your bookings.")
     values = body.model_dump(exclude={"booking_reference", "received_minor", "account_id", "cash_note"})
     sale_id = await _call(store.add_sale, viewer.agency_id, viewer.user_id, values, booking_reference=reference,
-                          received_minor=body.received_minor, account_id=body.account_id, cash_note=body.cash_note)
+                          received_minor=body.received_minor, account_id=body.account_id, cash_note=body.cash_note,
+                          may_switch_on_cash=await _has_accounts(viewer))
     return BooksSale(**await _call(store.sale, viewer.agency_id, sale_id))
 
 
@@ -434,7 +439,7 @@ async def void_sale(viewer: Viewer, body: BooksReason, sale_id: RowId):
 @router.post("/sales/{sale_id}/payments", response_model=BooksSale, status_code=201)
 async def receive(viewer: Viewer, body: BooksPayment, sale_id: RowId):
     await require(viewer, "ticket_sales", "customer_dues")
-    await _call(store.receive, viewer.agency_id, viewer.user_id, sale_id, **body.model_dump())
+    await _call(store.receive, viewer.agency_id, viewer.user_id, sale_id, **body.model_dump(), may_switch_on_cash=await _has_accounts(viewer))
     return BooksSale(**await _call(store.sale, viewer.agency_id, sale_id))
 
 
