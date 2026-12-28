@@ -159,6 +159,24 @@ def set_low(actor: finance.Actor, agency_id: str, low_minor: int | None) -> Wall
         return wallet(connection, agency_id)
 
 
+def unpaid_holds(agency_id: str | None = None) -> dict[str, tuple[int, int]]:
+    """travelian#497: {agency_id: (bookings, paisa still due)} for each agency's running holds that are not fully paid.
+    For display only: nothing is reserved, so the balance can still be spent on something else."""
+    with agencies.application_engine().begin() as connection:
+        rows = connection.execute(text(f"""
+            SELECT owner, count(*)::int AS n, SUM(due)::bigint AS due FROM (
+              SELECT COALESCE(b.agency_id, x.agency_id) AS owner,
+                     COALESCE(b.total_minor, 0)
+                       - COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0) AS due
+                FROM bookings b
+                LEFT JOIN agency_cognito_assignments x ON b.agency_id IS NULL AND x.user_id = b.created_by_user_id
+               WHERE b.booking_status IN ('held', 'pending_payment') AND (b.hold_expires_at IS NULL OR b.hold_expires_at > now())
+                 AND b.currency = 'PKR' AND COALESCE(b.supplier_response ->> 'sandbox', 'false') <> 'true' AND {not_test_sql()}
+            ) h WHERE owner IS NOT NULL AND due > 0 AND (CAST(:a AS text) IS NULL OR owner = :a) GROUP BY owner"""),
+            {"a": agency_id}).mappings().all()
+    return {r["owner"]: (r["n"], int(r["due"])) for r in rows}
+
+
 # ---------- an agency's own view, and paying a held booking from the wallet ----------
 
 def agency_statement(agency_id: str) -> tuple[int, list[Entry]]:

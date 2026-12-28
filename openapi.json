@@ -3131,6 +3131,22 @@
                 "type": "null"
               }
             ]
+          },
+          "unpaid_holds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Still due on running holds. Shown only: not reserved from the balance."
+          },
+          "unpaid_holds_count": {
+            "default": 0,
+            "title": "Unpaid Holds Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -30120,6 +30136,17 @@
             },
             "title": "Entries",
             "type": "array"
+          },
+          "unpaid_holds_count": {
+            "default": 0,
+            "title": "Unpaid Holds Count",
+            "type": "integer"
+          },
+          "unpaid_holds_minor": {
+            "default": 0,
+            "description": "Still due on running holds. Shown only: not reserved from the balance.",
+            "title": "Unpaid Holds Minor",
+            "type": "integer"
           }
         },
         "required": [
