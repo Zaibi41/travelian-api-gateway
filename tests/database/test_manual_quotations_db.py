@@ -37,11 +37,11 @@ UMRAH = {
               "madinah": {"name": "Hotel Taiba", "check_in": MID, "check_out": BACK_AGAIN, "distance_m": 200, "meals": "Half board"},
               "inclusions": {"visa": True, "transport": True, "ziyarat": False, "ticket": False},
               "transport_note": "Private car, airport to hotel"},
-    "notes": "Passport valid for 6 months."}
+    "notes": "Passport valid for 6 months.", "show_per_person": True, "show_validity": True}
 FLIGHT = {"product": "flight", "trip_type": "oneway", "customer_name": "Bilal", "flights": [FLIGHT_ROW], "markup_percent": 10,
           "prices": [{"kind": "adult", "count": 2, "cost_minor": 10_000_000}, {"kind": "child", "count": 0, "cost_minor": 0},
                      {"kind": "infant", "count": 1, "cost_minor": 1_000_000}],
-          "refund_note": "Non-refundable, date change Rs 5,000"}
+          "refund_note": "Non-refundable, date change Rs 5,000", "show_per_person": True, "show_validity": True}
 
 
 @pytest.fixture
@@ -86,7 +86,7 @@ def test_the_gateway_works_out_every_price_and_the_total(api):
     assert made["markup"]["amount_minor"] == 1_000_000
     assert made["travelers"] == {"adults": 3, "children": 1, "infants": 1}
     row = api.connection.execute(sa.text("SELECT search_request, price_lines, package FROM quotations WHERE id = :id"), {"id": made["id"]}).one()
-    assert row.search_request == {"source": "manual", "markup_minor": 1_000_000}
+    assert row.search_request == {"source": "manual", "markup_minor": 1_000_000, "show_per_person": True, "show_validity": True}
     assert set(row.price_lines[0]) == {"kind", "label", "count", "cost_minor", "price_minor"} and row.package["name"] == "15-day Standard"
 
 
@@ -388,3 +388,21 @@ def test_a_revised_markup_is_stored_as_priced_and_cannot_be_sent_twice(api):
     # the amount received is checked against exactly what would be stored
     api.post(f"/v1/quotations/{made['id']}/received", json={"received_minor": lines})
     assert api.post(f"/v1/quotations/{made['id']}/revise", json={"markup_minor": 0}).json()["code"] == "received_too_large"
+
+
+def test_what_was_not_added_is_not_on_the_quote(api):
+    bare = {"product": "umrah", "prices": [{"kind": "double", "count": 2, "cost_minor": 10_000_000}],
+            "umrah": {"name": "Economy Umrah", "makkah": {"name": "Hotel One"}, "madinah": {"name": "Hotel Two"},
+                      "inclusions": {"visa": True, "transport": False, "ziyarat": False, "ticket": False}}}
+    made = create(api, bare)
+    share = api.get(f"/v1/quotations/{made['id']}/share").json()
+    printed = words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    for text in (printed, share["image_text"]):
+        assert "Hotel One" in text and "Rs 200,000" in text
+        for absent in ("Quotation for", "Departure", "Departs", "Check-in", "Night", " m to ", "Meals", "per person", "Valid until", "None"):
+            assert absent not in text, absent
+    public = api.get(f"/v1/public/quotations/{made['share_token']}").json()
+    assert public["show_per_person"] is False and public["show_validity"] is False
+    assert api.get(f"/v1/quotations/{made['id']}/image").content[:8] == b"\x89PNG\r\n\x1a\n"
+    half = {**bare, "umrah": {**bare["umrah"], "makkah": {"name": "Hotel One", "check_in": GO}}}
+    assert api.post("/v1/quotations/manual", json=half).status_code == 422

@@ -18473,39 +18473,69 @@
       "ManualHotel": {
         "properties": {
           "check_in": {
-            "format": "date",
-            "title": "Check In",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check In"
           },
           "check_out": {
-            "format": "date",
-            "title": "Check Out",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Out"
           },
           "distance_m": {
-            "title": "Distance M",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance M"
           },
           "meals": {
-            "title": "Meals",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meals"
           },
           "name": {
             "title": "Name",
             "type": "string"
           },
           "nights": {
-            "title": "Nights",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nights"
           }
         },
         "required": [
-          "name",
-          "check_in",
-          "check_out",
-          "nights",
-          "distance_m",
-          "meals"
+          "name"
         ],
         "title": "ManualHotel",
         "type": "object"
@@ -18514,27 +18544,56 @@
         "additionalProperties": false,
         "properties": {
           "check_in": {
-            "format": "date",
-            "title": "Check In",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With check_out, or neither: nights are worked out from the two.",
+            "title": "Check In"
           },
           "check_out": {
-            "format": "date",
-            "title": "Check Out",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Out"
           },
           "distance_m": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Metres to the Haram (Makkah) or to Masjid an-Nabawi (Madinah).",
-            "maximum": 100000.0,
-            "minimum": 0.0,
-            "title": "Distance M",
-            "type": "integer"
+            "title": "Distance M"
           },
           "meals": {
-            "maxLength": 60,
-            "minLength": 1,
-            "title": "Meals",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meals"
           },
           "name": {
             "maxLength": 80,
@@ -18544,11 +18603,7 @@
           }
         },
         "required": [
-          "name",
-          "check_in",
-          "check_out",
-          "distance_m",
-          "meals"
+          "name"
         ],
         "title": "ManualHotelInput",
         "type": "object"
@@ -18799,6 +18854,18 @@
             "default": false,
             "description": "Print the customer's phone and email on the quotation.",
             "title": "Show Contact",
+            "type": "boolean"
+          },
+          "show_per_person": {
+            "default": false,
+            "description": "Print the price per person.",
+            "title": "Show Per Person",
+            "type": "boolean"
+          },
+          "show_validity": {
+            "default": false,
+            "description": "Print until when the price holds.",
+            "title": "Show Validity",
             "type": "boolean"
           },
           "trip_type": {
@@ -23327,6 +23394,30 @@
               }
             ],
             "title": "Refund Note"
+          },
+          "show_per_person": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "false: the sender did not add the price per person to this quotation.",
+            "title": "Show Per Person"
+          },
+          "show_validity": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "false: the sender did not add the valid-until time to this quotation.",
+            "title": "Show Validity"
           },
           "subtotal": {
             "anyOf": [
@@ -32391,9 +32482,16 @@
             "type": "string"
           },
           "departure_date": {
-            "format": "date",
-            "title": "Departure Date",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure Date"
           },
           "destination": {
             "title": "Destination",
@@ -32424,7 +32522,6 @@
         "required": [
           "origin",
           "destination",
-          "departure_date",
           "cabin"
         ],
         "title": "Trip",
@@ -32862,15 +32959,29 @@
         "additionalProperties": false,
         "properties": {
           "departure_city": {
-            "maxLength": 60,
-            "minLength": 1,
-            "title": "Departure City",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure City"
           },
           "departure_date": {
-            "format": "date",
-            "title": "Departure Date",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure Date"
           },
           "inclusions": {
             "$ref": "#/components/schemas/UmrahInclusions"
@@ -32889,9 +33000,16 @@
             "type": "string"
           },
           "return_date": {
-            "format": "date",
-            "title": "Return Date",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
           },
           "transport_note": {
             "anyOf": [
@@ -32909,9 +33027,6 @@
         },
         "required": [
           "name",
-          "departure_date",
-          "return_date",
-          "departure_city",
           "makkah",
           "madinah",
           "inclusions"
@@ -32922,13 +33037,27 @@
       "UmrahPackageView": {
         "properties": {
           "departure_city": {
-            "title": "Departure City",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure City"
           },
           "departure_date": {
-            "format": "date",
-            "title": "Departure Date",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure Date"
           },
           "inclusions": {
             "$ref": "#/components/schemas/UmrahInclusions"
@@ -32944,9 +33073,16 @@
             "type": "string"
           },
           "return_date": {
-            "format": "date",
-            "title": "Return Date",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
           },
           "transport_note": {
             "anyOf": [
@@ -32962,9 +33098,6 @@
         },
         "required": [
           "name",
-          "departure_date",
-          "return_date",
-          "departure_city",
           "makkah",
           "madinah",
           "inclusions"
