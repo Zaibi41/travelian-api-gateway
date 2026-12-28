@@ -78,15 +78,15 @@ def test_a_cancelled_booking_still_owes_the_penalty_and_can_be_paid_it(database,
 
 def test_an_agencys_charge_comes_out_of_its_wallet_and_goes_back_when_corrected(database, website_hold):  # noqa: F811
     connection, reference = website_hold
-    agency_id = agency(connection, wallet_rupees=1_000)
+    agency_id = agency(connection, wallet_rupees=2_000)
     connection.execute(sa.text("UPDATE bookings SET agency_id = :a WHERE reference = :r"), {"a": agency_id, "r": reference})
     before = due(reference)
     charge(reference, 600)
-    assert wallet_rupees() == 400 and due(reference) == before
-    assert refused_code(charge, reference, 600, "reissue") == "insufficient_wallet"
-    assert wallet_rupees() == 400 and finance.booking_finance(reference).charges[-1].amount_minor == 600 * RS  # nothing saved
+    assert wallet_rupees() == 1_400 and due(reference) == before
+    assert refused_code(charge, reference, 1_000, "reissue") == "insufficient_wallet"
+    assert wallet_rupees() == 1_400 and finance.booking_finance(reference).charges[-1].amount_minor == 600 * RS  # nothing saved
     charge(reference, -600)
-    assert wallet_rupees() == 1_000
+    assert wallet_rupees() == 2_000
     entry = agency_wallets.agency_statement(agency_id)[1][-1]
     assert entry.reason == f"Penalty charge returned: booking {reference}" and "Secret" not in entry.reason
 
@@ -150,3 +150,16 @@ def test_an_agencys_ticket_sale_charge_uses_its_wallet_and_the_suppliers_balance
 def test_an_entry_on_hold_takes_no_charge(database):
     entry = ops.create_sale(FIN, sale(supplier_id=None, ticket_status="on_hold"), finance_role=True)
     assert refused_code(entry_charge, entry.id, 100) == "not_chargeable"
+
+
+def test_a_charge_never_takes_money_set_aside_for_a_held_booking(database, website_hold):  # noqa: F811
+    connection, reference = website_hold  # a running, unpaid hold of TOTAL
+    agency_id = agency(connection)
+    agency_wallets.add_entry(FIN, agency_id, kind="adjustment", amount_minor=TOTAL + 500 * RS, reference=None, reason="Opening",
+                             occurred_at=datetime.now(timezone.utc), account_id=None)
+    connection.execute(sa.text("UPDATE bookings SET agency_id = :a WHERE reference = :r"), {"a": agency_id, "r": reference})
+    assert refused_code(charge, reference, 501) == "insufficient_wallet"
+    assert "set aside" in servicing.booking_payer_info(
+        connection.scalar(sa.text("SELECT id FROM bookings WHERE reference = :r"), {"r": reference})).note
+    charge(reference, 500)
+    assert agency_wallets.statement(agency_id)[0].balance_minor == TOTAL

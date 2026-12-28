@@ -46,7 +46,7 @@ def test_an_agency_with_too_little_in_the_wallet_books_nothing(monkeypatch):
 
     monkeypatch.setattr(hotel_bookings, "_checked", lambda request, viewer: Quote())
     monkeypatch.setattr(hotel_bookings, "writes_enabled", lambda supplier: True)
-    monkeypatch.setattr(agency_wallets, "agency_statement", lambda agency_id: (99_999, []))
+    monkeypatch.setattr(agency_wallets, "spendable", lambda agency_id: 99_999)
     created = []
     monkeypatch.setattr(hotel_bookings.store, "create", lambda **kw: created.append(kw))
     request = hotel_bookings.HotelBookRequest.model_validate(BODY)

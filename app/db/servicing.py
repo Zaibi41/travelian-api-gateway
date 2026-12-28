@@ -207,7 +207,10 @@ def describe(connection, payer: Payer, *, supplier_name: str | None = None) -> t
     if payer.kind == "agency":
         balance = ""
         if agency_wallets.available(connection):
-            balance = f" (balance {_rupees(agency_wallets.wallet(connection, payer.agency_id).balance_minor)})"
+            total = agency_wallets.wallet(connection, payer.agency_id).balance_minor
+            free = agency_wallets.available_balance(connection, payer.agency_id)
+            held = f", {_rupees(free)} not set aside for held bookings" if free < total else ""
+            balance = f" (balance {_rupees(total)}{held})"
         return (f"{payer.name} (agency) pays: the amount is taken from its wallet{balance}.{supplier}",
                 "A minus amount goes back to the wallet, up to what was taken from it.")
     if payer.kind == "customer":

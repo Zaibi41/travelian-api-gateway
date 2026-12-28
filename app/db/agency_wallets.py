@@ -3,6 +3,11 @@
 Each agency's balance is the sum of its append-only agency_wallet_entries: deposits (money the agency paid into a Travelian
 account) and adjustments (+/- with a reason). A wallet never goes below zero. Migration 0038; before it, `available()` is
 False and the routes say so.
+
+Held bookings (travelian#497): what is still due on an agency's running holds is set aside from its wallet. Nothing is stored and
+no ledger entry is written: it is worked out from the holds each time, so it is released when a hold expires or is cancelled and
+used when the booking is paid. Everything that takes money out of a wallet locks it (`lock_wallet`) and then spends no more
+than `available_balance`.
 """
 
 from __future__ import annotations
@@ -129,12 +134,15 @@ def add_entry_in(connection, actor: finance.Actor, agency_id: str, *, kind: str,
     if occurred_at.tzinfo is None or occurred_at > datetime.now(timezone.utc):
         raise Refused(422, "Enter when it happened (not in the future).", "invalid_time")
     _require(connection)
-    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
+    lock_wallet(connection, agency_id)
     before = wallet(connection, agency_id)
     if account_id and not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :id"), {"id": account_id}):
         raise Refused(422, "Choose the account from the list.", "unknown_account")
     if before.balance_minor + amount_minor < 0:
         raise Refused(409, f"That would take {before.agency_name}'s wallet below zero. Nothing was saved.", "negative_balance")
+    if amount_minor < 0 and -amount_minor > (free := available_balance(connection, agency_id)):
+        raise Refused(409, f"Rs {(before.balance_minor - free) // 100:,} of {before.agency_name}'s wallet is set aside for held bookings,"
+                           f" so only Rs {free // 100:,} can be taken. Nothing was saved.", "held_for_bookings")
     entry_id = entry_id or str(uuid.uuid4())
     connection.execute(text(
         "INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reference, reason, account_id, occurred_at, created_by_user_id)"
@@ -149,23 +157,19 @@ def add_entry_in(connection, actor: finance.Actor, agency_id: str, *, kind: str,
 
 def charge_servicing(connection, actor: finance.Actor, agency_id: str, *, amount_minor: int, reference: str, reason: str) -> str:
     """travelian#495: take a reissue, void or penalty charge from the agency's wallet (a negative amount gives it back), inside
-    the caller's transaction. The one place these charges move a wallet, so it is where reserved money (travelian#497) is to
-    be respected. Never below zero and never part of an amount: refused, so the caller saves nothing. Returns the entry id."""
+    the caller's transaction. Money set aside for held bookings (travelian#497) is not taken. Never part of an amount:
+    refused, so the caller saves nothing. Returns the entry id."""
     _require(connection)
     lock_wallet(connection, agency_id)
     w = wallet(connection, agency_id)
-    if amount_minor > w.balance_minor:
-        raise Refused(409, f"{w.agency_name}'s wallet has Rs {w.balance_minor / 100:,.2f} and this charge is Rs {amount_minor / 100:,.2f}. "
+    if amount_minor > (free := available_balance(connection, agency_id)):
+        held = "" if free >= w.balance_minor else f", Rs {(w.balance_minor - free) / 100:,.2f} of it set aside for held bookings,"
+        raise Refused(409, f"{w.agency_name}'s wallet has Rs {w.balance_minor / 100:,.2f}{held} and this charge is Rs {amount_minor / 100:,.2f}. "
                            "Nothing was saved. Add funds to the wallet first.", "insufficient_wallet")
     entry_id = str(uuid.uuid4())
     add_entry_in(connection, actor, agency_id, kind="adjustment", amount_minor=-amount_minor, reference=reference, reason=reason,
                  occurred_at=datetime.now(timezone.utc), account_id=None, entry_id=entry_id)
     return entry_id
-
-
-def lock_wallet(connection, agency_id: str) -> None:
-    """One change to an agency's wallet at a time. Taken before the booking row is locked (as pay_booking does)."""
-    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
 
 
 def set_low(actor: finance.Actor, agency_id: str, low_minor: int | None) -> Wallet:
@@ -180,22 +184,79 @@ def set_low(actor: finance.Actor, agency_id: str, low_minor: int | None) -> Wall
         return wallet(connection, agency_id)
 
 
-def unpaid_holds(agency_id: str | None = None) -> dict[str, tuple[int, int]]:
-    """travelian#497: {agency_id: (bookings, paisa still due)} for each agency's running holds that are not fully paid.
-    For display only: nothing is reserved, so the balance can still be spent on something else."""
+# ---------- money set aside for held bookings (travelian#497) ----------
+
+@dataclass
+class Hold:
+    agency_id: str
+    booking_id: str
+    due_minor: int
+
+
+def running_holds(connection, agency_id: str | None = None) -> list[Hold]:
+    """Agencies' running holds that are not fully paid, oldest first (the order money is set aside in)."""
+    rows = connection.execute(text(f"""
+        SELECT owner, id, due FROM (
+          SELECT COALESCE(b.agency_id, x.agency_id) AS owner, b.id, b.created_at,
+                 COALESCE(b.total_minor, 0)
+                   - COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0) AS due
+            FROM bookings b
+            LEFT JOIN agency_cognito_assignments x ON b.agency_id IS NULL AND x.user_id = b.created_by_user_id
+           WHERE b.booking_status IN ('held', 'pending_payment') AND (b.hold_expires_at IS NULL OR b.hold_expires_at > now())
+             AND b.currency = 'PKR' AND COALESCE(b.supplier_response ->> 'sandbox', 'false') <> 'true' AND {not_test_sql()}
+        ) h WHERE owner IS NOT NULL AND due > 0 AND (CAST(:a AS text) IS NULL OR owner = :a) ORDER BY created_at, id"""),
+        {"a": agency_id}).mappings().all()
+    return [Hold(r["owner"], r["id"], int(r["due"])) for r in rows]
+
+
+def set_aside(balance_minor: int, holds: list[Hold]) -> dict[str, int]:
+    """{booking_id: paisa set aside} from one agency's balance. Oldest hold first; when the wallet is short, only what is there."""
+    left, out = max(balance_minor, 0), {}
+    for hold in holds:
+        out[hold.booking_id] = min(hold.due_minor, left)
+        left -= out[hold.booking_id]
+    return out
+
+
+@dataclass
+class Holds:
+    """One agency's running holds against its balance."""
+    count: int = 0
+    due_minor: int = 0
+    held_minor: int = 0
+
+
+def holds_summary(balances: dict[str, int], agency_id: str | None = None) -> dict[str, Holds]:
+    """{agency_id: Holds} for the agencies with running holds; `balances` is {agency_id: wallet balance}."""
     with agencies.application_engine().begin() as connection:
-        rows = connection.execute(text(f"""
-            SELECT owner, count(*)::int AS n, SUM(due)::bigint AS due FROM (
-              SELECT COALESCE(b.agency_id, x.agency_id) AS owner,
-                     COALESCE(b.total_minor, 0)
-                       - COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0) AS due
-                FROM bookings b
-                LEFT JOIN agency_cognito_assignments x ON b.agency_id IS NULL AND x.user_id = b.created_by_user_id
-               WHERE b.booking_status IN ('held', 'pending_payment') AND (b.hold_expires_at IS NULL OR b.hold_expires_at > now())
-                 AND b.currency = 'PKR' AND COALESCE(b.supplier_response ->> 'sandbox', 'false') <> 'true' AND {not_test_sql()}
-            ) h WHERE owner IS NOT NULL AND due > 0 AND (CAST(:a AS text) IS NULL OR owner = :a) GROUP BY owner"""),
-            {"a": agency_id}).mappings().all()
-    return {r["owner"]: (r["n"], int(r["due"])) for r in rows}
+        holds = running_holds(connection, agency_id)
+    out: dict[str, Holds] = {}
+    for hold in holds:
+        summary = out.setdefault(hold.agency_id, Holds())
+        summary.count += 1
+        summary.due_minor += hold.due_minor
+        summary.held_minor = min(summary.due_minor, max(balances.get(hold.agency_id, 0), 0))
+    return out
+
+
+def lock_wallet(connection, agency_id: str) -> None:
+    """Held to the end of the transaction: two spends of one wallet can't both pass the check."""
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
+
+
+def available_balance(connection, agency_id: str, *, for_booking_id: str | None = None) -> int:
+    """What may be taken from the wallet now: the balance less what is set aside for held bookings. When paying a booking, pass
+    its id: its own set-aside money is for this payment. Call `lock_wallet` first when the result decides a spend."""
+    balance = wallet(connection, agency_id).balance_minor
+    reserved = set_aside(balance, running_holds(connection, agency_id))
+    return balance - sum(amount for booking_id, amount in reserved.items() if booking_id != for_booking_id)
+
+
+def spendable(agency_id: str) -> int:
+    """available_balance() in its own transaction, for an early check before anything is booked."""
+    with agencies.application_engine().begin() as connection:
+        _require(connection)
+        return available_balance(connection, agency_id)
 
 
 # ---------- an agency's own view, and paying a held booking from the wallet ----------
@@ -209,13 +270,13 @@ def agency_statement(agency_id: str) -> tuple[int, list[Entry]]:
 def pay_booking(agency_id: str, reference: str, user_id: str) -> tuple[int, int, str]:
     """Pay what is still due on one of the agency's own held bookings from its wallet, in one transaction (the wallet and the
     booking are locked, so two payments can't both pass). Returns (amount paid, wallet balance after, payment status).
-    Refused (never partial) when the wallet holds less than what is due."""
+    Refused (never partial) when the wallet, less what is set aside for other held bookings, holds less than what is due."""
     from app.db import booking_payments as payments, test_ledger
     from app.db.supplier_bookings import _event
 
     with agencies.application_engine().begin() as connection:
         _require(connection)
-        connection.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agency_wallet:{agency_id}"})
+        lock_wallet(connection, agency_id)
         booking = connection.execute(
             text("SELECT b.id, b.currency, b.total_minor, b.booking_status, b.hold_expires_at <= now() AS hold_over,"
                  " COALESCE(b.supplier_response -> 'price_change' ->> 'accepted', 'true') = 'false' AS price_change_pending,"
@@ -256,8 +317,10 @@ def pay_booking(agency_id: str, reference: str, user_id: str) -> tuple[int, int,
                 "amount_minor": due, "currency": "PKR", "method": "wallet", "received_into": "Test ledger: agency wallet",
                 "payer_reference": f"WALLET-{reference}", "payment_status": status})
             return due, balance, status
-        if balance < due:
-            raise Refused(409, f"Your wallet has Rs {balance // 100:,} and Rs {due // 100:,} is due. Nothing was paid. Ask Travelian to add funds to your wallet.", "insufficient_wallet")
+        free = available_balance(connection, agency_id, for_booking_id=booking["id"])
+        if free < due:
+            held = "" if free >= balance else f", Rs {(balance - free) // 100:,} of it is set aside for other held bookings"
+            raise Refused(409, f"Your wallet has Rs {balance // 100:,}{held} and Rs {due // 100:,} is due. Nothing was paid. Ask Travelian to add funds to your wallet.", "insufficient_wallet")
         connection.execute(text(
             "INSERT INTO agency_wallet_entries (id, agency_id, kind, amount_minor, reference, reason, account_id, occurred_at, created_by_user_id)"
             " VALUES (:id, :a, 'booking_payment', :m, :ref, NULL, NULL, now(), :u)"),
