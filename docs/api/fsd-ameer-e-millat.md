@@ -26,6 +26,10 @@ create-booking), `app/services/group_supplier_booking.py` (the staff step). Supp
   group's one price per passenger in PKR; no child or infant price is given. Seats = the smallest `seats` of the group's flights.
   Flights that have already left (Pakistan time) are dropped. Only a plain A-B then B-A pair is marked as return: the supplier
   does not say which flights are the return.
+- The supplier sends city names (`LAHORE`, `JEDDAH`), not airport codes. A name is turned into the code of the one airport
+  with that city name in `app/data/airport_cities.json`; `CITY_AIRPORTS` in `inventory.py` adds its spelling `RIAYDH` and the
+  cities with more than one airport or spelling (Dubai, Doha, Abu Dhabi, Madinah). Any other name is kept as sent (the group
+  then matches no From/To search) and the names are logged as a warning.
 - Provider status: Testing by default (Super Admin and Admin only), like Al Ayyan. A Super Admin switches it to Live in
   System > Integrations; per-agency access is the existing Agency > Access list. Customers and agencies never get the
   supplier name: `PROVIDER_NAMES` and the "no hold" reason name it only for viewers with supplier-name access. Pricing rules
