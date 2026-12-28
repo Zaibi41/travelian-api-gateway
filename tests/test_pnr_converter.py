@@ -1,6 +1,7 @@
 """PNR to itinerary (travelian#475). Every booking text here is made up."""
 
 import logging
+import time
 from datetime import date
 
 import pytest
@@ -169,6 +170,24 @@ def test_a_flight_that_cannot_be_read_is_named_by_line_only():
     assert not result.flights
     assert any(w.startswith("Line 2 looks like a flight") for w in result.warnings)
     assert not any("Alpha" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("line", [
+    "INFT " * 4000, " " * 20_000, "A" * 20_000, "A/" * 10_000, "1.A/A " * 3000, "RP/A " + "A " * 9000, "Flight PK 1 " * 1600,
+], ids=["inft", "spaces", "letters", "slashes", "names", "rp", "flights"])
+def test_crafted_text_is_read_quickly(line):
+    """No regular expression may take quadratic time on a long line, or on many lines just short enough to be read."""
+    many = "\n".join(line[at:at + pnr_converter.MAX_LINE] for at in range(0, 20_000, pnr_converter.MAX_LINE))
+    for text in (line[:20_000], many[:20_000]):
+        started = time.monotonic()
+        convert(text)
+        assert time.monotonic() - started < 2
+
+
+def test_a_long_line_is_named_and_an_infant_request_is_read():
+    result = convert("INFT " * 100 + "\n" + gds("PK 303 Y 15JAN 5 KHILHE HK1 0800 0945", "SSR INFT PK HK1 TESTER/DELTA 05MAY26"))
+    assert any("longer than 300" in warning for warning in result.warnings) and len(result.flights) == 1
+    assert [(p.name, p.type) for p in result.passengers] == [("Delta Tester", "infant")]
 
 
 def test_year_and_portal_one_line():

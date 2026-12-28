@@ -25,6 +25,9 @@ from app.services import itinerary_pdf
 DATA = Path(__file__).resolve().parents[1] / "data"
 
 MAX_FLIGHTS = 30
+#: A longer line is not read. No flight or name line comes near it, and it keeps the regular expressions below, run on
+#: text a user pasted, from taking quadratic time on a crafted line.
+MAX_LINE = 300
 MAX_PASSENGERS = 99
 #: A connection shorter than this is the same journey; a longer stop starts a new one.
 STOPOVER = timedelta(hours=24)
@@ -96,13 +99,19 @@ class _Segment:
     marker: int | None = None  # "+1" as written
 
 
-def clean(text: str) -> list[str]:
-    """The lines, with full-width and non-breaking characters and the many dashes and arrows made plain."""
+def clean(text: str) -> tuple[list[str], bool]:
+    """(the lines, with full-width and non-breaking characters and the many dashes and arrows made plain; whether a line
+    was too long to read). A too long line is left empty, so line numbers stay as pasted. No regular expression runs
+    before that."""
     text = unicodedata.normalize("NFKC", text).replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"[‐-―−]", "-", text)
-    text = re.sub(r"\s*(?:[→➔➜⟶⇒✈]|->|=>)\s*", " - ", text)
-    text = re.sub(r"[^\S\n]", " ", text)
-    return text.split("\n")
+    lines, skipped = [], False
+    for line in text.split("\n"):
+        if len(line) > MAX_LINE:
+            line, skipped = "", True
+        line = re.sub(r"[‐-―−]", "-", line)
+        line = re.sub(r" {0,20}(?:[→➔➜⟶⇒✈]|->|=>) {0,20}", " - ", re.sub(r"\s", " ", line))
+        lines.append(line)
+    return lines, skipped
 
 
 def _time(value: str) -> time | None:
@@ -375,7 +384,7 @@ def _passengers(lines: list[str]) -> tuple[list[PnrPassenger], list[str]]:
     listed_blank = 0
     for line in lines:
         upper = line.upper()
-        if ssr := re.search(r"\bINFT\b.*?(?<![A-Z])([A-Z][A-Z' -]*)/([A-Z][A-Z' ]*)", upper):
+        if ssr := _infant_request(upper):
             first, title = _split_title(ssr[2])
             first = re.sub(r" ?\d.*", "", first)
             found = _passenger(first, ssr[1], title, "infant")
@@ -411,6 +420,19 @@ def _passengers(lines: list[str]) -> tuple[list[PnrPassenger], list[str]]:
     if unnamed:
         warnings.append("An infant is tagged without a name. Add the infant by hand.")
     return unique[:MAX_PASSENGERS], warnings
+
+
+#: After "INFT": SURNAME/GIVEN. Bounded, and run only on the short text that follows the word.
+_INFT_NAME = re.compile(r"(?<![A-Z])([A-Z][A-Z' -]{0,60})/([A-Z][A-Z' ]{0,60})")
+
+
+def _infant_request(upper: str) -> re.Match | None:
+    """The name in an "SSR INFT ... KHAN/BABY" line."""
+    at = upper.find("INFT")
+    if at < 0 or (at and upper[at - 1].isalnum()) or upper[at + 4:at + 5].isalnum():
+        return None
+    after = upper[at + 4:at + 164]
+    return _INFT_NAME.search(after) if "/" in after else None
 
 
 # ---------- booking reference ----------
@@ -509,8 +531,10 @@ def _route(flights: list[_Timed]) -> str:
 
 
 def convert(text: str, today: date) -> PnrConversion:
-    lines = clean(text)
+    lines, skipped = clean(text)
     segments, warnings = _flights(lines)
+    if skipped:
+        warnings.append(f"Lines longer than {MAX_LINE} characters were not read.")
     passengers, passenger_warnings = _passengers(lines)
 
     flights: list[PnrFlight] = []
