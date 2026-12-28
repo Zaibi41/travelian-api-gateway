@@ -222,3 +222,20 @@ def test_staff_see_held_and_available_per_agency(database):
     assert two.held is None and two.available.amount_minor == 0
     detail = asyncio.run(finance_ops.agency_wallet_statement(None, "ag-w1"))
     assert detail.wallet.held.amount_minor == 500_000
+
+
+def test_the_low_balance_flag_and_count_use_the_available_amount(database):
+    connection, _, _ = database
+    ref = held(connection, 800_000, hours_old=1)
+    fund(connection, 1_000_000)
+    actor = finance.Actor("user-w1", "super_admin")
+
+    def flags(level):
+        changed = asyncio.run(finance_ops._agency_wallet_with_holds(wallets.set_low(actor, "ag-w1", level)))
+        listed = asyncio.run(finance_ops.agency_wallets(None))
+        return changed.low, next(w.low for w in listed.wallets if w.agency_id == "ag-w1"), listed.low_count
+
+    assert flags(500_000) == (True, True, 1)  # balance Rs 10,000 is above the level; the Rs 2,000 available is not
+    assert flags(200_000) == (False, False, 0)
+    connection.execute(sa.text("UPDATE bookings SET booking_status = 'cancelled' WHERE reference = :r"), {"r": ref})
+    assert flags(500_000) == (False, False, 0)

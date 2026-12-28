@@ -1336,7 +1336,7 @@ class AgencyWalletView(BaseModel):
     deposits: BookingMoney
     last_deposit_at: datetime | None = None
     low_threshold: BookingMoney | None = None
-    low: bool | None = Field(None, description="Below its low-balance level; None when no level is set.")
+    low: bool | None = Field(None, description="Available amount below its low-balance level; None when no level is set.")
     unpaid_holds_count: int = 0
     unpaid_holds: BookingMoney | None = Field(None, description="Still due on running holds.")
     held: BookingMoney | None = Field(None, description="Set aside from the balance for running holds; None when there are none.")
@@ -1354,7 +1354,7 @@ def _agency_wallet_view(w: wallets.Wallet, holds: wallets.Holds | None = None) -
     holds = holds or wallets.Holds()
     return AgencyWalletView(agency_id=w.agency_id, agency_name=w.agency_name, agency_status=w.agency_status, balance=money(w.balance_minor),  # type: ignore[arg-type]
                             deposits=money(w.deposits_minor), last_deposit_at=w.last_deposit_at,  # type: ignore[arg-type]
-                            low_threshold=money(w.low_minor), low=w.low,
+                            low_threshold=money(w.low_minor), low=w.is_low(holds.held_minor),
                             unpaid_holds_count=holds.count, unpaid_holds=money(holds.due_minor) if holds.count else None,
                             held=money(holds.held_minor) if holds.count else None,
                             available=money(w.balance_minor - holds.held_minor))  # type: ignore[arg-type]
@@ -1374,8 +1374,9 @@ async def agency_wallets(viewer: Annotated[BackOfficeUser, Depends(require_finan
         pending = await _call(deposit_store.pending_count)
     except HTTPException:
         pending = None
-    return AgencyWalletList(wallets=[_agency_wallet_view(w, holds.get(w.agency_id)) for w in items], total_balance=money(sum(w.balance_minor for w in items)),  # type: ignore[arg-type]
-                            low_count=sum(1 for w in items if w.low), pending_deposits=pending)
+    views = [_agency_wallet_view(w, holds.get(w.agency_id)) for w in items]
+    return AgencyWalletList(wallets=views, total_balance=money(sum(w.balance_minor for w in items)),  # type: ignore[arg-type]
+                            low_count=sum(1 for v in views if v.low), pending_deposits=pending)
 
 
 class AgencyWalletEntryView(BaseModel):

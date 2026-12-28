@@ -3222,7 +3222,7 @@
                 "type": "null"
               }
             ],
-            "description": "Below its low-balance level; None when no level is set.",
+            "description": "Available amount below its low-balance level; None when no level is set.",
             "title": "Low"
           },
           "low_threshold": {
