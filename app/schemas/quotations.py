@@ -107,14 +107,16 @@ class ManualFlightInput(_Typed):
 
 class ManualHotelInput(_Typed):
     name: _text(80)
-    check_in: TravelDate
-    check_out: TravelDate
-    distance_m: int = Field(ge=0, le=100_000, description="Metres to the Haram (Makkah) or to Masjid an-Nabawi (Madinah).")
-    meals: _text(60)
+    check_in: TravelDate | None = Field(None, description="With check_out, or neither: nights are worked out from the two.")
+    check_out: TravelDate | None = None
+    distance_m: int | None = Field(None, ge=0, le=100_000, description="Metres to the Haram (Makkah) or to Masjid an-Nabawi (Madinah).")
+    meals: _text(60) | None = None
 
     @model_validator(mode="after")
     def stay(self):
-        if not 1 <= (self.check_out - self.check_in).days <= 90:
+        if (self.check_in is None) != (self.check_out is None):
+            raise ValueError("give both check-in and check-out, or neither")
+        if self.check_in and self.check_out and not 1 <= (self.check_out - self.check_in).days <= 90:
             raise ValueError("check-out must be 1 to 90 nights after check-in")
         return self
 
@@ -148,9 +150,9 @@ class UmrahInclusions(_Typed):
 
 class UmrahPackage(_Typed):
     name: _text(120) = Field(description='Package name and length, e.g. "15-day Standard".')
-    departure_date: TravelDate
-    return_date: TravelDate
-    departure_city: _text(60)
+    departure_date: TravelDate | None = None
+    return_date: TravelDate | None = None
+    departure_city: _text(60) | None = None
     makkah: ManualHotelInput
     madinah: ManualHotelInput
     inclusions: UmrahInclusions
@@ -158,7 +160,7 @@ class UmrahPackage(_Typed):
 
     @model_validator(mode="after")
     def complete(self):
-        if self.return_date < self.departure_date:
+        if self.departure_date and self.return_date and self.return_date < self.departure_date:
             raise ValueError("the return date is before the departure date")
         if not any(self.inclusions.model_dump().values()):
             raise ValueError("tick at least one inclusion")
@@ -181,6 +183,8 @@ class ManualQuotationCreate(_Typed):
     customer_phone: _text(30) | None = None
     customer_email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")] | None = None
     show_contact: bool = Field(False, description="Print the customer's phone and email on the quotation.")
+    show_per_person: bool = Field(False, description="Print the price per person.")
+    show_validity: bool = Field(False, description="Print until when the price holds.")
     refund_note: str | None = Field(None, max_length=120, description="Flight quotes only.")
     notes: str | None = Field(None, max_length=300)
     expected_total_minor: int | None = Field(None, ge=0, description="The total seen in the preview: 409 price_changed when it differs.")
@@ -230,18 +234,18 @@ class ManualPriceLine(BaseModel):
 
 class ManualHotel(BaseModel):
     name: str
-    check_in: date
-    check_out: date
-    nights: int
-    distance_m: int
-    meals: str
+    check_in: date | None = None
+    check_out: date | None = None
+    nights: int | None = None
+    distance_m: int | None = None
+    meals: str | None = None
 
 
 class UmrahPackageView(BaseModel):
     name: str
-    departure_date: date
-    return_date: date
-    departure_city: str
+    departure_date: date | None = None
+    return_date: date | None = None
+    departure_city: str | None = None
     makkah: ManualHotel
     madinah: ManualHotel
     inclusions: UmrahInclusions
@@ -329,7 +333,7 @@ class Travelers(BaseModel):
 class Trip(BaseModel):
     origin: str
     destination: str
-    departure_date: date
+    departure_date: date | None = None
     return_date: date | None = None
     multi_city: bool = False
     cabin: str
@@ -412,6 +416,8 @@ class PublicQuotationView(BaseModel):
     refund_note: str | None = None
     notes: str | None = None
     valid_until: datetime
+    show_per_person: bool | None = Field(None, description="false: the sender did not add the price per person to this quotation.")
+    show_validity: bool | None = Field(None, description="false: the sender did not add the valid-until time to this quotation.")
     expired: bool
     accepted: bool
 

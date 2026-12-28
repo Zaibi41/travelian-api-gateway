@@ -279,10 +279,16 @@ def _manual_flight(flight, leg: int | None) -> dict:
     return {key: value for key, value in kept.items() if value is not None}
 
 
+def added(quotation: Quotation, tick: str) -> bool:
+    """A manual quotation prints an optional part only when the sender ticked it."""
+    return bool(quotation.search_request.get(tick))
+
+
 def _manual_fields(body: ManualQuotationCreate, markup_minor: int | None, percent: float | None) -> dict:
     """What is stored of a manual quotation."""
     lines, cost, markup = _price_lines(body, markup_minor, percent)
     request = {"source": "manual", **({"markup_percent": percent} if percent is not None else {"markup_minor": markup_minor or 0})}
+    request.update({tick: True for tick in ("show_per_person", "show_validity") if getattr(body, tick)})
     multi = body.trip_type == "multicity"
     return {"customer_name": (body.customer_name or "").strip() or None, "search_request": request,
             "itinerary": [_manual_flight(flight, index + 1 if multi else None) for index, flight in enumerate(body.flights)],
@@ -352,6 +358,7 @@ def _typed(quotation: Quotation) -> ManualQuotationCreate:
         markup_minor=quotation.search_request.get("markup_minor"), markup_percent=quotation.search_request.get("markup_percent"),
         extra_lines=quotation.extra_lines or [], discount_minor=quotation.discount_minor, customer_phone=quotation.customer_phone,
         customer_email=quotation.customer_email, show_contact=quotation.show_contact,
+        show_per_person=added(quotation, "show_per_person"), show_validity=added(quotation, "show_validity"),
         refund_note=quotation.refund_note, notes=quotation.notes, valid_until=quotation.valid_until)
 
 
@@ -388,7 +395,14 @@ def _stored(build):
 
 
 def _hotel(hotel: dict) -> ManualHotel:
-    return ManualHotel(**hotel, nights=(date.fromisoformat(hotel["check_out"]) - date.fromisoformat(hotel["check_in"])).days)
+    return ManualHotel(**hotel, nights=nights(hotel))
+
+
+def nights(hotel: dict) -> int | None:
+    """Worked out from check-in and check-out; None when no dates were added."""
+    if not (hotel.get("check_in") and hotel.get("check_out")):
+        return None
+    return (date.fromisoformat(hotel["check_out"]) - date.fromisoformat(hotel["check_in"])).days
 
 
 def package_view(quotation: Quotation) -> UmrahPackageView | None:
@@ -428,22 +442,35 @@ def _long_day(value: str) -> str:
     return f"{day:%a}, {day.day} {day:%b %Y}"
 
 
+def travel_dates(package: dict) -> str:
+    """"" when no travel date was added."""
+    leaves, back = package.get("departure_date"), package.get("return_date")
+    if leaves and back:
+        return f"{_long_day(leaves)} to {_long_day(back)}"
+    return f"Departs {_long_day(leaves)}" if leaves else f"Returns {_long_day(back)}" if back else ""
+
+
 def package_lines(quotation: Quotation) -> list[str]:
-    """Package name, departure city and travel dates."""
+    """Package name, then the departure city and travel dates that were added."""
     package = quotation.package
-    return [package["name"], f"Departure from {package['departure_city']}",
-            f"{_long_day(package['departure_date'])} to {_long_day(package['return_date'])}"]
+    city = package.get("departure_city")
+    return [line for line in (package["name"], f"Departure from {city}" if city else "", travel_dates(package)) if line]
 
 
 def hotel_lines(quotation: Quotation) -> list[list[str]]:
-    """One block per city: hotel, check-in and check-out, nights and distance, meals."""
+    """One block per city: the hotel, then whatever was added: check-in and check-out, nights, distance, meals."""
     blocks = []
     for key, city, place in (("makkah", "Makkah", "the Haram"), ("madinah", "Madinah", "Masjid an-Nabawi")):
         hotel = quotation.package[key]
-        nights = (date.fromisoformat(hotel["check_out"]) - date.fromisoformat(hotel["check_in"])).days
-        blocks.append([f"{city}: {hotel['name']}", f"Check-in {_long_day(hotel['check_in'])}", f"Check-out {_long_day(hotel['check_out'])}",
-                       f"{nights} night{'' if nights == 1 else 's'} · {hotel['distance_m']:,} m to {place}",
-                       f"Meals: {hotel['meals']}"])
+        block, stay, far = [f"{city}: {hotel['name']}"], nights(hotel), hotel.get("distance_m")
+        if stay is not None:
+            block += [f"Check-in {_long_day(hotel['check_in'])}", f"Check-out {_long_day(hotel['check_out'])}"]
+        facts = [f"{stay} night{'' if stay == 1 else 's'}" if stay is not None else "", f"{far:,} m to {place}" if far is not None else ""]
+        if any(facts):
+            block.append(" · ".join(part for part in facts if part))
+        if hotel.get("meals"):
+            block.append(f"Meals: {hotel['meals']}")
+        blocks.append(block)
     return blocks
 
 
@@ -492,19 +519,21 @@ def contact_line(quotation: Quotation) -> str:
 
 
 def manual_footer(quotation: Quotation) -> list[str]:
-    return [line for line in (quotation.refund_note, quotation.notes, f"Valid until {itinerary_pdf.pkt(quotation.valid_until)}") if line]
+    until = f"Valid until {itinerary_pdf.pkt(quotation.valid_until)}" if added(quotation, "show_validity") else ""
+    return [line for line in (quotation.refund_note, quotation.notes, until) if line]
 
 
 def customer_line(quotation: Quotation) -> str:
+    """"" when no customer name was added."""
+    if not quotation.customer_name:
+        return ""
     day = quotation.created_at.astimezone(itinerary_pdf.PKT)
-    who = f"Quotation for {quotation.customer_name}" if quotation.customer_name else "Quotation"
-    return f"{who} · {day.day} {day:%b %Y}"
+    return f"Quotation for {quotation.customer_name} · {day.day} {day:%b %Y}"
 
 
 def _manual_text(quotation: Quotation) -> str:
     """The WhatsApp text of a manual quotation: the lines of its image."""
-    lines = [f"{'Umrah' if quotation.product == 'umrah' else 'Fare'} quotation from {quoted_by(quotation)}", customer_line(quotation),
-             *filter(None, [contact_line(quotation)])]
+    lines = [f"{'Umrah' if quotation.product == 'umrah' else 'Fare'} quotation from {quoted_by(quotation)}", *filter(None, [customer_line(quotation), contact_line(quotation)])]
     if quotation.package:
         lines += ["", *package_lines(quotation)]
     for flight in quotation.itinerary:
@@ -516,7 +545,9 @@ def _manual_text(quotation: Quotation) -> str:
     for block in extra_blocks(quotation):
         lines += ["", *block]
     above, total, below = total_lines(quotation)
-    lines += ["", "Price per person", *manual_price_text(quotation), *above, total, *below, "", *manual_footer(quotation), "",
+    each = ["Price per person", *manual_price_text(quotation)] if added(quotation, "show_per_person") else []
+    footer = manual_footer(quotation)
+    lines += ["", *each, *above, total, *below, "", *footer, *([""] if footer else []),
               quoted_by(quotation)]
     return "\n".join(lines)
 
@@ -720,7 +751,7 @@ def _manual_trip(quotation: Quotation) -> tuple[Trip, Travelers]:
                           children=counts.get("child", 0), infants=counts.get("infant", 0))
     if quotation.package:
         package = quotation.package
-        return (Trip(origin=package["departure_city"], destination="Umrah", departure_date=package["departure_date"],
+        return (Trip(origin=package["departure_city"] or "", destination="Umrah", departure_date=package["departure_date"],
                      return_date=package["return_date"], cabin=""), travelers)
     flights = quotation.itinerary
     outbound = [flight for flight in flights if flight.get("direction") != "return"]
@@ -759,6 +790,8 @@ def public_view(quotation: Quotation) -> PublicQuotationView:
                                               website=quotation.website or None) if quotation.agency_id else None,
         flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
         total=FlightMoney(amount_minor=quotation.total_minor, currency=quotation.currency), valid_until=quotation.valid_until,
+        show_per_person=added(quotation, "show_per_person") if is_manual(quotation) else None,
+        show_validity=added(quotation, "show_validity") if is_manual(quotation) else None,
         expired=quotation.status(at) == "expired", accepted=quotation.status(at) == "accepted")
 
 

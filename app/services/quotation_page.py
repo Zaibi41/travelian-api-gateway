@@ -176,6 +176,8 @@ def _p(text: str, size: float = 9.5, bold: bool = False, color=base.TEXT, center
 
 def _rows(width: float, rows: list[tuple[str, list]]) -> Table:
     """Icon beside its lines, a thin line between rows."""
+    if not rows:
+        return ""
     table = Table([[Icon(kind, 14), lines] for kind, lines in rows], colWidths=[16, width - 16])
     table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("LEFTPADDING", (1, 0), (1, -1), 3),
@@ -200,15 +202,20 @@ def _travelers(quotation: Quotation) -> list:
     return rows
 
 
-def _nights(hotel: dict) -> str:
-    nights = (date.fromisoformat(hotel["check_out"]) - date.fromisoformat(hotel["check_in"])).days
-    return f"{nights} Night{'' if nights == 1 else 's'}"
+def _stays(package: dict) -> list:
+    """The nights in each city, for the hotels whose dates were added."""
+    rows = []
+    for key, icon, city in (("makkah", "kaaba", "Makkah"), ("madinah", "mosque", "Madinah")):
+        stay = quotations.nights(package[key])
+        if stay is not None:
+            rows.append((icon, _fact(f"{city} Stay", f"{stay} Night{'' if stay == 1 else 's'}")))
+    return rows
 
 
 def _package(quotation: Quotation) -> list:
     package = quotation.package
     ticks, note = package["inclusions"], package.get("transport_note")
-    rows = [("kaaba", _fact("Makkah Stay", _nights(package["makkah"]))), ("mosque", _fact("Madinah Stay", _nights(package["madinah"])))]
+    rows = _stays(package)
     if note or ticks.get("transport"):
         rows.append(("car", _fact("Transport", note or "Included")))
     if ticks.get("ziyarat"):
@@ -226,9 +233,15 @@ def _hotels(quotation: Quotation) -> list:
     rows = []
     for key, city, icon, place in (("makkah", "Makkah", "kaaba", "the Haram"), ("madinah", "Madinah", "mosque", "Masjid an-Nabawi")):
         hotel = quotation.package[key]
-        stay = " to ".join(f"{day.day} {day:%b}" for day in (date.fromisoformat(hotel[end]) for end in ("check_in", "check_out")))
-        rows.append((icon, [*_fact(f"{city} Hotel", hotel["name"]), _p(f"{hotel['distance_m']:,} m to {place}", 8), _p(stay, 8),
-                            _p(f"Meals: {hotel['meals']}", 8, color=base.MUTED)]))
+        lines = _fact(f"{city} Hotel", hotel["name"])
+        if hotel.get("distance_m") is not None:
+            lines.append(_p(f"{hotel['distance_m']:,} m to {place}", 8))
+        if quotations.nights(hotel) is not None:
+            stay = " to ".join(f"{day.day} {day:%b}" for day in (date.fromisoformat(hotel[end]) for end in ("check_in", "check_out")))
+            lines.append(_p(stay, 8))
+        if hotel.get("meals"):
+            lines.append(_p(f"Meals: {hotel['meals']}", 8, color=base.MUTED))
+        rows.append((icon, lines))
     return rows
 
 
@@ -285,6 +298,11 @@ def _head(quotation: Quotation, at: datetime, logo, named: bool, title: str) -> 
     return page + [Spacer(1, 6), _p(title, 20, True, base.NAVY, center=True)]
 
 
+def _customer(quotation: Quotation) -> list:
+    line = quotations.customer_line(quotation)
+    return [_p(line, 9, True, base.NAVY, center=True)] if line else []
+
+
 def _expired(quotation: Quotation, at: datetime) -> list:
     if quotation.status(at) != "expired":
         return []
@@ -313,7 +331,8 @@ def _manual_total(quotation: Quotation) -> Table:
     above, _, below = quotations.total_lines(quotation)
     above = [*above, "Total:"] if above else above  # with a discount: subtotal, discount, then the total
     return _band("Estimated Total Cost", base.money(quotation.total_minor, quotation.currency), above, below,
-                 ["Price per person", "   |   ".join(quotations.manual_price_text(quotation))])
+                 ["Price per person", "   |   ".join(quotations.manual_price_text(quotation))]
+                 if quotations.added(quotation, "show_per_person") else [])
 
 
 #: Which icon goes with each line of a flight (quotations.flight_lines).
@@ -342,7 +361,7 @@ def story(quotation: Quotation, at: datetime, logo, named: bool) -> list:
     page = _head(quotation, at, logo, named, "Flight Price Estimation")
     manual, group = is_manual(quotation), is_group(quotation)
     if manual:
-        page.append(_p(quotations.customer_line(quotation), 9, True, base.NAVY, center=True))
+        page += _customer(quotation)
         if quotations.contact_line(quotation):
             page.append(_p(quotations.contact_line(quotation), 8.5, center=True))
     elif quotation.customer_name:
@@ -363,9 +382,10 @@ def _umrah(quotation: Quotation, at: datetime, logo, named: bool) -> list:
     page = _head(quotation, at, logo, named, "Umrah Price Estimation")
     page.append(Rule(PAGE_INNER, package["name"]) if stringWidth(package["name"], base._fonts()[0], 11.5) < PAGE_INNER - 20
                 else _p(package["name"], 11.5, color=base.TEAL, center=True))
-    travel = (f"{quotations._long_day(package['departure_date'])} to {quotations._long_day(package['return_date'])}"
-              f" · from {package['departure_city']}")
-    page += [_p(travel, 8.5, color=base.MUTED, center=True), _p(quotations.customer_line(quotation), 9, True, base.NAVY, center=True)]
+    city = package.get("departure_city")
+    travel = " · ".join(part for part in (quotations.travel_dates(package), f"from {city}" if city else "") if part)
+    page += [_p(travel, 8.5, color=base.MUTED, center=True)] if travel else []
+    page += _customer(quotation)
     if quotations.contact_line(quotation):
         page.append(_p(quotations.contact_line(quotation), 8.5, center=True))
     page += _expired(quotation, at) + [Spacer(1, 8), _boxes(quotation)]
