@@ -648,6 +648,7 @@ class HoldCustomer:
     person_id: str | None = None      # contact.customer_id
     save: bool = True
     document: DocumentInput | None = None  # the customer's own document (Group Ticketing customer card)
+    match_contact: bool = False       # also match by phone or email: Group Ticketing, and requests that carry no document
 
 
 @dataclass
@@ -737,13 +738,21 @@ def _save_customer(connection, owner: str | None, actor: str, reference: str, bo
                             and _same_name(traveler.first_name, customer.first_name) and _same_name(traveler.last_name, customer.last_name)), None)
     if traveler_person is not None:
         return _link_customer(connection, owner, actor, reference, booking_id, traveler_person, contact, customer.document)
-    matches = possible_duplicates(connection, owner, customer.first_name, customer.last_name, None,
-                                  pii.normalize_email(customer.email), pii.normalize_phone(customer.phone_code, customer.phone))
-    same = [p for p, _ in matches if _same_name(p.first_name, customer.first_name) and _same_name(p.last_name, customer.last_name)]
-    if matches and not same:
-        return SaveOutcome("customer", None, "needs_choice", duplicate=matches[0][0], reason=matches[0][1], code="possible_duplicate")
-    if same:
-        return _link_customer(connection, owner, actor, reference, booking_id, same[0].id, contact, customer.document)
+    if customer.match_contact:
+        matches = possible_duplicates(connection, owner, customer.first_name, customer.last_name, None,
+                                      pii.normalize_email(customer.email), pii.normalize_phone(customer.phone_code, customer.phone))
+        same = [p for p, _ in matches if _same_name(p.first_name, customer.first_name) and _same_name(p.last_name, customer.last_name)]
+        if matches and not same:
+            return SaveOutcome("customer", None, "needs_choice", duplicate=matches[0][0], reason=matches[0][1], code="possible_duplicate")
+        if same:
+            return _link_customer(connection, owner, actor, reference, booking_id, same[0].id, contact, customer.document)
+    elif customer.document is not None and (held := find_document(connection, owner, customer.document)) is not None:
+        # travelian#538: an existing customer is found by passport or CNIC only. Many customers share the agency's
+        # default phone and email, so those never match.
+        person = held[0]
+        if not (_same_name(person.first_name, customer.first_name) and _same_name(person.last_name, customer.last_name)):
+            return SaveOutcome("customer", None, "conflict", code="document_belongs_to_another_person")
+        return _link_customer(connection, owner, actor, reference, booking_id, person.id, contact, customer.document)
     person_id = _insert_person(connection, owner, actor, {"first_name": customer.first_name, "last_name": customer.last_name, **contact})
     documents = int(_add_customer_document(connection, owner, actor, load(connection, owner, person_id), customer.document))
     _event(connection, person_id, actor, "created", {"source": "hold", "booking_id": reference, "role": "customer",

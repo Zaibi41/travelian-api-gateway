@@ -259,12 +259,16 @@ def customer_card_document(card, passengers) -> saved_people.DocumentInput | Non
 
 
 def _save_people(request: HoldRequest, reference: str, actor: str, owner: str | None,
-                 links: dict[int, tuple[str, str | None]], customer_document: saved_people.DocumentInput | None = None) -> list[SaveOutcomeView]:
+                 links: dict[int, tuple[str, str | None]], customer_document: saved_people.DocumentInput | None = None,
+                 match_contact: bool = False) -> list[SaveOutcomeView]:
     """Create or link saved people after the hold. Any failure is reported, never raised.
-    customer_document: the customer's own document (Group Ticketing), saved with a new saved customer."""
+    customer_document: the customer's own document (Group Ticketing), saved with a new saved customer.
+    An existing customer is matched by that passport or CNIC only, never by phone or email (travelian#538). The old phone and
+    email matching stays for Group Ticketing (match_contact) and for requests without a document (the public website)."""
     contact = request.contact
     customer = saved_people.HoldCustomer(contact.first_name, contact.last_name, contact.phone_code, contact.phone, contact.email,
-                                         person_id=contact.customer_id, save=contact.save_for_next_time, document=customer_document)
+                                         person_id=contact.customer_id, save=contact.save_for_next_time, document=customer_document,
+                                         match_contact=match_contact or customer_document is None)
     travelers = []
     for index, passenger in enumerate(request.passengers):
         document = None
