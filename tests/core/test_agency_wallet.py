@@ -21,10 +21,11 @@ def test_ledger_is_the_callers_own_newest_first_without_staff_names(monkeypatch)
     entries = [wallets.Entry(at, "deposit", 500_000, 500_000, "BT-1", None, "Meezan", "finance"),
                wallets.Entry(at, "booking_payment", -200_000, 300_000, "TRV-1", None, None, "agency_owner")]
     monkeypatch.setattr(wallets, "statement", lambda agency_id: seen.append(agency_id) or (wallets.Wallet(agency_id, "A", "active", 300_000, 500_000, at, None), entries))
-    monkeypatch.setattr(wallets, "unpaid_holds", lambda agency_id: {agency_id: (2, 900_000)})
+    monkeypatch.setattr(wallets, "holds_summary", lambda balances, agency_id: {agency_id: wallets.Holds(2, 900_000, 300_000)})
     body = client().get("/v1/agency/wallet").json()
     assert seen == ["ag-1"] and body["balance_minor"] == 300_000
     assert (body["unpaid_holds_count"], body["unpaid_holds_minor"]) == (2, 900_000)
+    assert (body["held_minor"], body["available_minor"]) == (300_000, 0)
     assert [e["kind"] for e in body["entries"]] == ["booking_payment", "deposit"]
     assert "Meezan" not in str(body) and "finance" not in str(body)
 

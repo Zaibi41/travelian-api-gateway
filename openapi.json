@@ -3109,11 +3109,26 @@
             "title": "Agency Status",
             "type": "string"
           },
+          "available": {
+            "$ref": "#/components/schemas/BookingMoney",
+            "description": "Balance less what is set aside."
+          },
           "balance": {
             "$ref": "#/components/schemas/BookingMoney"
           },
           "deposits": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set aside from the balance for running holds; None when there are none."
           },
           "last_deposit_at": {
             "anyOf": [
@@ -3158,7 +3173,7 @@
                 "type": "null"
               }
             ],
-            "description": "Still due on running holds. Shown only: not reserved from the balance."
+            "description": "Still due on running holds."
           },
           "unpaid_holds_count": {
             "default": 0,
@@ -3171,7 +3186,8 @@
           "agency_name",
           "agency_status",
           "balance",
-          "deposits"
+          "deposits",
+          "available"
         ],
         "title": "AgencyWalletView",
         "type": "object"
@@ -30151,6 +30167,11 @@
       },
       "WalletView": {
         "properties": {
+          "available_minor": {
+            "description": "Balance less what is set aside: what can be spent on something else.",
+            "title": "Available Minor",
+            "type": "integer"
+          },
           "balance_minor": {
             "title": "Balance Minor",
             "type": "integer"
@@ -30168,6 +30189,12 @@
             "title": "Entries",
             "type": "array"
           },
+          "held_minor": {
+            "default": 0,
+            "description": "Set aside from the balance for running holds (never more than the balance).",
+            "title": "Held Minor",
+            "type": "integer"
+          },
           "unpaid_holds_count": {
             "default": 0,
             "title": "Unpaid Holds Count",
@@ -30175,13 +30202,14 @@
           },
           "unpaid_holds_minor": {
             "default": 0,
-            "description": "Still due on running holds. Shown only: not reserved from the balance.",
+            "description": "Still due on running holds.",
             "title": "Unpaid Holds Minor",
             "type": "integer"
           }
         },
         "required": [
           "balance_minor",
+          "available_minor",
           "entries"
         ],
         "title": "WalletView",
@@ -36836,7 +36864,7 @@
     },
     "/v1/admin/finance/agency-wallets/{agency_id}/entries": {
       "post": {
-        "description": "A deposit (adds) or an adjustment (+/- with a reason). A wallet never goes below zero.",
+        "description": "A deposit (adds) or an adjustment (+/- with a reason). A wallet never goes below zero, and an adjustment can't take\nmoney set aside for held bookings.",
         "operationId": "add_agency_wallet_entry_v1_admin_finance_agency_wallets__agency_id__entries_post",
         "parameters": [
           {
@@ -50668,7 +50696,7 @@
             "description": "No such booking in this agency."
           },
           "409": {
-            "description": "Not enough in the wallet, hold expired, nothing due, or booking closed. Nothing was paid."
+            "description": "Not enough available in the wallet, hold expired, nothing due, or booking closed. Nothing was paid."
           },
           "422": {
             "content": {
