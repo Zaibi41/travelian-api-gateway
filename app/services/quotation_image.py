@@ -82,9 +82,13 @@ def _story(quotation: Quotation, at: datetime) -> list:
     if quotation.status(at) == "expired":
         story += [_text("This quotation has expired. Ask for a new one.", 13, True, colors.HexColor("#7f1d1d")), Spacer(1, 6)]
     group = is_group(quotation)
-    price = [*filter(None, [_text(quotations.party_line(quotation), 12.5) if quotations.party_line(quotation) else None]),
-             _text(quotations.price_line(quotation), 20, True, base.NAVY)]
-    story.append(_card([_flight(flight, group) for flight in quotation.itinerary], price))
+    party = quotations.party_line(quotation)
+    above, total, below = quotations.total_lines(quotation)
+    price = [*([_text(party, 12.5)] if party else []), *(_text(line, 13) for line in above), _text(total, 20, True, base.NAVY),
+             *(_text(line, 13, True) for line in below)]
+    lines = [[_text(line, 13, row == 0, base.NAVY if row == 0 else base.TEXT) for row, line in enumerate(block)]
+             for block in quotations.package_blocks(quotation)]
+    story.append(_card([*(_flight(flight, group) for flight in quotation.itinerary), *lines], price))
     if group:
         story += [Spacer(1, 6), _text(group_terms.TERM, 11.5)]
     return story

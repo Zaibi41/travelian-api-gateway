@@ -14,7 +14,7 @@ from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.services import itinerary_pdf as base
-from app.services.quotations import _travelers_text, _trip, quoted_by
+from app.services.quotations import _travelers_text, _trip, package_blocks, quoted_by, total_lines
 
 
 def _shell(quotation: Quotation) -> base.Itinerary:
@@ -55,7 +55,9 @@ def render(quotation: Quotation, at: datetime) -> bytes:
     if quotation.has_logo:  # the sending agency's own logo; a missing or unreadable one prints Travelian's
         found = store.logo_of(quotation.id)
         own = base._agency_logo(found[1], 15 * mm) if found else None
-    logo = own or base._image(base.ASSETS / "travelian-logo.png", 15 * mm)
+    if own is None:  # an agency's quotation never borrows Travelian's logo (travelian#422): its name stands in
+        own = base._p(quoted_by(quotation), size=14, bold=True, color=base.NAVY) if quotation.agency_id else base._image(base.ASSETS / "travelian-logo.png", 15 * mm)
+    logo = own
     right = [base._p("FARE QUOTATION", size=13, bold=True, color=base.NAVY, align=TA_RIGHT)]
     header = Table([[logo, right]], colWidths=[width * 0.5, width * 0.5])
     header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, 0), 1.2, base.NAVY),
@@ -72,13 +74,24 @@ def render(quotation: Quotation, at: datetime) -> bytes:
     story += [base._section("Quotation", width), base._card([[left, side]], [width / 2, width / 2], [("LINEAFTER", (0, 0), (0, 0), 0.6, base.LINE)]),
               base._section("Flights", width)]
     story += [base._leg(shell, segment, width) for segment in quotation.itinerary]
-    total = Table([[base._p("Total fare", size=11, bold=True, color=base.NAVY),
+    blocks = package_blocks(quotation)
+    if blocks:
+        story.append(base._section("Package", width))
+        for block in blocks:
+            story += [base._card([[[base._p(line, size=9, bold=row == 0, color=base.NAVY if row == 0 else base.TEXT)
+                                     for row, line in enumerate(block)]]], [width]), Spacer(1, 2 * mm)]
+    above, _, below = total_lines(quotation)
+    story += [Spacer(1, 1 * mm), *(base._p(line, size=10, align=TA_RIGHT) for line in above)]
+    total = Table([[base._p("Total" if above else "Total fare", size=11, bold=True, color=base.NAVY),
                     base._p(base.money(quotation.total_minor, quotation.currency), size=15, bold=True, color=base.NAVY, align=TA_RIGHT)]],
                   colWidths=[width * 0.5, width * 0.5])
     total.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), base.SOFT), ("BOX", (0, 0), (-1, -1), 0.8, base.LINE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                                ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 8),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 8), ("ROUNDEDCORNERS", [6, 6, 6, 6])]))
     story += [Spacer(1, 2 * mm), total]
-    SimpleDocTemplate(buffer, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin, bottomMargin=26 * mm, title="Travelian fare quotation",
-                      author="Travelian", subject="Fare quotation", creator="Travelian").build(story, onFirstPage=frame, onLaterPages=frame)
+    if below:
+        story += [Spacer(1, 2 * mm), *(base._p(line, size=10, bold=True, align=TA_RIGHT) for line in below)]
+    sender = quoted_by(quotation)
+    SimpleDocTemplate(buffer, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin, bottomMargin=26 * mm, title=f"{sender} fare quotation",
+                      author=sender, subject="Fare quotation", creator=sender).build(story, onFirstPage=frame, onLaterPages=frame)
     return buffer.getvalue()

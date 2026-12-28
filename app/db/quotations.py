@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 from sqlalchemy import text
@@ -16,9 +16,30 @@ EXPIRING_WINDOW = timedelta(hours=2)
 
 _SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, a.contact_phone, a.contact_email, a.website, q.created_by_user_id, q.customer_name, q.search_request,
        q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at,
-       q.booking_id, bk.reference AS booking_reference,
+       q.booking_id, bk.reference AS booking_reference, q.package,
        EXISTS (SELECT 1 FROM agency_logos al WHERE al.agency_id = q.agency_id) AS has_logo
        FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id LEFT JOIN bookings bk ON bk.id = q.booking_id"""
+
+
+def nights(hotel: dict) -> int:
+    return (date.fromisoformat(hotel["check_out"]) - date.fromisoformat(hotel["check_in"])).days
+
+
+def line_amount(kind: str, line: dict) -> int:
+    if kind == "hotels":
+        return nights(line) * line["rooms"] * line["rate_minor"]
+    if kind == "visas":
+        return line["passengers"] * line["fee_minor"]
+    return line["quantity"] * line["rate_minor"]
+
+
+def package_totals(flights_minor: int, package: dict | None) -> dict:
+    """Every sum of a quotation, in minor units: the only place they are added up."""
+    package = package or {}
+    subtotal = flights_minor + sum(line_amount(kind, line) for kind in ("hotels", "visas", "services") for line in package.get(kind, []))
+    discount, received = package.get("discount_minor", 0), package.get("received_minor", 0)
+    total = subtotal - discount
+    return {"subtotal": subtotal, "discount": discount, "total": total, "received": received, "balance": total - received}
 
 
 @dataclass(frozen=True)
@@ -46,10 +67,15 @@ class Quotation:
     contact_phone: str | None = None  # the agency's own details for its documents' footer (issue 373)
     contact_email: str | None = None
     website: str | None = None
+    package: dict | None = None  # hotel, visa and service lines, discount, received (migration 0079)
+
+    @property
+    def flights_minor(self) -> int:
+        return self.fare_minor + self.markup_minor
 
     @property
     def total_minor(self) -> int:
-        return self.fare_minor + self.markup_minor
+        return package_totals(self.flights_minor, self.package)["total"]
 
     def status(self, now: datetime | None = None) -> str:
         """draft, sent, accepted, or expired (valid_until passed and not accepted)."""
@@ -67,7 +93,7 @@ def _quotation(row) -> Quotation:
                      row["search_request"], row["itinerary"], row["currency"], int(row["fare_minor"]), int(row["markup_minor"]),
                      row["valid_until"], row["status"], row["sent_at"], row["accepted_at"], int(row["revision"]), row["created_at"],
                      row["booking_id"], row["booking_reference"], bool(row["has_logo"]),
-                     row["contact_phone"], row["contact_email"], row["website"])
+                     row["contact_phone"], row["contact_email"], row["website"], row["package"])
 
 
 def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, search_request: dict, itinerary: list[dict], currency: str,
@@ -154,12 +180,16 @@ def mark_sent(quotation_id: str) -> Quotation | None:
 
 
 def revise(quotation_id: str, *, fields: dict, fare_minor: int | None = None) -> Quotation | None:
-    """A revised quotation goes back to a draft (it has to be sent again). `fields`: any of customer_name, markup_minor, valid_until."""
+    """A revised quotation goes back to a draft (it has to be sent again). `fields`: any of customer_name, markup_minor, valid_until,
+    package."""
     sets, params = ["status = 'draft'", "sent_at = NULL", "revision = revision + 1", "updated_at = now()"], {"id": quotation_id}
     for name in ("customer_name", "markup_minor", "valid_until"):
         if name in fields:
             sets.append(f"{name} = :{name}")
             params[name] = fields[name]
+    if "package" in fields:
+        sets.append("package = CAST(:package AS jsonb)")
+        params["package"] = json.dumps(fields["package"]) if fields["package"] else None
     if fare_minor is not None:
         sets.append("fare_minor = :fare")
         params["fare"] = fare_minor

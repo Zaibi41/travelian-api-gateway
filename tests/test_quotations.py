@@ -4,10 +4,12 @@ import asyncio
 import contextlib
 import functools
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pymupdf
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -20,7 +22,7 @@ from app.db.quotations import Quotation
 from app.schemas.live_flights import (FareView, FlightMoney, FlightSearchView, FlightView, ItineraryFareView, ItineraryLegFare, ItineraryView,
                                       JourneyView)
 from app.schemas.quotations import QuotationCreate, QuotationPreview, QuotationRevise
-from app.services import live_flights, public_booking, quotations as service
+from app.services import live_flights, public_booking, quotation_image, quotation_pdf, quotations as service
 
 def async_test(function):
     @functools.wraps(function)
@@ -817,3 +819,79 @@ def test_the_image_routes_serve_a_png_and_the_share_answer_has_the_short_message
     assert "Price: Rs 95,000" in shared["image_text"] and "PDF" not in shared["image_text"]
     assert quotation(agency_id="a", agency_name="Al Noor") and service.image_text(quotation(agency_id="a", agency_name="Al Noor")).endswith("\n\nAl Noor")
     assert shared["image_whatsapp_url"].startswith("https://wa.me/?text=")
+
+
+# ---------- package lines: hotel, visa, transfer; discount and amount received ----------
+
+PACKAGE = {"hotels": [{"hotel": "Anwar Al Madinah", "city": "Madinah", "check_in": "2027-01-05", "check_out": "2027-01-10", "room_type": "Double",
+                       "meal_plan": "Breakfast", "rooms": 2, "rate_minor": 1_500_000}],
+           "visas": [{"country": "Saudi Arabia", "visa_type": "Umrah", "processing_time": "5 working days", "passengers": 3, "fee_minor": 4_000_000}],
+           "services": [{"service": "Airport transfer", "quantity": 2, "rate_minor": 500_050}],
+           "discount_minor": 1_000_100, "received_minor": 10_000_000}
+# hotel 5 nights x 2 rooms x Rs 15,000 = 150,000; visa 3 x 40,000 = 120,000; transfer 2 x 5,000.50 = 10,001; flights 95,000
+
+
+def test_the_gateway_adds_up_every_line_the_discount_and_the_balance():
+    priced_package = quotation(package=PACKAGE)
+    shown = service.view(priced_package, BACK)
+    package = shown.package
+    assert (package.hotels[0].nights, package.hotels[0].amount.amount_minor) == (5, 15_000_000)
+    assert (package.visas[0].amount.amount_minor, package.services[0].amount.amount_minor) == (12_000_000, 1_000_100)
+    assert (package.flights.amount_minor, package.subtotal.amount_minor, package.discount.amount_minor) == (9_500_000, 37_500_100, 1_000_100)
+    assert shown.total.amount_minor == 36_500_000 and package.balance.amount_minor == 26_500_000
+    assert shown.fare.amount_minor == 9_000_000 and shown.markup.amount_minor == 500_000  # the fare to be booked is untouched
+    assert service.view(quotation(), BACK).package is None and service.view(quotation(), BACK).total.amount_minor == 9_500_000
+
+
+def test_the_lines_reach_the_message_the_public_view_and_the_documents_in_the_agencys_name():
+    mine = quotation(package=PACKAGE, agency_id="agency-a", agency_name="Sky Travel")
+    text = service.share(mine).image_text
+    for line in ("Hotel: Anwar Al Madinah, Madinah", "5 nights · Double · Breakfast", "2 rooms, Rs 15,000 per night: Rs 150,000",
+                 "Visa: Saudi Arabia, Umrah", "Processing time: 5 working days", "3 passengers, Rs 40,000 each: Rs 120,000",
+                 "Quantity 2, Rs 5,000.50 each: Rs 10,001", "Flights: Rs 95,000", "Discount: -Rs 10,001", "Total: Rs 365,000",
+                 "Amount received: Rs 100,000", "Balance due: Rs 265,000"):
+        assert line in text, line
+    assert "Travelian" not in text and text.endswith("Sky Travel")
+    public = service.public_view(mine).model_dump(mode="json")
+    assert public["total"]["amount_minor"] == 36_500_000 and public["package"]["balance"]["amount_minor"] == 26_500_000
+    assert not {"cost", "margin", "supplier", "provider"} & set(re.findall(r"[a-z]+", json.dumps(public["package"])))
+    for document, kind in ((quotation_pdf, b"%PDF"), (quotation_image, b"\x89PNG")):
+        assert document.render(mine, NOW).startswith(kind)
+    words = " ".join(page.get_text() for page in pymupdf.open(stream=quotation_pdf.render(mine, NOW), filetype="pdf"))
+    assert "Anwar Al Madinah" in words and "Balance due: Rs 265,000" in words and "Travelian" not in words
+    opened = pymupdf.open(stream=quotation_pdf.render(mine, NOW), filetype="pdf")
+    assert "Travelian" not in json.dumps(opened.metadata)
+    plain = service.share(quotation()).image_text
+    assert "Price: Rs 95,000" in plain and "Total" not in plain and "Flights:" not in plain
+
+
+def test_lines_are_checked_and_amounts_or_totals_cannot_be_sent():
+    hotel = PACKAGE["hotels"][0]
+    for bad in ({"hotels": [{**hotel, "check_out": hotel["check_in"]}]}, {"hotels": [{**hotel, "hotel": "  "}]},
+                {"hotels": [{**hotel, "amount_minor": 1, "rooms": 0}]}, {"discount_minor": -1}, {"total_minor": 5}):
+        with pytest.raises(ValueError):
+            QuotationRevise(package=bad)
+
+
+@async_test
+async def test_revising_saves_the_lines_and_refuses_a_total_below_zero_or_below_what_was_received():
+    saved = {}
+
+    def revise(quotation_id, *, fields, fare_minor=None):
+        saved.update(fields)
+        return quotation()
+
+    with patch.object(store, "revise", revise):
+        await service.revise(quotation(), BACK, QuotationRevise(package=PACKAGE))
+        assert saved["package"]["hotels"][0]["check_in"] == "2027-01-05" and saved["package"]["received_minor"] == 10_000_000
+        for bad, code in (({"discount_minor": 9_500_001}, "discount_too_large"), ({"received_minor": 9_500_001}, "received_too_large")):
+            with pytest.raises(service.QuotationError) as refused:
+                await service.revise(quotation(), BACK, QuotationRevise(package=bad))
+            assert refused.value.code == code
+        with pytest.raises(service.QuotationError):  # a lower markup leaves less than was received
+            await service.revise(quotation(package={"received_minor": 9_400_000}), BACK, QuotationRevise(markup_minor=0))
+        await service.revise(quotation(package=PACKAGE), BACK, QuotationRevise(package={}))
+        assert saved["package"] is None
+        saved.clear()
+        await service.revise(quotation(package=PACKAGE), BACK, QuotationRevise(customer_name="Bilal"))
+        assert "package" not in saved

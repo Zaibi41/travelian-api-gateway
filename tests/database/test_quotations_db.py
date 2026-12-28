@@ -136,3 +136,13 @@ def test_the_latest_markup_and_the_senders_details_are_per_scope(database):
     assert store.latest_markup(None) == (9_000_000, 111, None)
     sender = store.sender("ag-q9")
     assert (sender["agency_name"], sender["contact_phone"], sender["has_logo"]) == ("Al Noor", "+923001234567", False)
+
+
+def test_package_lines_are_kept_with_the_quotation_and_counted_in_its_total(database):
+    saved = make()
+    assert saved.package is None and saved.total_minor == 9_000_000
+    package = {"services": [{"service": "Transfer", "quantity": 2, "rate_minor": 250_000}], "discount_minor": 100_000, "received_minor": 0}
+    with_lines = store.revise(saved.id, fields={"package": package})
+    assert with_lines.package == package and with_lines.total_minor == 9_400_000 and with_lines.fare_minor == 9_000_000
+    assert store.revise(saved.id, fields={"customer_name": "B"}).package == package
+    assert store.revise(saved.id, fields={"package": None}).package is None

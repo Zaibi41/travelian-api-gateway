@@ -15977,6 +15977,141 @@
         "title": "HotelGuestName",
         "type": "object"
       },
+      "HotelLine": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "City",
+            "type": "string"
+          },
+          "hotel": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Hotel",
+            "type": "string"
+          },
+          "meal_plan": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Meal Plan",
+            "type": "string"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          },
+          "rate_minor": {
+            "description": "Per room per night, in minor units.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          },
+          "room_type": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Room Type",
+            "type": "string"
+          },
+          "rooms": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Rooms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hotel",
+          "city",
+          "check_in",
+          "check_out",
+          "room_type",
+          "meal_plan",
+          "rooms",
+          "rate_minor",
+          "nights",
+          "amount"
+        ],
+        "title": "HotelLine",
+        "type": "object"
+      },
+      "HotelLineInput": {
+        "properties": {
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "City",
+            "type": "string"
+          },
+          "hotel": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Hotel",
+            "type": "string"
+          },
+          "meal_plan": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Meal Plan",
+            "type": "string"
+          },
+          "rate_minor": {
+            "description": "Per room per night, in minor units.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          },
+          "room_type": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Room Type",
+            "type": "string"
+          },
+          "rooms": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Rooms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hotel",
+          "city",
+          "check_in",
+          "check_out",
+          "room_type",
+          "meal_plan",
+          "rooms",
+          "rate_minor"
+        ],
+        "title": "HotelLineInput",
+        "type": "object"
+      },
       "HotelMoney": {
         "properties": {
           "amount_minor": {
@@ -18910,6 +19045,53 @@
           }
         },
         "title": "OwnerLoginRequest",
+        "type": "object"
+      },
+      "PackageInput": {
+        "additionalProperties": false,
+        "description": "Everything added to a quotation beside the flights. It replaces what was there; empty removes it. Line amounts, nights and\ntotals are worked out by the gateway and are not accepted.",
+        "properties": {
+          "discount_minor": {
+            "default": 0,
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "hotels": {
+            "items": {
+              "$ref": "#/components/schemas/HotelLineInput"
+            },
+            "maxItems": 10,
+            "title": "Hotels",
+            "type": "array"
+          },
+          "received_minor": {
+            "default": 0,
+            "description": "Amount already received from the customer. It is only shown on the quotation: nothing is posted to a ledger or wallet.",
+            "maximum": 100000000000.0,
+            "minimum": 0.0,
+            "title": "Received Minor",
+            "type": "integer"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceLineInput"
+            },
+            "maxItems": 20,
+            "title": "Services",
+            "type": "array"
+          },
+          "visas": {
+            "items": {
+              "$ref": "#/components/schemas/VisaLineInput"
+            },
+            "maxItems": 10,
+            "title": "Visas",
+            "type": "array"
+          }
+        },
+        "title": "PackageInput",
         "type": "object"
       },
       "PartnerDestination": {
@@ -22144,6 +22326,16 @@
             "description": "The sending agency's logo (public link), only when the agency has set one. Quotes made by Travelian carry none: the page and PDF use the Travelian logo.",
             "title": "Logo Url"
           },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotationPackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "product": {
             "default": "flight",
             "enum": [
@@ -22425,6 +22617,61 @@
         "title": "QuotationList",
         "type": "object"
       },
+      "QuotationPackage": {
+        "properties": {
+          "balance": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "total - received."
+          },
+          "discount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "flights": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "The flights' price (fare and markup). Only this is what Accept books."
+          },
+          "hotels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HotelLine"
+            },
+            "title": "Hotels",
+            "type": "array"
+          },
+          "received": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "services": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ServiceLine"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "subtotal": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "flights + every line."
+          },
+          "visas": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/VisaLine"
+            },
+            "title": "Visas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "flights",
+          "subtotal",
+          "discount",
+          "received",
+          "balance"
+        ],
+        "title": "QuotationPackage",
+        "type": "object"
+      },
       "QuotationPreview": {
         "description": "Flight search fares only. Leave markup_minor and markup_percent out to start at the usual markup: the one of the latest\nflight quotation of the caller's scope (an agency's own; back office: Travelian's).",
         "properties": {
@@ -22638,6 +22885,17 @@
             ],
             "title": "Markup Minor"
           },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PackageInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replace the hotel, visa and service lines, discount and amount received. Left out: kept as they are."
+          },
           "refresh_price": {
             "default": false,
             "description": "Take the fare's current price (revalidated with the supplier) instead of the saved one.",
@@ -22790,6 +23048,17 @@
           "markup": {
             "$ref": "#/components/schemas/FlightMoney"
           },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotationPackage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when lines, a discount or an amount received were added."
+          },
           "product": {
             "default": "flight",
             "description": "group: made from a Group Ticketing fare.",
@@ -22839,7 +23108,7 @@
           },
           "total": {
             "$ref": "#/components/schemas/FlightMoney",
-            "description": "fare + markup: what the customer sees."
+            "description": "What the customer sees: fare + markup, plus any package lines, less the discount."
           },
           "travelers": {
             "$ref": "#/components/schemas/Travelers"
@@ -27574,6 +27843,70 @@
         "title": "SellingPriceResult",
         "type": "object"
       },
+      "ServiceLine": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "quantity": {
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "rate_minor": {
+            "description": "Selling price in minor units.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          },
+          "service": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "quantity",
+          "rate_minor",
+          "amount"
+        ],
+        "title": "ServiceLine",
+        "type": "object"
+      },
+      "ServiceLineInput": {
+        "properties": {
+          "quantity": {
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "rate_minor": {
+            "description": "Selling price in minor units.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          },
+          "service": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "quantity",
+          "rate_minor"
+        ],
+        "title": "ServiceLineInput",
+        "type": "object"
+      },
       "SetSellingPriceRequest": {
         "description": "The selling price (Group Ticketing and Flights): before any payment, while the booking is on hold and not issued.",
         "properties": {
@@ -31531,6 +31864,98 @@
           "duration_ms"
         ],
         "title": "VendorResult",
+        "type": "object"
+      },
+      "VisaLine": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "country": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Country",
+            "type": "string"
+          },
+          "fee_minor": {
+            "description": "Per passenger, in minor units.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Fee Minor",
+            "type": "integer"
+          },
+          "passengers": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Passengers",
+            "type": "integer"
+          },
+          "processing_time": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Processing Time",
+            "type": "string"
+          },
+          "visa_type": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Visa Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "country",
+          "visa_type",
+          "processing_time",
+          "passengers",
+          "fee_minor",
+          "amount"
+        ],
+        "title": "VisaLine",
+        "type": "object"
+      },
+      "VisaLineInput": {
+        "properties": {
+          "country": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Country",
+            "type": "string"
+          },
+          "fee_minor": {
+            "description": "Per passenger, in minor units.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Fee Minor",
+            "type": "integer"
+          },
+          "passengers": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Passengers",
+            "type": "integer"
+          },
+          "processing_time": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Processing Time",
+            "type": "string"
+          },
+          "visa_type": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Visa Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "country",
+          "visa_type",
+          "processing_time",
+          "passengers",
+          "fee_minor"
+        ],
+        "title": "VisaLineInput",
         "type": "object"
       },
       "WalletEntryRequest": {

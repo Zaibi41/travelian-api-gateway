@@ -10,6 +10,7 @@ fare_ids. The quotation becomes Accepted only when the booking made from it is r
 
 from __future__ import annotations
 
+import functools
 import re
 import time
 import urllib.parse
@@ -27,7 +28,7 @@ from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
-from app.schemas.quotations import (PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
+from app.schemas.quotations import (PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPackage, QuotationPreview, QuotationRevise, QuotationShare,
                                     QuotationView, Revalidation, Travelers, Trip)
 from app.services import baggage, group_terms, itinerary_pdf, live_flights
 from app.services.group_ticketing_view import Party
@@ -380,6 +381,16 @@ async def revise(quotation: Quotation, viewer: BackOfficeUser, body: QuotationRe
         fare_minor = (await _group_ticket(request["group"]["ticket_id"], viewer, party)).party_total.amount_minor
     elif body.refresh_price:
         fare_minor = (await revalidate(quotation, viewer)).current_fare.amount_minor
+    if body.package is not None:
+        package = body.package.model_dump(mode="json")
+        fields["package"] = package if any(package.values()) else None
+    # A new price, fewer lines or a bigger discount must not leave a total below zero or below what was already received.
+    totals = store.package_totals((quotation.fare_minor if fare_minor is None else fare_minor) + fields.get("markup_minor", quotation.markup_minor),
+                                  fields.get("package", quotation.package))
+    if totals["total"] < 0:
+        raise QuotationError(422, "The discount is more than the quotation. Lower the discount.", "discount_too_large")
+    if totals["balance"] < 0:
+        raise QuotationError(422, "The amount received is more than the total. Check the amount received.", "received_too_large")
     return await run_in_threadpool(store.revise, quotation.id, fields=fields, fare_minor=fare_minor)
 
 
@@ -401,6 +412,17 @@ def quoted_by(quotation: Quotation) -> str:
     return quotation.agency_name or "Travelian"
 
 
+def package_view(quotation: Quotation) -> QuotationPackage | None:
+    if not quotation.package:
+        return None
+    money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
+    totals = store.package_totals(quotation.flights_minor, quotation.package)
+    lines = {kind: [{**line, "amount": money(store.line_amount(kind, line)), **({"nights": store.nights(line)} if kind == "hotels" else {})}
+                    for line in quotation.package.get(kind, [])] for kind in ("hotels", "visas", "services")}
+    return QuotationPackage(**lines, flights=money(quotation.flights_minor), subtotal=money(totals["subtotal"]),
+                            discount=money(totals["discount"]), received=money(totals["received"]), balance=money(totals["balance"]))
+
+
 def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
     trip, travelers = _trip(quotation)
     money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
@@ -408,7 +430,7 @@ def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
     return QuotationView(
         id=quotation.id, product="group" if is_group(quotation) else "flight", status=quotation.status(at), expiring=quotation.expiring(at), customer_name=quotation.customer_name,
         quoted_by=quoted_by(quotation), trip=trip, travelers=travelers, flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
-        fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), total=money(quotation.total_minor),
+        fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), total=money(quotation.total_minor), package=package_view(quotation),
         valid_until=quotation.valid_until, sent_at=quotation.sent_at, accepted_at=quotation.accepted_at, revision=quotation.revision,
         created_at=quotation.created_at, share_token=quotation.share_token, can_change=can_change(quotation, viewer),
         booking_id=quotation.booking_reference)
@@ -423,7 +445,8 @@ def public_view(quotation: Quotation) -> PublicQuotationView:
         agency_contact=QuotationAgencyContact(phone=quotation.contact_phone or None, email=quotation.contact_email or None,
                                               website=quotation.website or None) if quotation.agency_id else None,
         flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
-        total=FlightMoney(amount_minor=quotation.total_minor, currency=quotation.currency), valid_until=quotation.valid_until,
+        total=FlightMoney(amount_minor=quotation.total_minor, currency=quotation.currency), package=package_view(quotation),
+        valid_until=quotation.valid_until,
         expired=quotation.status(at) == "expired", accepted=quotation.status(at) == "accepted")
 
 
@@ -536,7 +559,55 @@ def party_line(quotation: Quotation) -> str:
 
 
 def price_line(quotation: Quotation) -> str:
-    return f"Price: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}"
+    label = "Total" if _adds_up(quotation) else "Price"
+    return f"{label}: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}"
+
+
+def _money(quotation: Quotation, minor: int) -> str:
+    return itinerary_pdf.money(minor, quotation.currency)
+
+
+def _adds_up(quotation: Quotation) -> bool:
+    """Whether the total is more than the flights' price alone: it has lines or a discount."""
+    package = quotation.package or {}
+    return any(package.get(key) for key in ("hotels", "visas", "services", "discount_minor"))
+
+
+def _count(number: int, one: str) -> str:
+    return f"{number} {one}{'' if number == 1 else 's'}"
+
+
+def package_blocks(quotation: Quotation) -> list[list[str]]:
+    """One block of lines per hotel, visa and service line: the same words in the WhatsApp text, the image and the PDF."""
+    package = quotation.package or {}
+    money = functools.partial(_money, quotation)
+    day = lambda value: f"{date.fromisoformat(value):%a}, {date.fromisoformat(value).day} {date.fromisoformat(value):%b %Y}"  # noqa: E731
+    blocks = []
+    for line in package.get("hotels", []):
+        blocks.append([f"Hotel: {line['hotel']}, {line['city']}",
+                       f"Check-in {day(line['check_in'])}", f"Check-out {day(line['check_out'])}",
+                       f"{_count(store.nights(line), 'night')} · {line['room_type']} · {line['meal_plan']}",
+                       f"{_count(line['rooms'], 'room')}, {money(line['rate_minor'])} per night: {money(store.line_amount('hotels', line))}"])
+    for line in package.get("visas", []):
+        blocks.append([f"Visa: {line['country']}, {line['visa_type']}", f"Processing time: {line['processing_time']}",
+                       f"{_count(line['passengers'], 'passenger')}, {money(line['fee_minor'])} each: {money(store.line_amount('visas', line))}"])
+    for line in package.get("services", []):
+        blocks.append([line["service"], f"Quantity {line['quantity']}, {money(line['rate_minor'])} each: {money(store.line_amount('services', line))}"])
+    return blocks
+
+
+def total_lines(quotation: Quotation) -> tuple[list[str], str, list[str]]:
+    """(lines above the total, the total, lines below it): flights and discount; amount received and balance due."""
+    package = quotation.package or {}
+    above, below = [], []
+    if _adds_up(quotation):
+        above.append(f"Flights: {_money(quotation, quotation.flights_minor)}")
+        if package.get("discount_minor"):
+            above.append(f"Discount: -{_money(quotation, package['discount_minor'])}")
+    if package.get("received_minor"):
+        totals = store.package_totals(quotation.flights_minor, package)
+        below = [f"Amount received: {_money(quotation, totals['received'])}", f"Balance due: {_money(quotation, totals['balance'])}"]
+    return above, price_line(quotation), below
 
 
 def image_text(quotation: Quotation) -> str:
@@ -547,7 +618,10 @@ def image_text(quotation: Quotation) -> str:
         lines.append(f"For {quotation.customer_name}")
     for flight in quotation.itinerary:
         lines += ["", *(text for _, text in flight_lines(flight, group))]
-    lines += ["", *filter(None, (party_line(quotation), price_line(quotation)))]
+    for block in package_blocks(quotation):
+        lines += ["", *block]
+    above, total, below = total_lines(quotation)
+    lines += ["", *filter(None, (party_line(quotation), *above, total, *below))]
     if group:
         lines += ["", group_terms.TERM]
     lines += ["", quoted_by(quotation)]  # a forwarded message still says who it came from; no link (issue 423)

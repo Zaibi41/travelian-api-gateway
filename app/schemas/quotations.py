@@ -5,9 +5,9 @@ margin or internal ids; the public view carries even less (no agency or user ids
 """
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.live_flights import FlightMoney
 
@@ -59,7 +59,83 @@ class QuotationPreviewView(BaseModel):
     valid_until: datetime = Field(description="Send it back to create the quotation exactly as previewed.")
 
 
+# ---------- package lines: hotel, visa, transfer and other services; an Umrah package is these same lines ----------
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+Rate = Annotated[int, Field(ge=0, le=1_000_000_000, description="Selling price in minor units.")]
+
+
+class HotelLineInput(BaseModel):
+    hotel: Name
+    city: Name
+    check_in: date
+    check_out: date
+    room_type: Name
+    meal_plan: Name
+    rooms: int = Field(ge=1, le=99)
+    rate_minor: Rate = Field(description="Per room per night, in minor units.")
+
+    @model_validator(mode="after")
+    def stay(self):
+        if not 1 <= (self.check_out - self.check_in).days <= 90:
+            raise ValueError("check-out must be 1 to 90 nights after check-in")
+        return self
+
+
+class VisaLineInput(BaseModel):
+    country: Name
+    visa_type: Name
+    processing_time: Name
+    passengers: int = Field(ge=1, le=99)
+    fee_minor: Rate = Field(description="Per passenger, in minor units.")
+
+
+class ServiceLineInput(BaseModel):
+    service: Name
+    quantity: int = Field(ge=1, le=999)
+    rate_minor: Rate
+
+
+class PackageInput(BaseModel):
+    """Everything added to a quotation beside the flights. It replaces what was there; empty removes it. Line amounts, nights and
+    totals are worked out by the gateway and are not accepted."""
+    model_config = ConfigDict(extra="forbid")
+
+    hotels: list[HotelLineInput] = Field(default_factory=list, max_length=10)
+    visas: list[VisaLineInput] = Field(default_factory=list, max_length=10)
+    services: list[ServiceLineInput] = Field(default_factory=list, max_length=20)
+    discount_minor: int = Field(0, ge=0, le=100_000_000_000)
+    received_minor: int = Field(0, ge=0, le=100_000_000_000, description="Amount already received from the customer. It is only shown "
+                                "on the quotation: nothing is posted to a ledger or wallet.")
+
+
+class HotelLine(HotelLineInput):
+    nights: int
+    amount: FlightMoney
+
+
+class VisaLine(VisaLineInput):
+    amount: FlightMoney
+
+
+class ServiceLine(ServiceLineInput):
+    amount: FlightMoney
+
+
+class QuotationPackage(BaseModel):
+    hotels: list[HotelLine] = []
+    visas: list[VisaLine] = []
+    services: list[ServiceLine] = []
+    flights: FlightMoney = Field(description="The flights' price (fare and markup). Only this is what Accept books.")
+    subtotal: FlightMoney = Field(description="flights + every line.")
+    discount: FlightMoney
+    received: FlightMoney
+    balance: FlightMoney = Field(description="total - received.")
+
+
 class QuotationRevise(BaseModel):
+    package: PackageInput | None = Field(None, description="Replace the hotel, visa and service lines, discount and amount received. "
+                                         "Left out: kept as they are.")
     customer_name: str | None = Field(None, max_length=120, description="Send null to clear it.")
     markup_minor: int | None = Field(None, ge=0, le=100_000_000)
     valid_until: datetime | None = Field(None, description="At most 30 days ahead.")
@@ -123,7 +199,8 @@ class QuotationView(BaseModel):
     flights: list[QuoteFlight]
     fare: FlightMoney = Field(description="The fare as the sender's role is priced for it, when it was quoted.")
     markup: FlightMoney
-    total: FlightMoney = Field(description="fare + markup: what the customer sees.")
+    total: FlightMoney = Field(description="What the customer sees: fare + markup, plus any package lines, less the discount.")
+    package: QuotationPackage | None = Field(None, description="Set only when lines, a discount or an amount received were added.")
     valid_until: datetime
     sent_at: datetime | None = None
     accepted_at: datetime | None = None
@@ -160,6 +237,7 @@ class PublicQuotationView(BaseModel):
     travelers: Travelers
     flights: list[QuoteFlight]
     total: FlightMoney
+    package: QuotationPackage | None = None
     valid_until: datetime
     expired: bool
     accepted: bool
