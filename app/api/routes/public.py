@@ -582,9 +582,10 @@ async def book_hotel(body: HotelBookRequest, request: Request):
 
 
 async def _itinerary_file(reference: str, issued: bool) -> Response:
-    """A website or emailed booking's itinerary (app/services/itinerary_pdf.py), with the selling price only. The airline
-    PNR and ticket numbers only once issued (group: the final PNR once ticketed), as on the booking page; never a supplier
-    name, cost or supplier PNR. A booking made by an agency prints as that agency's own, without fare (travelian#422)."""
+    """A website or emailed booking's itinerary (app/services/itinerary_pdf.py), with the selling price only. Ticket numbers
+    only once issued. A flight's airline PNR also while it is held, or paid and waiting for issue, printed with "Not
+    ticketed" (travelian#540); group: the final PNR once ticketed. Never a supplier name, cost or supplier PNR. A booking
+    made by an agency prints as that agency's own, without fare (travelian#422)."""
     import re
 
     from app.db import booking_people, bookings as booking_store, payment_tests
@@ -599,8 +600,13 @@ async def _itinerary_file(reference: str, issued: bool) -> Response:
         return _error(error)
     except booking_store.BookingsUnavailable:
         return _error(service.PublicError(503, "Booking details are not available right now.", "unavailable"))
-    pnr = (booking.final_pnr if booking.product == "group" else (booking.final_pnr or booking.pnr)) if issued else None
+    # A lapsed, cancelled or paid_not_ticketed hold may be gone at the airline: no PNR.
+    waiting = booking.product == "flight" and booking.status in ("held", "pending_payment", "payment_received", "confirmed") and service.lookup_status(
+        {"booking_status": booking.status, "issuance_status": booking.ticket_status, "payment_status": booking.payment_status,
+         "hold_expires_at": booking.hold_expires_at}, service._now()) in ("held", "paid")
+    pnr = (booking.final_pnr if booking.product == "group" else (booking.final_pnr or booking.pnr)) if issued or waiting else None
     document = itinerary_pdf.document_for(booking, people, pnr=pnr, ticket_numbers=issued)
+    document.mark_not_ticketed = booking.product == "flight" and document.state in ("hold", "paid")
     if booking.agency_id:
         document.show_fare = False
         await run_in_threadpool(itinerary_pdf.brand_for_agency, document, booking.agency_id)

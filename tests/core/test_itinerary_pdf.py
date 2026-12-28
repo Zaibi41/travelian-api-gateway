@@ -182,25 +182,58 @@ def public_get(monkeypatch, row, who, status, token="guest-token-123", agency=Fa
         return SimpleNamespace(status=status)
 
     monkeypatch.setattr(public_booking, "open_booking", open_booking)
+    monkeypatch.setattr(public_booking, "_now", lambda: NOW)
     monkeypatch.setattr(booking_store, "read_booking", lambda reference: row if reference == row.booking_id else None)
     monkeypatch.setattr(booking_people, "read", lambda reference: who)
     return TestClient(app).get(f"/v1/public/bookings/{row.booking_id}/itinerary.pdf", headers={"X-Booking-Token": token})
 
 
-def test_website_itinerary_is_the_admin_design_without_pnr_until_issued(monkeypatch, tmp_path):
+def test_website_itinerary_of_an_unpaid_hold_shows_the_pnr_not_ticketed_and_pay_before(monkeypatch, tmp_path):
     response = public_get(monkeypatch, FLIGHT_HOLD, people(traveler(0, "Ali")), "held")
     assert response.status_code == 200 and response.headers["content-type"] == "application/pdf"
     assert response.headers["content-disposition"] == 'attachment; filename="TRV-41-itinerary.pdf"'
     text = pdf_text(response.content, tmp_path)
     assert "Flight itinerary" in text and "On hold" in text and "TRV-41" in text
     assert "ISB · Islamabad" in text and "06:40" in text and "9P 700" in text and "Mr Ali Raza" in text and "Rs 88,000" in text
-    assert "63B55C" not in text and "southair" not in text.lower() and "85,000" not in text  # no hold PNR, supplier or cost
+    assert "Airline PNR" in text and "63B55C" in text and "Not ticketed" in text                        # travelian#540
+    assert "Pay before" in text and re.search(r"5 Nov 2026, 3:00 PM PKT", text) and "Ticket no." not in text
+    assert "southair" not in text.lower() and "85,000" not in text                                     # no supplier or cost
+
+
+@pytest.mark.parametrize("status, payment", [("held", "paid"), ("payment_received", "paid"), ("confirmed", "paid")])
+def test_website_itinerary_of_a_paid_unissued_flight_shows_the_pnr_and_not_ticketed(monkeypatch, tmp_path, status, payment):
+    paid = replace(FLIGHT_HOLD, status=status, payment_status=payment)
+    who = people(traveler(0, "Ali", ticket="2147483647001"), paid=8_800_000)    # a number saved early still isn't printed
+    text = pdf_text(public_get(monkeypatch, paid, who, "confirmed").content, tmp_path)
+    assert "63B55C" in text and "Not ticketed" in text and "Paid, ticket pending" in text
+    assert "Pay before" not in text and "2147483647001" not in text and "Ticket no." not in text
+
+
+@pytest.mark.parametrize("changes, status", [
+    ({"status": "expired"}, "expired"),
+    ({"status": "cancelled"}, "released"),
+    ({"hold_expires_at": NOW - timedelta(minutes=1)}, "expired"),                # lapsed, not yet marked by the expiry job
+    ({"status": "paid_not_ticketed", "payment_status": "paid"}, "paid_not_ticketed"),
+])
+def test_website_itinerary_of_an_ended_hold_has_no_pnr(monkeypatch, tmp_path, changes, status):
+    text = pdf_text(public_get(monkeypatch, replace(FLIGHT_HOLD, **changes), people(traveler(0, "Ali")), status).content, tmp_path)
+    assert "63B55C" not in text and "Airline PNR" not in text and "Pay before" not in text
+
+
+@pytest.mark.parametrize("row", [GROUP_ONE_WAY, GROUP_PAID])
+def test_website_group_hold_shows_no_supplier_pnr(monkeypatch, tmp_path, row):
+    text = pdf_text(public_get(monkeypatch, row, people(traveler(0, "Ali")), "held").content, tmp_path)
+    assert row.pnr.split("-")[0] not in text and "Airline PNR" not in text and "Not ticketed" not in text
+
+
+def test_the_admin_print_is_unchanged_by_the_website_wording(monkeypatch, tmp_path):
+    assert "Not ticketed" not in pdf_text(get(monkeypatch, "TRV-41", who=people(traveler(0, "Ali"))).content, tmp_path)
 
 
 def test_website_itinerary_of_an_issued_booking_is_the_e_ticket(monkeypatch, tmp_path):
     who = people(traveler(0, "Ali", ticket="2147483647001"), paid=17_600_000)
     text = pdf_text(public_get(monkeypatch, ISSUED, who, "issued").content, tmp_path)
-    assert "Ticketed" in text and "6393B8" in text and "2147483647001" in text
+    assert "Ticketed" in text and "6393B8" in text and "2147483647001" in text and "Not ticketed" not in text
 
 
 def test_website_group_itinerary_never_shows_the_supplier_pnr(monkeypatch, tmp_path):
@@ -255,13 +288,15 @@ def test_the_email_link_downloads_the_itinerary_and_an_unknown_link_is_refused(m
     public_booking.SEARCH_LIMIT._hits.clear()
     monkeypatch.setattr(customer_emails, "booking_for_link", lambda token: "TRV-41" if token == "good-link-token" else None)
     monkeypatch.setattr(public_booking, "lookup_by_link", looked_up)
+    monkeypatch.setattr(public_booking, "_now", lambda: NOW)
     monkeypatch.setattr(booking_store, "read_booking", lambda reference: replace(FLIGHT_HOLD, agency_id=None, agency_name=None))
     monkeypatch.setattr(booking_people, "read", lambda reference: people(traveler(0, "Ali")))
     api = TestClient(app)
     answer = api.get("/v1/public/booking-links/good-link-token/itinerary.pdf")
     assert answer.status_code == 200 and answer.headers["content-type"] == "application/pdf"
     text = pdf_text(answer.content, tmp_path)
-    assert "TRV-41" in text and "63B55C" not in text and "ZU3124251" not in text and "southair" not in text.lower()
+    assert "TRV-41" in text and "63B55C" in text and "Not ticketed" in text and "Pay before" in text    # as the other route
+    assert "ZU3124251" not in text and "southair" not in text.lower()
     assert api.get("/v1/public/booking-links/wrong-link-token/itinerary.pdf").status_code == 404
 
 
@@ -273,3 +308,4 @@ def test_an_agency_booking_downloaded_from_the_website_is_the_agencys_own_withou
     monkeypatch.setattr(agencies, "footer_contact", lambda agency_id: ["+923001234567"])
     text = pdf_text(public_get(monkeypatch, FLIGHT_HOLD, people(traveler(0, "Ali")), "held", agency=True).content, tmp_path)
     assert "Sky Travels" in text and "+923001234567" in text and "travelian" not in text.lower() and "Rs " not in text
+    assert "63B55C" in text and "Not ticketed" in text and "Pay before" in text
