@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.schemas.live_flights import FlightMoney
 
@@ -13,12 +13,14 @@ Phone = Annotated[str, StringConstraints(strip_whitespace=True, max_length=20, p
 Email = Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^([^@\s]+@[^@\s]+\.[^@\s]+)?$")]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 Link = Annotated[str, StringConstraints(max_length=36)]
+Pnr = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, max_length=7, pattern=r"^([A-Za-z0-9]{5,7})?$")]
+RemindHours = Literal[1, 3, 6, 24, 48]
 
 
 class _Card(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    @field_validator("phone", "email", "note", "person_id", "quotation_id", check_fields=False)
+    @field_validator("phone", "email", "note", "person_id", "quotation_id", "pnr", check_fields=False)
     @classmethod
     def blank_is_none(cls, value: str | None) -> str | None:
         return value or None
@@ -33,6 +35,9 @@ class BoardCardCreate(_Card):
     stage: Stage = "enquiry"
     follow_up_on: date | None = None
     note: Note | None = None
+    pnr: Pnr | None = None
+    ticket_by: AwareDatetime | None = Field(default=None, description="The ticketing time limit, with its UTC offset.")
+    ticket_remind_hours: RemindHours | None = Field(default=None, description="Hours before the limit; 24 when not sent.")
 
 
 class BoardCardUpdate(_Card):
@@ -46,6 +51,9 @@ class BoardCardUpdate(_Card):
     stage: Stage | None = None
     follow_up_on: date | None = None
     note: Note | None = None
+    pnr: Pnr | None = None
+    ticket_by: AwareDatetime | None = None
+    ticket_remind_hours: RemindHours | None = None
 
 
 class BoardQuotation(BaseModel):
@@ -66,6 +74,9 @@ class BoardCard(BaseModel):
     stage: Stage
     follow_up_on: date | None = None
     note: str | None = None
+    pnr: str | None = None
+    ticket_by: datetime | None = Field(default=None, description="The ticketing time limit.")
+    ticket_remind_hours: int | None = Field(default=None, description="Hours before the limit the email is sent.")
     updated_at: datetime
 
 

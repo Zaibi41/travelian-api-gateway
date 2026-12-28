@@ -205,18 +205,20 @@ def _flight(segment: dict, width: float) -> KeepTogether:
 
 def _passengers(doc: base.Itinerary, width: float) -> Table:
     issued = doc.state == "issued"
-    head = ["Name", "Type", "Passport"] + (["Ticket no."] if issued else [])
+    passport = doc.show_passport
+    head = ["Name", "Type"] + (["Passport"] if passport else []) + (["Ticket no."] if issued else [])
     rows = [[_p(text, bold=True, color=colors.white) for text in head]]
     for traveler in doc.travelers:
         name = " ".join(part for part in (title_text(traveler.title), traveler.first_name, traveler.last_name) if part)
-        row = [_p(name, bold=True), _p(base.TYPE_LABEL.get(traveler.passenger_type, traveler.passenger_type)),
-               _p(mask(traveler.passport) if traveler.passport else "-")]
+        row = [_p(name, bold=True), _p(base.TYPE_LABEL.get(traveler.passenger_type, traveler.passenger_type))]
+        if passport:
+            row.append(_p(mask(traveler.passport) if traveler.passport else "-"))
         if issued:
             row.append(_p(traveler.ticket_number or "-"))
         rows.append(row)
     if not doc.travelers:
         rows.append([_p("Travelers not recorded", color=MUTED)] + [""] * (len(head) - 1))
-    shares = [1.8, 0.8, 1.15] + ([1.65] if issued else [])
+    shares = [1.8, 0.8] + ([1.15] if passport else []) + ([1.65] if issued else [])
     # One background across the whole header row and no rounded corners, so nothing can notch it between two columns.
     table = Table(rows, colWidths=[width * share / sum(shares) for share in shares], repeatRows=1)
     table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), NAVY), ("BOX", (0, 1), (-1, -1), 0.8, LINE), ("LINEBELOW", (0, 1), (-1, -1), 0.8, LINE),
@@ -285,13 +287,14 @@ def _story(doc: base.Itinerary, now: datetime, width: float) -> list:
     return story
 
 
-def _document(buffer, doc: base.Itinerary, size, side: float, top: float, bottom: float) -> SimpleDocTemplate:
+def _document(buffer, doc: base.Itinerary, size, side: float, top: float, bottom: float,
+              subject: str = "Booking itinerary") -> SimpleDocTemplate:
     name = _brand_name(doc)
     return SimpleDocTemplate(buffer, pagesize=size, leftMargin=side, rightMargin=side, topMargin=top, bottomMargin=bottom,
-                             title=f"{name} {doc.reference}".strip(), author=name, subject="Booking itinerary", creator=name)
+                             title=f"{name} {doc.reference}".strip(), author=name, subject=subject, creator=name)
 
 
-def render(doc: base.Itinerary, now: datetime, story=_story) -> bytes:
+def render(doc: base.Itinerary, now: datetime, story=_story, subject: str = "Booking itinerary") -> bytes:
     """The A4 PDF, the footer pinned to the bottom of every page with 'Page 1 of N'."""
     page_w, _ = A4
     width = page_w - 2 * A4_SIDE - 12  # the frame's own 6pt padding on each side
@@ -324,7 +327,7 @@ def render(doc: base.Itinerary, now: datetime, story=_story) -> bytes:
             super().save()
 
     buffer = io.BytesIO()
-    _document(buffer, doc, A4, A4_SIDE, A4_TOP, A4_TOP + footer_h + 20).build(story(doc, now, width), canvasmaker=Numbered)
+    _document(buffer, doc, A4, A4_SIDE, A4_TOP, A4_TOP + footer_h + 20, subject).build(story(doc, now, width), canvasmaker=Numbered)
     return buffer.getvalue()
 
 

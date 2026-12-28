@@ -1,5 +1,6 @@
 """PNR to itinerary (travelian#475), for back office and agency users: pasted booking text in, flights and passengers out,
-and the same as an itinerary PDF or PNG. Nothing is stored, sent or logged: the text can hold passenger names."""
+and the same as an itinerary PDF or PNG, or an invoice PDF with the amounts the agent types. The text and the invoice are
+not stored, sent or logged: they can hold passenger names. Only the last invoice number is kept."""
 
 import logging
 import re
@@ -9,10 +10,12 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.agency_user import BookingViewer, agency_id_of
-from app.schemas.pnr_converter import PnrConversion, PnrText
-from app.services import itinerary_pdf, pnr_converter, pnr_itinerary
+from app.db import pnr_invoice_numbers
+from app.schemas.pnr_converter import PnrConversion, PnrInvoice, PnrInvoiceNumber, PnrText
+from app.services import itinerary_pdf, pnr_converter, pnr_invoice, pnr_itinerary
 
 logger = logging.getLogger(__name__)
 
@@ -56,3 +59,38 @@ async def pnr_itinerary_file(viewer: BookingViewer, body: PnrText, format: Liter
     name = re.sub(r"[^A-Za-z0-9]", "", conversion.pnr or "") or "flight"
     return Response(content, media_type="image/png" if format == "png" else "application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{name}-itinerary.{format}"', "Cache-Control": "no-store"})
+
+
+@router.post("/invoice-number", response_model=PnrInvoiceNumber, responses={503: {"description": "Not available right now."}})
+async def next_invoice_number(viewer: BookingViewer, response: Response):
+    """The caller's next invoice number (an agency has its own series, Travelian another)."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        number = await run_in_threadpool(pnr_invoice_numbers.take, agency_id_of(viewer))
+    except SQLAlchemyError:
+        logger.error("Invoice number unavailable")
+        raise HTTPException(503, "An invoice number can't be given right now. Type one, or try again.") from None
+    return PnrInvoiceNumber(invoice_number=f"INV-{number:06d}")
+
+
+@router.post(
+    "/invoice", response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}, "description": "The invoice."},
+               422: {"description": "No flight was found in the text, or the amounts don't fit."}},
+)
+async def pnr_invoice_file(viewer: BookingViewer, body: PnrInvoice):
+    """An invoice PDF for the converted text. An agency's carries its own name, logo and contact details; Travelian's also
+    prints the bank accounts customers pay into. Nothing is recorded in books, wallets or bookings."""
+    conversion = await _convert(body.text)
+    if not conversion.flights:
+        raise HTTPException(422, "No flights were found in this text.")
+    document = pnr_itinerary.document(conversion)
+    accounts = []
+    if agency_id := agency_id_of(viewer):
+        await run_in_threadpool(itinerary_pdf.brand_for_agency, document, agency_id)
+    else:  # agencies store no bank details, so only Travelian's invoice has them
+        accounts = await run_in_threadpool(pnr_invoice.travelian_accounts)
+    content = await run_in_threadpool(pnr_invoice.render, document, conversion, body, accounts, _now())
+    name = re.sub(r"[^A-Za-z0-9_-]", "-", body.invoice_number)
+    return Response(content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.pdf"', "Cache-Control": "no-store"})
