@@ -130,3 +130,44 @@ def test_audit_log_hides_cost_details_without_cost_grant(monkeypatch):
     monkeypatch.setattr(finance, "audit_people", lambda: [])
     body = _client(monkeypatch, "staff", {fv.FINANCE}).get("/v1/admin/finance/audit-log").json()
     assert body["entries"][0]["after"] is None and body["entries"][0]["action"] == "supplier_charge_recorded"
+
+
+@pytest.mark.parametrize("granted,sees", [({fv.FINANCE}, False), ({fv.FINANCE, fv.SEE_COST_AND_MARGIN}, True)])
+def test_audit_log_hides_a_ticket_sale_charge_without_cost_grant(monkeypatch, granted, sees):
+    """travelian#495: its before and after hold the supplier's charge, unlike other ticket sale events."""
+    from datetime import datetime, timezone
+
+    from app.db import finance
+
+    charge = finance.AuditEntry(1, datetime.now(timezone.utc), "u", "super_admin", "ticket_sale_charge_recorded", "ticket_sale", "s1", None,
+                                None, {"amount_minor": 45_770, "passed_on_minor": 45_770}, "x")
+    other = finance.AuditEntry(2, datetime.now(timezone.utc), "u", "super_admin", "ticket_sale_confirmed", "ticket_sale", "s1", None,
+                               {"state": "pending"}, {"state": "confirmed"}, None)
+    monkeypatch.setattr(finance, "list_audit", lambda **kw: ([charge, other], 2))
+    monkeypatch.setattr(finance, "audit_names", lambda entries: {})
+    monkeypatch.setattr(finance, "audit_people", lambda: [])
+    body = _client(monkeypatch, "staff", granted).get("/v1/admin/finance/audit-log").json()
+    assert (body["entries"][0]["after"] is not None) is sees
+    assert body["entries"][1]["after"] == {"state": "confirmed"}
+
+
+@pytest.mark.parametrize("granted,sees", [({fv.FINANCE}, False), ({fv.FINANCE, fv.SEE_COST_AND_MARGIN}, True),
+                                          ({fv.SEE_COST_AND_MARGIN}, False)])
+def test_ticket_sale_history_leaves_out_charges_without_finance_and_cost(monkeypatch, granted, sees):
+    from dataclasses import MISSING, fields
+    from datetime import datetime, timezone
+
+    from app.db import finance_ops, servicing
+
+    now = datetime.now(timezone.utc)
+    values = {f.name: None for f in fields(finance_ops.Sale) if f.default is MISSING}
+    values.update(id="s1", number=7, channel="direct", passenger_name="A B", cost_minor=900, sale_minor=1000, received_minor=1000,
+                  ticket_status="issued", state="confirmed", submitted_at=now, submitted_by_user_id="u-x")
+    events = [{"at": now, "action": action, "actor_role": "super_admin", "reason": reason, "actor_name": "Owner", "number": 7}
+              for action, reason in (("ticket_sale_recorded", None), ("ticket_sale_charge_recorded", "Airline penalty note"))]
+    monkeypatch.setattr(finance_ops, "sale_with_history", lambda number: (finance_ops.Sale(**values), events))
+    monkeypatch.setattr(servicing, "entry_servicing", lambda sale_id, **kw: None)
+    response = _client(monkeypatch, "staff", granted).get("/v1/admin/finance/ticket-sales/entry/7")
+    assert response.status_code == 200
+    assert ("Airline penalty note" in response.text) is sees
+    assert len(response.json()["history"]) == (2 if sees else 1)

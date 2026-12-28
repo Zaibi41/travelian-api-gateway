@@ -527,6 +527,8 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
     s, events = found
     names, margin = viewer.visibility.supplier_names, viewer.visibility.cost_and_margin
     full = viewer.role in FULL_ACCESS_ROLES
+    if not _sees_charges(viewer):  # travelian#495: their reasons are about supplier charges
+        events = [e for e in events if e["action"] != "ticket_sale_charge_recorded"]
     return SaleDetail(
         id=s.id, number=s.number, state=s.state, ticket_status=s.ticket_status, channel=s.channel, agency_name=s.agency_name,  # type: ignore[arg-type]
         customer_name=s.passenger_name, pnr=s.pnr, final_pnr=s.final_pnr, route=s.route, travel_date=s.travel_date,
@@ -550,8 +552,12 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
     )
 
 
+def _sees_charges(viewer: BackOfficeUser) -> bool:
+    return _is_finance(viewer) and viewer.visibility.cost_and_margin
+
+
 async def _sale_servicing(viewer: BackOfficeUser, sale_id: str) -> SaleServicing | None:
-    if not (_is_finance(viewer) and viewer.visibility.cost_and_margin):
+    if not _sees_charges(viewer):
         return None
     info = await _call(servicing.entry_servicing, sale_id, supplier_names=viewer.visibility.supplier_names)
     if info is None:  # before migration 0074
