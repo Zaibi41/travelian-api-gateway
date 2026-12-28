@@ -18023,6 +18023,450 @@
         "title": "ManagedAnnouncementList",
         "type": "object"
       },
+      "ManualFlightInput": {
+        "additionalProperties": false,
+        "properties": {
+          "airline": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Airline",
+            "type": "string"
+          },
+          "arrival_time": {
+            "description": "Earlier than the departure time means it lands the next day.",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Arrival Time",
+            "type": "string"
+          },
+          "baggage": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baggage"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "departure_time": {
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Departure Time",
+            "type": "string"
+          },
+          "destination": {
+            "pattern": "^[A-Za-z]{3}$",
+            "title": "Destination",
+            "type": "string"
+          },
+          "direction": {
+            "default": "outbound",
+            "enum": [
+              "outbound",
+              "return"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "fare_name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fare Name"
+          },
+          "flight_number": {
+            "maxLength": 10,
+            "minLength": 1,
+            "title": "Flight Number",
+            "type": "string"
+          },
+          "meal": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meal"
+          },
+          "origin": {
+            "pattern": "^[A-Za-z]{3}$",
+            "title": "Origin",
+            "type": "string"
+          },
+          "stops": {
+            "default": 0,
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Stops",
+            "type": "integer"
+          },
+          "via": {
+            "description": "The cities of the stops.",
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Via",
+            "type": "array"
+          }
+        },
+        "required": [
+          "origin",
+          "destination",
+          "airline",
+          "flight_number",
+          "date",
+          "departure_time",
+          "arrival_time"
+        ],
+        "title": "ManualFlightInput",
+        "type": "object"
+      },
+      "ManualHotelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "distance_m": {
+            "description": "Metres to the Haram (Makkah) or to Masjid an-Nabawi (Madinah).",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Distance M",
+            "type": "integer"
+          },
+          "meals": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Meals",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "nights": {
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Nights",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "nights",
+          "distance_m",
+          "meals"
+        ],
+        "title": "ManualHotelInput",
+        "type": "object"
+      },
+      "ManualPriceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cost_minor": {
+            "description": "The sender's cost per person in paisa. Never shown to the customer.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Cost Minor",
+            "type": "integer"
+          },
+          "count": {
+            "description": "Travelers at this rate. Umrah: 0 prints the rate without adding it to the total.",
+            "maximum": 99.0,
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "Flight: adult, child, infant. Umrah: sharing, quad, triple, double (per adult), child, infant.",
+            "enum": [
+              "adult",
+              "child",
+              "infant",
+              "sharing",
+              "quad",
+              "triple",
+              "double"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "count",
+          "cost_minor"
+        ],
+        "title": "ManualPriceInput",
+        "type": "object"
+      },
+      "ManualPriceLine": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "adult",
+              "child",
+              "infant",
+              "sharing",
+              "quad",
+              "triple",
+              "double"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "price": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "Per person."
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "count",
+          "price"
+        ],
+        "title": "ManualPriceLine",
+        "type": "object"
+      },
+      "ManualQuotationCreate": {
+        "additionalProperties": false,
+        "description": "What is typed. Selling prices, the markup amount and the total are worked out by the gateway.",
+        "properties": {
+          "customer_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "expected_total_minor": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The total seen in the preview: 409 price_changed when it differs.",
+            "title": "Expected Total Minor"
+          },
+          "flights": {
+            "description": "Umrah: none means no flight is listed.",
+            "items": {
+              "$ref": "#/components/schemas/ManualFlightInput"
+            },
+            "maxItems": 8,
+            "title": "Flights",
+            "type": "array"
+          },
+          "markup_minor": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For the whole quotation, spread over adults and children.",
+            "title": "Markup Minor"
+          },
+          "markup_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Instead of markup_minor: added to each cost.",
+            "title": "Markup Percent"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/ManualPriceInput"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Prices",
+            "type": "array"
+          },
+          "product": {
+            "enum": [
+              "flight",
+              "umrah"
+            ],
+            "title": "Product",
+            "type": "string"
+          },
+          "refund_note": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flight quotes only.",
+            "title": "Refund Note"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "oneway",
+                  "roundtrip",
+                  "multicity"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flight quotes only.",
+            "title": "Trip Type"
+          },
+          "umrah": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UmrahPackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: 24 hours from now. At most 30 days ahead.",
+            "title": "Valid Until"
+          }
+        },
+        "required": [
+          "product",
+          "prices"
+        ],
+        "title": "ManualQuotationCreate",
+        "type": "object"
+      },
+      "ManualQuotationPreviewView": {
+        "properties": {
+          "fare": {
+            "$ref": "#/components/schemas/FlightMoney",
+            "description": "The cost typed, for every traveler."
+          },
+          "image": {
+            "description": "The image the customer would get, as a base64 PNG. Nothing is saved.",
+            "title": "Image",
+            "type": "string"
+          },
+          "markup": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "markup_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markup Percent"
+          },
+          "price_lines": {
+            "items": {
+              "$ref": "#/components/schemas/ManualPriceLine"
+            },
+            "title": "Price Lines",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "valid_until": {
+            "description": "Send it back to save the quotation exactly as previewed.",
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "price_lines",
+          "fare",
+          "markup",
+          "total",
+          "valid_until"
+        ],
+        "title": "ManualQuotationPreviewView",
+        "type": "object"
+      },
       "MarkRefundPaidRequest": {
         "properties": {
           "paid_at": {
@@ -22144,11 +22588,47 @@
             "description": "The sending agency's logo (public link), only when the agency has set one. Quotes made by Travelian carry none: the page and PDF use the Travelian logo.",
             "title": "Logo Url"
           },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UmrahPackage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ManualPriceLine"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Lines"
+          },
           "product": {
             "default": "flight",
             "enum": [
               "flight",
-              "group"
+              "group",
+              "umrah"
             ],
             "title": "Product",
             "type": "string"
@@ -22156,6 +22636,17 @@
           "quoted_by": {
             "title": "Quoted By",
             "type": "string"
+          },
+          "refund_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Note"
           },
           "total": {
             "$ref": "#/components/schemas/FlightMoney"
@@ -22198,18 +22689,24 @@
         "type": "object"
       },
       "QuotationAccepted": {
-        "description": "The fare was revalidated; nothing is accepted yet. The quotation becomes Accepted when the booking made from it is recorded\n(POST /quotations/{id}/booking).",
+        "description": "A search quotation: the fare was revalidated; nothing is accepted yet. The quotation becomes Accepted when the booking made\nfrom it is recorded (POST /quotations/{id}/booking). A manual quotation: it is Accepted now; nothing is held, booked or\ncharged, and there is no revalidation.",
         "properties": {
           "quotation": {
             "$ref": "#/components/schemas/QuotationView"
           },
           "revalidation": {
-            "$ref": "#/components/schemas/Revalidation"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Revalidation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "quotation",
-          "revalidation"
+          "quotation"
         ],
         "title": "QuotationAccepted",
         "type": "object"
@@ -22625,6 +23122,17 @@
             "description": "Send null to clear it.",
             "title": "Customer Name"
           },
+          "manual": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManualQuotationCreate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Manual quotations only: everything typed, replacing what was there."
+          },
           "markup_minor": {
             "anyOf": [
               {
@@ -22787,15 +23295,64 @@
             "title": "Id",
             "type": "string"
           },
+          "manual": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManualQuotationCreate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was typed (with costs), to edit it. Only for a manual quotation the caller can change."
+          },
           "markup": {
             "$ref": "#/components/schemas/FlightMoney"
           },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UmrahPackage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Umrah quotations."
+          },
+          "price_lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ManualPriceLine"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Manual quotations: the selling price per person.",
+            "title": "Price Lines"
+          },
           "product": {
             "default": "flight",
-            "description": "group: made from a Group Ticketing fare.",
+            "description": "group: made from a Group Ticketing fare. umrah: a manual package quote.",
             "enum": [
               "flight",
-              "group"
+              "group",
+              "umrah"
             ],
             "title": "Product",
             "type": "string"
@@ -22804,6 +23361,17 @@
             "description": "The agency's name, or Travelian.",
             "title": "Quoted By",
             "type": "string"
+          },
+          "refund_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Note"
           },
           "revision": {
             "title": "Revision",
@@ -22824,6 +23392,17 @@
           "share_token": {
             "description": "The key of the public view and PDF; share only with the customer.",
             "title": "Share Token",
+            "type": "string"
+          },
+          "source": {
+            "default": "search",
+            "description": "search: a flight search; group: a group fare; manual: typed by hand.",
+            "enum": [
+              "search",
+              "group",
+              "manual"
+            ],
+            "title": "Source",
             "type": "string"
           },
           "status": {
@@ -30891,6 +31470,94 @@
           "cabin"
         ],
         "title": "Trip",
+        "type": "object"
+      },
+      "UmrahInclusions": {
+        "additionalProperties": false,
+        "properties": {
+          "ticket": {
+            "default": false,
+            "title": "Ticket",
+            "type": "boolean"
+          },
+          "transport": {
+            "default": false,
+            "title": "Transport",
+            "type": "boolean"
+          },
+          "visa": {
+            "default": false,
+            "title": "Visa",
+            "type": "boolean"
+          },
+          "ziyarat": {
+            "default": false,
+            "title": "Ziyarat",
+            "type": "boolean"
+          }
+        },
+        "title": "UmrahInclusions",
+        "type": "object"
+      },
+      "UmrahPackage": {
+        "additionalProperties": false,
+        "properties": {
+          "departure_city": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Departure City",
+            "type": "string"
+          },
+          "departure_date": {
+            "format": "date",
+            "title": "Departure Date",
+            "type": "string"
+          },
+          "inclusions": {
+            "$ref": "#/components/schemas/UmrahInclusions"
+          },
+          "madinah": {
+            "$ref": "#/components/schemas/ManualHotelInput"
+          },
+          "makkah": {
+            "$ref": "#/components/schemas/ManualHotelInput"
+          },
+          "name": {
+            "description": "Package name and length, e.g. \"15-day Standard\".",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "return_date": {
+            "format": "date",
+            "title": "Return Date",
+            "type": "string"
+          },
+          "transport_note": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport Note"
+          }
+        },
+        "required": [
+          "name",
+          "departure_date",
+          "return_date",
+          "departure_city",
+          "makkah",
+          "madinah",
+          "inclusions"
+        ],
+        "title": "UmrahPackage",
         "type": "object"
       },
       "UpdatePaymentSettings": {
@@ -59627,6 +60294,107 @@
           }
         ],
         "summary": "Create Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/manual": {
+      "post": {
+        "description": "Save a quotation typed by hand (Umrah package or flight). The gateway works out the prices and total.",
+        "operationId": "create_manual_quotation_v1_quotations_manual_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualQuotationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "409": {
+            "description": "The total differs from the previewed one (price_changed)."
+          },
+          "422": {
+            "description": "A field is missing or wrong, or a bad valid-until time."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Manual Quotation",
+        "tags": [
+          "quotations"
+        ]
+      }
+    },
+    "/v1/quotations/manual/preview": {
+      "post": {
+        "description": "The image and prices of a quotation typed by hand. Nothing is saved.",
+        "operationId": "preview_manual_quotation_v1_quotations_manual_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualQuotationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualQuotationPreviewView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in."
+          },
+          "403": {
+            "description": "Role may not use quotations."
+          },
+          "422": {
+            "description": "A field is missing or wrong, or a bad valid-until time."
+          },
+          "503": {
+            "description": "Quotations are not available right now."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Manual Quotation",
         "tags": [
           "quotations"
         ]

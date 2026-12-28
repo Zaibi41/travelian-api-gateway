@@ -51,3 +51,22 @@ the quotation, never from the request. Quotes made by Travelian, or by an agency
 prints Travelian's logo.
 
 The PDF footer of an agency's quotation prints that agency's own phone, email and website (only those it has filled in; none at all prints no contact line). Quotations made by Travelian keep Travelian's footer. See agency-contacts.md.
+
+## Manual quotations (Umrah package or flight, typed by hand)
+
+`POST /v1/quotations/manual/preview` returns the PNG (base64), the selling price per person, cost, markup, total and
+`valid_until`; it saves nothing. `POST /v1/quotations/manual` saves it; send `expected_total_minor` and the preview's
+`valid_until` (409 `price_changed` when the total differs). Body: `ManualQuotationCreate` (`product` `umrah` or `flight`).
+
+- Money is integer paisa. The sender types the cost per person (`prices[].cost_minor`); the gateway works out each selling
+  price and the total (sum of count x price).
+- `markup_percent` is added to each cost. `markup_minor` is for the whole quotation: spread equally over adults and children
+  (not infants), each share rounded up to the paisa. Left out in a preview: the one last used for this product and scope.
+- Umrah price kinds: `sharing`, `quad`, `triple`, `double` (per adult), `child`, `infant`. `count` 0 prints the rate without
+  adding it. Flight kinds: `adult`, `child`, `infant`.
+- A flight row whose arrival time is earlier than its departure lands the next day.
+- `valid_until` defaults to 24 hours, at most 30 days. Manual quotations print it (and `refund_note`, `notes`).
+- The view has `source` (`search`, `group`, `manual`), `price_lines` (no cost), `package`, and, only for a caller who can
+  change it, `manual` (what was typed, with costs). The public view has no `manual` and no cost or markup.
+- Revise: send `manual` to replace what was typed, or `markup_minor` to price the same costs again.
+- Accept marks it Accepted and nothing else: no supplier call, hold, booking or charge. It can't be linked to a booking.

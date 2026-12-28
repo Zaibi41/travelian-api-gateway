@@ -539,7 +539,10 @@ def guarded():
 QID = "11111111-1111-1111-1111-111111111111"
 CHANGES = [("post", "/v1/quotations", {"search_id": "search-123", "fare_ids": ["fare-1"]}), ("post", f"/v1/quotations/{QID}/send", None),
            ("post", f"/v1/quotations/{QID}/revise", {"markup_minor": 1}), ("post", f"/v1/quotations/{QID}/accept", {}),
-           ("post", f"/v1/quotations/{QID}/booking", {"booking_id": "TRV-ABC123"})]
+           ("post", f"/v1/quotations/{QID}/booking", {"booking_id": "TRV-ABC123"}),
+           ("post", "/v1/quotations/manual", {"product": "flight", "trip_type": "oneway", "prices": [{"kind": "adult", "count": 1, "cost_minor": 100}],
+                                              "flights": [{"origin": "KHI", "destination": "DXB", "airline": "PIA", "flight_number": "PK211", "date": "2027-01-07",
+                                                           "departure_time": "08:30", "arrival_time": "10:45"}]})]
 READS = [("get", "/v1/quotations", None), ("get", "/v1/quotations/summary", None), ("get", f"/v1/quotations/{QID}", None), ("get", f"/v1/quotations/{QID}/share", None),
          ("get", f"/v1/quotations/{QID}/pdf", None)]
 

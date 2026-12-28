@@ -6,6 +6,10 @@ the flights as shown, the fare, the sender's markup and a valid-until time. Supp
 internal ids are never stored or sent. Accepting one repeats the search and the reprice, so a fare that changed is shown
 (and must be accepted) before anything is held: the hold itself is the existing flow, run with the returned search_id and
 fare_ids. The quotation becomes Accepted only when the booking made from it is recorded (link_booking).
+
+A manual quotation (source "manual") is an Umrah package or a flight typed in by hand. The gateway works out the selling price
+per person and the total from the costs and markup typed; only those prices reach the customer. Accepting one marks it Accepted
+and does nothing else: no supplier is called and nothing is held, booked or charged.
 """
 
 from __future__ import annotations
@@ -27,8 +31,8 @@ from app.db import quotations as store
 from app.db.quotations import Quotation
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
-from app.schemas.quotations import (PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
-                                    QuotationView, Revalidation, Travelers, Trip)
+from app.schemas.quotations import (ROOM_KINDS, ManualPriceLine, ManualQuotationCreate, PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
+                                    QuotationView, Revalidation, Travelers, Trip, UmrahPackage)
 from app.services import baggage, group_terms, itinerary_pdf, live_flights
 from app.services.group_ticketing_view import Party
 
@@ -152,7 +156,7 @@ async def _create_group(viewer: BackOfficeUser, body: QuotationCreate) -> Quotat
     return await run_in_threadpool(
         store.insert, agency_id=agency_id_of(viewer), user_id=viewer.user_id, customer_name=(body.customer_name or "").strip() or None,
         search_request=request, itinerary=flights, currency=view.party_total.currency, fare_minor=view.party_total.amount_minor,
-        markup_minor=body.markup_minor, valid_until=_valid_until(body.valid_until))
+        markup_minor=body.markup_minor, valid_until=_valid_until(body.valid_until), source="group")
 
 
 #: The fare priced for a preview is kept this long, so the quotation saved from it costs what was previewed and a change of
@@ -232,6 +236,191 @@ async def preview(viewer: BackOfficeUser, body: QuotationPreview) -> tuple[Quota
     return quotation, percent
 
 
+# ---------- manual quotations ----------
+
+PRICE_LABEL = {"adult": "Adult", "child": "Child", "infant": "Infant", "sharing": "Sharing", "quad": "Quad", "triple": "Triple", "double": "Double"}
+
+
+def is_manual(quotation: Quotation) -> bool:
+    return quotation.search_request.get("source") == "manual"  # as is_group reads the product
+
+
+def product_of(quotation: Quotation) -> str:
+    return quotation.product or ("group" if is_group(quotation) else "flight")
+
+
+def _price_lines(body: ManualQuotationCreate, markup_minor: int | None, percent: float | None) -> tuple[list[dict], int, int]:
+    """(price lines, cost of every traveler, markup on them). A percentage goes on each cost; an amount is spread equally over
+    adults and children (an infant's price carries none), rounded up to the paisa so each person's price is whole."""
+    typed = [line for line in body.prices if line.count or body.product == "umrah"]
+    heads = sum(line.count for line in typed if line.kind != "infant")
+    each = -(-(markup_minor or 0) // heads)
+    lines = []
+    for line in typed:
+        extra = round(line.cost_minor * percent / 100) if percent is not None else (each if line.kind != "infant" else 0)
+        lines.append({"kind": line.kind, "label": PRICE_LABEL[line.kind], "count": line.count, "cost_minor": line.cost_minor,
+                      "price_minor": line.cost_minor + extra})
+    cost = sum(line["count"] * line["cost_minor"] for line in lines)
+    return lines, cost, sum(line["count"] * line["price_minor"] for line in lines) - cost
+
+
+def _manual_flight(flight, leg: int | None) -> dict:
+    lands = flight.date + timedelta(days=1 if flight.arrival_time < flight.departure_time else 0)
+    kept = {"direction": flight.direction, "leg": leg, "origin": flight.origin, "destination": flight.destination,
+            "airline_name": flight.airline, "flight_number": flight.flight_number.upper(),
+            "departure_local": f"{flight.date.isoformat()}T{flight.departure_time}", "arrival_local": f"{lands.isoformat()}T{flight.arrival_time}",
+            "stops": max(flight.stops, len(flight.via)), "stop_cities": list(flight.via), "baggage": flight.baggage, "meal": flight.meal,
+            "fare_name": flight.fare_name}
+    return {key: value for key, value in kept.items() if value is not None}
+
+
+def _manual_fields(body: ManualQuotationCreate, markup_minor: int | None, percent: float | None) -> dict:
+    """What is stored of a manual quotation."""
+    lines, cost, markup = _price_lines(body, markup_minor, percent)
+    request = {"source": "manual", **({"markup_percent": percent} if percent is not None else {"markup_minor": markup_minor or 0})}
+    multi = body.trip_type == "multicity"
+    return {"customer_name": (body.customer_name or "").strip() or None, "search_request": request,
+            "itinerary": [_manual_flight(flight, index + 1 if multi else None) for index, flight in enumerate(body.flights)],
+            "price_lines": lines, "package": body.umrah.model_dump(mode="json") if body.umrah else None,
+            "refund_note": (body.refund_note or "").strip() or None, "notes": (body.notes or "").strip() or None,
+            "fare_minor": cost, "markup_minor": markup}
+
+
+def _draft(viewer: BackOfficeUser, body: ManualQuotationCreate, fields: dict) -> Quotation:
+    """The quotation as it would be saved, for the preview image."""
+    agency = agency_id_of(viewer)
+    sender = store.sender(agency) if agency else {}
+    return Quotation(
+        id="", share_token="", agency_id=agency, agency_name=sender.get("agency_name"), created_by_user_id=viewer.user_id, currency="PKR",
+        valid_until=_valid_until(body.valid_until), stored_status="draft", sent_at=None, accepted_at=None, revision=1, created_at=now(),
+        has_logo=bool(sender.get("has_logo")), contact_phone=sender.get("contact_phone"), contact_email=sender.get("contact_email"),
+        website=sender.get("website"), source="manual", product=body.product, **fields)
+
+
+async def manual_preview(viewer: BackOfficeUser, body: ManualQuotationCreate) -> tuple[Quotation, float | None]:
+    """The manual quotation as it would be saved, without saving it, and the percentage its markup is (if it is one). With no
+    markup given it starts at the one last used for this product in the caller's scope."""
+    markup_minor, percent = body.markup_minor, body.markup_percent
+    if markup_minor is None and percent is None:
+        usual = await run_in_threadpool(store.latest_manual_request, agency_id_of(viewer), body.product) or {}
+        markup_minor, percent = usual.get("markup_minor"), usual.get("markup_percent")
+    return await run_in_threadpool(_draft, viewer, body, _manual_fields(body, markup_minor, percent)), percent
+
+
+async def create_manual(viewer: BackOfficeUser, body: ManualQuotationCreate) -> Quotation:
+    fields = _manual_fields(body, body.markup_minor, body.markup_percent)
+    total = fields["fare_minor"] + fields["markup_minor"]
+    if body.expected_total_minor is not None and body.expected_total_minor != total:
+        raise QuotationError(409, "The total changed since the preview. Check the new price, then save it again.", "price_changed")
+    return await run_in_threadpool(
+        store.insert, agency_id=agency_id_of(viewer), user_id=viewer.user_id, currency="PKR", valid_until=_valid_until(body.valid_until),
+        source="manual", product=body.product, **fields)
+
+
+def _typed(quotation: Quotation) -> ManualQuotationCreate:
+    """What was typed, read back from what is stored, to edit it."""
+    flights = [{"direction": f.get("direction", "outbound"), "origin": f["origin"], "destination": f["destination"], "airline": f["airline_name"],
+                "flight_number": f["flight_number"], "date": f["departure_local"][:10], "departure_time": f["departure_local"][11:16],
+                "arrival_time": f["arrival_local"][11:16], "stops": f.get("stops", 0), "via": f.get("stop_cities", []),
+                "baggage": f.get("baggage"), "meal": f.get("meal"), "fare_name": f.get("fare_name")} for f in quotation.itinerary]
+    trip_type = None
+    if quotation.product == "flight":
+        trip_type = ("multicity" if any(f.get("leg") for f in quotation.itinerary)
+                     else "roundtrip" if any(f.get("direction") == "return" for f in quotation.itinerary) else "oneway")
+    return ManualQuotationCreate(
+        product=quotation.product, trip_type=trip_type, customer_name=quotation.customer_name, flights=flights, umrah=quotation.package,
+        prices=[{key: line[key] for key in ("kind", "count", "cost_minor")} for line in quotation.price_lines],
+        markup_minor=quotation.search_request.get("markup_minor"), markup_percent=quotation.search_request.get("markup_percent"),
+        refund_note=quotation.refund_note, notes=quotation.notes, valid_until=quotation.valid_until)
+
+
+def _manual_revision(quotation: Quotation, body: QuotationRevise) -> dict:
+    """The stored fields a revision of a manual quotation changes (beyond the customer name and valid-until time)."""
+    typed = body.manual
+    if typed is None:
+        if body.markup_minor is None:
+            return {}
+        typed, markup = _typed(quotation), body.markup_minor
+        fields = _manual_fields(typed, markup, None)
+        return {key: fields[key] for key in ("search_request", "price_lines", "fare_minor", "markup_minor")}
+    if typed.product != quotation.product:
+        raise QuotationError(422, "A quotation can't change from Umrah to flight. Make a new quotation.", "product_changed")
+    return _manual_fields(typed, typed.markup_minor, typed.markup_percent)
+
+
+def price_lines_view(quotation: Quotation) -> list[ManualPriceLine] | None:
+    """The selling prices: never the cost."""
+    if not quotation.price_lines:
+        return None
+    return [ManualPriceLine(kind=line["kind"], label=line["label"], count=line["count"],
+                            price=FlightMoney(amount_minor=line["price_minor"], currency=quotation.currency)) for line in quotation.price_lines]
+
+
+def _long_day(value: str) -> str:
+    day = date.fromisoformat(value)
+    return f"{day:%a}, {day.day} {day:%b %Y}"
+
+
+def package_lines(quotation: Quotation) -> list[str]:
+    """Package name, departure city and travel dates."""
+    package = quotation.package
+    return [package["name"], f"Departure from {package['departure_city']}",
+            f"{_long_day(package['departure_date'])} to {_long_day(package['return_date'])}"]
+
+
+def hotel_lines(quotation: Quotation) -> list[list[str]]:
+    """One block per city: hotel, nights and distance, meals."""
+    blocks = []
+    for key, city, place in (("makkah", "Makkah", "the Haram"), ("madinah", "Madinah", "Masjid an-Nabawi")):
+        hotel = quotation.package[key]
+        nights = hotel["nights"]
+        blocks.append([f"{city}: {hotel['name']}", f"{nights} night{'' if nights == 1 else 's'} · {hotel['distance_m']:,} m to {place}",
+                       f"Meals: {hotel['meals']}"])
+    return blocks
+
+
+def inclusion_lines(quotation: Quotation) -> list[str]:
+    """The ticks, the transport note, and "Ticket not included" when no flight is listed and the ticket is not ticked."""
+    package = quotation.package
+    ticks = " · ".join(f"✓ {name.capitalize()}" for name in ("visa", "transport", "ziyarat", "ticket") if package["inclusions"].get(name))
+    missing = "Ticket not included" if not quotation.itinerary and not package["inclusions"].get("ticket") else None
+    return [line for line in (ticks, package.get("transport_note"), missing) if line]
+
+
+def manual_price_text(quotation: Quotation) -> list[str]:
+    return [f"{line['label']}: {itinerary_pdf.money(line['price_minor'], quotation.currency)}"
+            + (f" × {line['count']}" if line["count"] else "") for line in quotation.price_lines]
+
+
+def total_line(quotation: Quotation) -> str:
+    return f"Total: {itinerary_pdf.money(quotation.total_minor, quotation.currency)}"
+
+
+def manual_footer(quotation: Quotation) -> list[str]:
+    return [line for line in (quotation.refund_note, quotation.notes, f"Valid until {itinerary_pdf.pkt(quotation.valid_until)}") if line]
+
+
+def customer_line(quotation: Quotation) -> str:
+    day = quotation.created_at.astimezone(itinerary_pdf.PKT)
+    who = f"Quotation for {quotation.customer_name}" if quotation.customer_name else "Quotation"
+    return f"{who} · {day.day} {day:%b %Y}"
+
+
+def _manual_text(quotation: Quotation) -> str:
+    """The WhatsApp text of a manual quotation: the lines of its image."""
+    lines = [f"{'Umrah' if quotation.product == 'umrah' else 'Fare'} quotation from {quoted_by(quotation)}", customer_line(quotation)]
+    if quotation.package:
+        lines += ["", *package_lines(quotation)]
+    for flight in quotation.itinerary:
+        lines += ["", *(text for _, text in flight_lines(flight, False))]
+    if quotation.package:
+        for block in hotel_lines(quotation):
+            lines += ["", *block]
+        lines += ["", *inclusion_lines(quotation)]
+    lines += ["", "Price per person", *manual_price_text(quotation), total_line(quotation), "", *manual_footer(quotation), "", quoted_by(quotation)]
+    return "\n".join(lines)
+
+
 def _match(view: FlightSearchView, flights: list[dict]) -> list[str] | None:
     """The fare ids, in the order reprice takes them, of the same flights and fares in a fresh search; None when gone."""
     def same(flight, stored) -> bool:
@@ -259,6 +448,8 @@ def _match(view: FlightSearchView, flights: list[dict]) -> list[str] | None:
 
 async def revalidate(quotation: Quotation, viewer: BackOfficeUser) -> Revalidation:
     """Search the same trip again, find the same flights and fare, and reprice them for the caller. Nothing is changed."""
+    if is_manual(quotation):
+        raise QuotationError(422, "A manual quotation has no supplier fare to check.", "manual_quote")
     if is_group(quotation):
         raise QuotationError(422, "A group quotation can't be turned into a booking here yet.", "group_quote_booking_not_supported")
     request = FlightSearchRequest.model_validate(quotation.search_request)
@@ -298,6 +489,9 @@ async def accept(quotation: Quotation, viewer: BackOfficeUser, accept_price_chan
     """The customer said yes: revalidate. Nothing is saved here: a failed hold must not leave an Accepted quotation. The caller
     holds with the returned search_id and fare_ids, then records the booking (link_booking)."""
     _need_open(quotation)
+    if is_manual(quotation):  # nothing is searched, held, booked or charged
+        saved = await run_in_threadpool(store.accept, quotation.id)
+        return QuotationAccepted(quotation=view(saved, viewer))
     if is_group(quotation):
         raise QuotationError(422, "A group quotation can't be turned into a booking here yet. Book the group fare from Group Ticketing.",
                              "group_quote_booking_not_supported")
@@ -341,6 +535,8 @@ def _booking_mismatch(quotation: Quotation, booking: dict) -> str | None:
 async def link_booking(quotation: Quotation, viewer: BackOfficeUser, reference: str) -> Quotation:
     """Record the booking made from this quotation: it becomes Accepted and keeps the booking. Refused when the booking is not
     the caller's (same scope as the quotation), is not these flights, or already belongs to a quotation."""
+    if is_manual(quotation):
+        raise QuotationError(422, "A manual quotation can't be linked to a booking.", "manual_quote")
     if quotation.booking_id:
         raise QuotationError(409, f"This quotation already became booking {quotation.booking_reference}.", "already_converted",
                              booking_id=quotation.booking_reference)
@@ -373,6 +569,17 @@ async def revise(quotation: Quotation, viewer: BackOfficeUser, body: QuotationRe
         fields["valid_until"] = _valid_until(body.valid_until)
     elif quotation.status() == "expired":
         raise QuotationError(422, "This quotation has expired: choose a new valid-until time.", "invalid_valid_until")
+    if is_manual(quotation):
+        if body.refresh_price:
+            raise QuotationError(422, "A manual quotation has no supplier fare to check.", "manual_quote")
+        if body.manual is not None and body.manual.valid_until is not None and body.valid_until is None:
+            if body.manual.valid_until != quotation.valid_until:  # sent back unchanged: keep it, even when it has passed
+                fields["valid_until"] = _valid_until(body.manual.valid_until)
+        changed = _manual_revision(quotation, body)
+        fare_minor = changed.pop("fare_minor", None)
+        return await run_in_threadpool(store.revise, quotation.id, fields={**changed, **fields}, fare_minor=fare_minor)
+    if body.manual is not None:
+        raise QuotationError(422, "Only a manual quotation can be edited this way.", "not_manual")
     fare_minor = None
     if body.refresh_price and is_group(quotation):
         request = quotation.search_request
@@ -391,10 +598,28 @@ async def send(quotation: Quotation) -> Quotation:
 # ---------- views ----------
 
 def _trip(quotation: Quotation) -> tuple[Trip, Travelers]:
+    if is_manual(quotation):
+        return _manual_trip(quotation)
     request = quotation.search_request
     return (Trip(origin=request["origin"], destination=request["destination"], departure_date=request["departure_date"],
                  return_date=request.get("return_date"), multi_city=bool(request.get("legs")), cabin=request.get("cabin", "economy")),
             Travelers(adults=request.get("adults", 1), children=request.get("children", 0), infants=request.get("infants", 0)))
+
+
+def _manual_trip(quotation: Quotation) -> tuple[Trip, Travelers]:
+    """No cabin is typed (""). An Umrah quotation's trip is its departure city and travel dates."""
+    counts = {line["kind"]: line["count"] for line in quotation.price_lines}
+    travelers = Travelers(adults=counts.get("adult", 0) + sum(counts.get(kind, 0) for kind in ROOM_KINDS),
+                          children=counts.get("child", 0), infants=counts.get("infant", 0))
+    if quotation.package:
+        package = quotation.package
+        return (Trip(origin=package["departure_city"], destination="Umrah", departure_date=package["departure_date"],
+                     return_date=package["return_date"], cabin=""), travelers)
+    flights = quotation.itinerary
+    outbound = [flight for flight in flights if flight.get("direction") != "return"]
+    back = next((flight for flight in flights if flight.get("direction") == "return"), None)
+    return (Trip(origin=outbound[0]["origin"], destination=outbound[-1]["destination"], departure_date=outbound[0]["departure_local"][:10],
+                 return_date=back["departure_local"][:10] if back else None, multi_city=any(f.get("leg") for f in flights), cabin=""), travelers)
 
 
 def quoted_by(quotation: Quotation) -> str:
@@ -406,7 +631,10 @@ def view(quotation: Quotation, viewer: BackOfficeUser) -> QuotationView:
     money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
     at = now()
     return QuotationView(
-        id=quotation.id, product="group" if is_group(quotation) else "flight", status=quotation.status(at), expiring=quotation.expiring(at), customer_name=quotation.customer_name,
+        id=quotation.id, product=product_of(quotation), source="manual" if is_manual(quotation) else "group" if is_group(quotation) else "search",
+        price_lines=price_lines_view(quotation), package=UmrahPackage(**quotation.package) if quotation.package else None,
+        refund_note=quotation.refund_note, notes=quotation.notes,
+        manual=_typed(quotation) if is_manual(quotation) and can_change(quotation, viewer) else None, status=quotation.status(at), expiring=quotation.expiring(at), customer_name=quotation.customer_name,
         quoted_by=quoted_by(quotation), trip=trip, travelers=travelers, flights=[QuoteFlight(**flight) for flight in quotation.itinerary],
         fare=money(quotation.fare_minor), markup=money(quotation.markup_minor), total=money(quotation.total_minor),
         valid_until=quotation.valid_until, sent_at=quotation.sent_at, accepted_at=quotation.accepted_at, revision=quotation.revision,
@@ -418,7 +646,9 @@ def public_view(quotation: Quotation) -> PublicQuotationView:
     trip, travelers = _trip(quotation)
     at = now()
     return PublicQuotationView(
-        product="group" if is_group(quotation) else "flight", logo_url=logo_url(quotation) if quotation.has_logo else None,
+        product=product_of(quotation), price_lines=price_lines_view(quotation),
+        package=UmrahPackage(**quotation.package) if quotation.package else None, refund_note=quotation.refund_note, notes=quotation.notes,
+        logo_url=logo_url(quotation) if quotation.has_logo else None,
         quoted_by=quoted_by(quotation), customer_name=quotation.customer_name, trip=trip, travelers=travelers,
         agency_contact=QuotationAgencyContact(phone=quotation.contact_phone or None, email=quotation.contact_email or None,
                                               website=quotation.website or None) if quotation.agency_id else None,
@@ -541,6 +771,8 @@ def price_line(quotation: Quotation) -> str:
 
 def image_text(quotation: Quotation) -> str:
     """The WhatsApp message sent with the image: the image's details, no link, ending with the sender's name."""
+    if is_manual(quotation):
+        return _manual_text(quotation)
     group = is_group(quotation)
     lines = [f"Fare quotation from {quoted_by(quotation)}"]
     if quotation.customer_name:
