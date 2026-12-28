@@ -38,6 +38,7 @@ class Extras:
     shortfall_minor: int = 0
     billable_minor: int | None = None
     servicing: list[int] = field(default_factory=list)
+    recharged_minor: int = 0
 
 
 def load_extras(references: Iterable[str]) -> dict[str, Extras]:
@@ -51,6 +52,13 @@ def load_extras(references: Iterable[str]) -> dict[str, Extras]:
                 "SELECT b.reference, s.amount_minor, s.source FROM supplier_charges s JOIN bookings b ON b.id = s.booking_id WHERE b.reference = ANY(:r)"),
                 {"r": refs}).all():
             (out[ref].servicing if source in SERVICING_SOURCES else out[ref].charges).append(amount)
+        from app.db import servicing
+
+        if servicing.available(connection):
+            for ref, passed in connection.execute(text(
+                    "SELECT b.reference, SUM(s.passed_on_minor)::bigint FROM servicing_charges s JOIN bookings b ON b.id = s.booking_id"
+                    " WHERE b.reference = ANY(:r) GROUP BY b.reference"), {"r": refs}).all():
+                out[ref].recharged_minor = passed
         for ref, amount in connection.execute(text(
                 "SELECT b.reference, f.amount_minor FROM payment_fees f JOIN booking_payments p ON p.id = f.payment_id"
                 " JOIN bookings b ON b.id = p.booking_id WHERE b.reference = ANY(:r)"), {"r": refs}).all():
@@ -85,13 +93,29 @@ def profit_for(row: BookingRow, extras: Extras) -> Profit:
         cost_known=row.cost_known and not (row.import_source is not None and row.supplier_cost_minor == row.total_minor),
         fees_charged_minor=extras.card_fees, supplier_charges_minor=extras.charges, payment_fees_minor=extras.fees,
         refunds_paid_minor=extras.refunds_paid, card_payments_without_fee=extras.card_payments_without_fee, shortfall_minor=extras.shortfall_minor,
-        billable_minor=extras.billable_minor, servicing_minor=extras.servicing))
+        billable_minor=extras.billable_minor, servicing_minor=extras.servicing, recharged_minor=extras.recharged_minor))
+
+
+def _entry_extras(numbers: list[str]) -> dict[str, Extras]:
+    """Ticket Sale Entries ("TSE-12"): their reissue, void and penalty charges (travelian#495)."""
+    from app.db import servicing
+
+    if not numbers:
+        return {}
+    with agencies.application_engine().begin() as connection:
+        ids = dict(connection.execute(text("SELECT id, 'TSE-' || number FROM ticket_sale_entries WHERE 'TSE-' || number = ANY(:n)"),
+                                      {"n": numbers}).all())
+        charges = servicing.for_entries(connection, list(ids))
+    return {ids[sale_id]: Extras(servicing=[c.amount_minor for c in found], recharged_minor=sum(c.passed_on_minor for c in found))
+            for sale_id, found in charges.items()}
 
 
 def profits(rows: Iterable[BookingRow]) -> dict[str, Profit]:
-    """A Ticket Sale Entry (issue 320) has no payments, charges or refunds of its own: its profit is sale - cost."""
+    """A Ticket Sale Entry (issue 320) has no payments or refunds of its own: its profit is sale - cost, less its own reissue,
+    void and penalty charges that nobody else pays."""
     rows = list(rows)
     extras = load_extras(row.booking_id for row in rows if not row.is_ticket_sale)
+    extras.update(_entry_extras([row.booking_id for row in rows if row.is_ticket_sale]))
     return {row.booking_id: profit_for(row, extras.get(row.booking_id) or Extras()) for row in rows}
 
 
