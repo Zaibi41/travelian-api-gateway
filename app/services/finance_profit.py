@@ -5,6 +5,7 @@
 - Supplier's actual charge: the supplier_charges recorded for the booking (at issue, or by Finance). Before any is
   recorded, the booking's stored supplier cost, labelled "quoted". When neither is known (old bookings whose cost was
   filled in as the selling price, migration 0021 / 0028 cost_known = false) the profit is None: "Profit: not known".
+- Reissue, void and penalty charges (travelian#495) are added on top of that, whichever basis it has.
 - Payment fees: payment_fees rows. A card (PayFast) payment without a recorded fee is listed in `missing`, so the
   page says "Not recorded" instead of treating it as 0.
 - Refunds: only refunds marked paid. A card fee charged to the customer is not refunded (travelian#74).
@@ -30,6 +31,8 @@ class ProfitInputs:
     shortfall_minor: int = 0
     #: Issue #202: the supplier billable amount (Supplier payment tab), the one figure for what the supplier charges.
     billable_minor: int | None = None
+    #: travelian#495: the airline's reissue, void and penalty charges.
+    servicing_minor: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,8 @@ class Profit:
     missing: tuple[str, ...] = ()
     #: D57: accepted as not received; the profit counts only what was received.
     shortfall_minor: int = 0
+    #: travelian#495: the reissue, void and penalty charges, already included in supplier_charge_minor.
+    servicing_minor: int = 0
 
 
 def calculate(inputs: ProfitInputs) -> Profit:
@@ -60,8 +65,11 @@ def calculate(inputs: ProfitInputs) -> Profit:
         supplier, basis = inputs.stored_cost_minor, "quoted"
     else:
         supplier, basis = None, "not_known"
+    servicing = sum(inputs.servicing_minor)
+    if supplier is not None:
+        supplier += servicing
     fees = sum(inputs.payment_fees_minor)
     refunds = sum(inputs.refunds_paid_minor)
     profit = None if supplier is None else inputs.selling_minor - inputs.shortfall_minor + inputs.fees_charged_minor - supplier - fees - refunds
     missing = ("payment_fees",) if inputs.card_payments_without_fee else ()
-    return Profit(inputs.selling_minor, inputs.fees_charged_minor, supplier, basis, fees, refunds, profit, missing, inputs.shortfall_minor)
+    return Profit(inputs.selling_minor, inputs.fees_charged_minor, supplier, basis, fees, refunds, profit, missing, inputs.shortfall_minor, servicing)

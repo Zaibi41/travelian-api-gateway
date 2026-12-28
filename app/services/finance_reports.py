@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from app.db import agencies
+from app.db.finance import SERVICING_SOURCES
 from app.db.bookings import BookingRow
 from app.services.finance_profit import Profit, ProfitInputs, calculate
 
@@ -36,6 +37,7 @@ class Extras:
     paid_minor: int = 0
     shortfall_minor: int = 0
     billable_minor: int | None = None
+    servicing: list[int] = field(default_factory=list)
 
 
 def load_extras(references: Iterable[str]) -> dict[str, Extras]:
@@ -45,10 +47,10 @@ def load_extras(references: Iterable[str]) -> dict[str, Extras]:
     if not refs:
         return out
     with agencies.application_engine().begin() as connection:
-        for ref, amount in connection.execute(text(
-                "SELECT b.reference, s.amount_minor FROM supplier_charges s JOIN bookings b ON b.id = s.booking_id WHERE b.reference = ANY(:r)"),
+        for ref, amount, source in connection.execute(text(
+                "SELECT b.reference, s.amount_minor, s.source FROM supplier_charges s JOIN bookings b ON b.id = s.booking_id WHERE b.reference = ANY(:r)"),
                 {"r": refs}).all():
-            out[ref].charges.append(amount)
+            (out[ref].servicing if source in SERVICING_SOURCES else out[ref].charges).append(amount)
         for ref, amount in connection.execute(text(
                 "SELECT b.reference, f.amount_minor FROM payment_fees f JOIN booking_payments p ON p.id = f.payment_id"
                 " JOIN bookings b ON b.id = p.booking_id WHERE b.reference = ANY(:r)"), {"r": refs}).all():
@@ -83,7 +85,7 @@ def profit_for(row: BookingRow, extras: Extras) -> Profit:
         cost_known=row.cost_known and not (row.import_source is not None and row.supplier_cost_minor == row.total_minor),
         fees_charged_minor=extras.card_fees, supplier_charges_minor=extras.charges, payment_fees_minor=extras.fees,
         refunds_paid_minor=extras.refunds_paid, card_payments_without_fee=extras.card_payments_without_fee, shortfall_minor=extras.shortfall_minor,
-        billable_minor=extras.billable_minor))
+        billable_minor=extras.billable_minor, servicing_minor=extras.servicing))
 
 
 def profits(rows: Iterable[BookingRow]) -> dict[str, Profit]:

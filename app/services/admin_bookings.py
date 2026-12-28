@@ -95,6 +95,7 @@ def _add_profit(fare, booking) -> None:
     fare.profit = ProfitView(
         selling=_money(profit.selling_minor, currency), fees_charged=_money(profit.fees_charged_minor, currency),
         supplier_charge=None if profit.supplier_charge_minor is None else _money(profit.supplier_charge_minor, currency),
+        servicing=_money(profit.servicing_minor, currency) if profit.servicing_minor else None,
         supplier_charge_basis=profit.supplier_charge_basis, payment_fees=_money(profit.payment_fees_minor, currency),
         refunds=_money(profit.refunds_minor, currency), profit=None if profit.profit_minor is None else _money(profit.profit_minor, currency),
         shortfall=_money(profit.shortfall_minor, currency) if profit.shortfall_minor else None, missing=list(profit.missing))

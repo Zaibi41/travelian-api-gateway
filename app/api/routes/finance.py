@@ -106,7 +106,8 @@ def profit_inputs(data: store.BookingFinance) -> ProfitInputs:
     return ProfitInputs(
         selling_minor=data.booking.total_minor, stored_cost_minor=data.booking.supplier_cost_minor, cost_known=data.booking.cost_known,
         fees_charged_minor=sum(p.get("card_fee_minor") or 0 for p in data.payments),
-        supplier_charges_minor=[c.amount_minor for c in data.charges], payment_fees_minor=[f.amount_minor for f in data.fees],
+        supplier_charges_minor=[c.amount_minor for c in data.charges if c.source not in store.SERVICING_SOURCES],
+        servicing_minor=[c.amount_minor for c in data.charges if c.source in store.SERVICING_SOURCES], payment_fees_minor=[f.amount_minor for f in data.fees],
         refunds_paid_minor=[r.amount_minor for r in data.refunds if r.status == "paid"],
         card_payments_without_fee=sum(1 for p in data.payments if p["method"] == "payfast" and p["id"] not in fees_by_payment),
         **_finance_ops_inputs(data.booking.id),
@@ -135,6 +136,7 @@ def profit_view(data: store.BookingFinance) -> ProfitView:
     p = calculate(profit_inputs(data))
     return ProfitView(selling=money(p.selling_minor, currency), fees_charged=money(p.fees_charged_minor, currency),
                       supplier_charge=None if p.supplier_charge_minor is None else money(p.supplier_charge_minor, currency),
+                      servicing=money(p.servicing_minor, currency) if p.servicing_minor else None,
                       supplier_charge_basis=p.supplier_charge_basis, payment_fees=money(p.payment_fees_minor, currency),
                       refunds=money(p.refunds_minor, currency), profit=None if p.profit_minor is None else money(p.profit_minor, currency),
                       shortfall=money(p.shortfall_minor, currency) if p.shortfall_minor else None, missing=list(p.missing))
@@ -184,7 +186,7 @@ async def add_supplier_charge(reference: str, body: AddSupplierChargeRequest,
     try:
         await run_in_threadpool(lambda: store.add_supplier_charge(reference, actor(viewer), amount_minor=body.amount_minor, reason=body.reason,
                                                                   traveler_position=body.traveler_position,
-                                                                  supplier_reference=body.supplier_reference))
+                                                                  supplier_reference=body.supplier_reference, charge_type=body.charge_type))
     except store.FinanceRefused as error:
         raise refused(error) from None
     return await _booking_view(reference, viewer)

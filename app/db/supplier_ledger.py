@@ -426,6 +426,8 @@ def _describe(r) -> tuple[str, dict[str, Any]]:
             how = "Supplier payment settlement"
         elif source == "issuance":
             how = "issued automatically" if by is None else "issued by staff"
+        elif source in ("reissue", "void", "penalty"):
+            how = f"{source} charge"
         elif source == "supplier_report":
             how = "charge from the supplier's report"
         else:

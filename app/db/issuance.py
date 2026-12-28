@@ -100,7 +100,8 @@ def cost_known(reference: str) -> bool:
         return bool(connection.scalar(text(
             "SELECT 1 FROM bookings b WHERE b.reference = :r AND ((b.cost_known AND b.supplier_cost_minor IS NOT NULL"
             " AND NOT (b.import_source IS NOT NULL AND b.supplier_cost_minor = b.total_minor))"
-            f" OR EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id){billable})"), {"r": reference}))
+            f" OR EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id AND s.source NOT IN {finance.SERVICING_SQL}){billable})"),
+            {"r": reference}))
 
 
 def load(reference: str) -> Target:

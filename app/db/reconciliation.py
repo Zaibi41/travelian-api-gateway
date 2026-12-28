@@ -222,8 +222,9 @@ def check_supplier_charges(actor: finance.Actor) -> int:
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(
             "SELECT b.id, b.reference, b.supplier_cost_minor, b.cost_known, b.provider_id,"
-            " (SELECT COALESCE(SUM(s.amount_minor), 0) FROM supplier_charges s WHERE s.booking_id = b.id)::bigint AS charged,"
-            " EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id) AS has_charge"
+            " (SELECT COALESCE(SUM(s.amount_minor), 0) FROM supplier_charges s WHERE s.booking_id = b.id"
+            f"   AND s.source NOT IN {finance.SERVICING_SQL})::bigint AS charged,"  # the ticket itself against its cost
+            f" EXISTS (SELECT 1 FROM supplier_charges s WHERE s.booking_id = b.id AND s.source NOT IN {finance.SERVICING_SQL}) AS has_charge"
             f" FROM bookings b WHERE b.booking_status = 'ticket_issued' AND b.import_source IS NULL AND {not_test_sql()}")).mappings().all()
         for row in rows:
             if not row["has_charge"]:
