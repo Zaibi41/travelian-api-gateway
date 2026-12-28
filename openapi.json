@@ -129,6 +129,32 @@
           "business_total": {
             "$ref": "#/components/schemas/BookingMoney"
           },
+          "cash": {
+            "description": "Travelian's cash, apart from the bank accounts.",
+            "items": {
+              "$ref": "#/components/schemas/AccountView"
+            },
+            "title": "Cash",
+            "type": "array"
+          },
+          "cash_receipts": {
+            "description": "Received in cash on Ticket Sale Entries, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/CashReceiptView"
+            },
+            "title": "Cash Receipts",
+            "type": "array"
+          },
+          "cash_total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "personal": {
             "items": {
               "$ref": "#/components/schemas/AccountView"
@@ -7138,7 +7164,16 @@
       "BooksAccountChoice": {
         "properties": {
           "id": {
+            "description": "\"cash\": the agency has no cash account switched on; money received on a sale may still go to Cash.",
             "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "cash",
+              "bank"
+            ],
+            "title": "Kind",
             "type": "string"
           },
           "name": {
@@ -7148,7 +7183,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "kind"
         ],
         "title": "BooksAccountChoice",
         "type": "object"
@@ -7167,6 +7203,41 @@
           "items"
         ],
         "title": "BooksAccountList",
+        "type": "object"
+      },
+      "BooksCashReceipt": {
+        "properties": {
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "entry_date": {
+            "format": "date",
+            "title": "Entry Date",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "entry_date",
+          "amount_minor",
+          "account_name"
+        ],
+        "title": "BooksCashReceipt",
         "type": "object"
       },
       "BooksDue": {
@@ -7193,6 +7264,13 @@
               }
             ],
             "title": "Booking Reference"
+          },
+          "cash_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/BooksCashReceipt"
+            },
+            "title": "Cash Receipts",
+            "type": "array"
           },
           "cost_minor": {
             "anyOf": [
@@ -7751,6 +7829,19 @@
             ],
             "title": "Booking Reference"
           },
+          "cash_note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept only when the money went into a cash account.",
+            "title": "Cash Note"
+          },
           "cost_minor": {
             "anyOf": [
               {
@@ -8146,6 +8237,13 @@
               }
             ],
             "title": "Booking Reference"
+          },
+          "cash_receipts": {
+            "items": {
+              "$ref": "#/components/schemas/BooksCashReceipt"
+            },
+            "title": "Cash Receipts",
+            "type": "array"
           },
           "cost_minor": {
             "anyOf": [
@@ -8793,6 +8891,45 @@
         "title": "CardFeeView",
         "type": "object"
       },
+      "CashReceiptView": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/BookingMoney"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "customer": {
+            "title": "Customer",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "at",
+          "customer",
+          "amount"
+        ],
+        "title": "CashReceiptView",
+        "type": "object"
+      },
       "ChargePayerView": {
         "description": "travelian#495: who pays a reissue, void or penalty charge on this ticket, in the words the screen shows before saving.",
         "properties": {
@@ -9108,6 +9245,19 @@
             ],
             "description": "Booked on (required). Without a time zone: Pakistan time. Not in the future.",
             "title": "Booked At"
+          },
+          "cash_note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Paid in cash: a short note, for example who gave it. Ignored otherwise.",
+            "title": "Cash Note"
           },
           "channel": {
             "enum": [
@@ -26669,6 +26819,17 @@
             "title": "Can Void",
             "type": "boolean"
           },
+          "cash_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Note"
+          },
           "channel": {
             "enum": [
               "direct",
@@ -27149,6 +27310,17 @@
             "title": "Accounts",
             "type": "array"
           },
+          "cash_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Option"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Travelian's cash: a choice for Customer paid into only."
+          },
           "is_finance": {
             "title": "Is Finance",
             "type": "boolean"
@@ -27288,6 +27460,19 @@
             ],
             "description": "Booked on (required). Without a time zone: Pakistan time. Not in the future.",
             "title": "Booked At"
+          },
+          "cash_note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Paid in cash: a short note, for example who gave it. Ignored otherwise.",
+            "title": "Cash Note"
           },
           "channel": {
             "enum": [
@@ -27657,6 +27842,17 @@
             ],
             "description": "Booked on. submitted_at is the system's own Entry created time.",
             "title": "Booked At"
+          },
+          "cash_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Note"
           },
           "channel": {
             "enum": [
@@ -40890,7 +41086,7 @@
     },
     "/v1/admin/finance/accounts": {
       "get": {
-        "description": "Business and personal accounts (D54: personal accounts are never in the company totals).",
+        "description": "Business and personal bank accounts (D54: personal accounts are never in the company totals), and cash apart from them.",
         "operationId": "accounts_v1_admin_finance_accounts_get",
         "responses": {
           "200": {
@@ -56059,7 +56255,7 @@
     },
     "/v1/agency/books/options": {
       "get": {
-        "description": "Account names (no balances) and expense categories, for the forms on any of the four screens.",
+        "description": "Account names (no balances) and expense categories, for the forms on any of the four screens. Cash is always among\nthe accounts (travelian#546); the \"cash\" choice is only for money received on a ticket sale.",
         "operationId": "options_v1_agency_books_options_get",
         "responses": {
           "200": {

@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.field_visibility import (FINANCE, FULL_ACCESS_ROLES, RECORD_PAYMENTS, BackOfficeUser, require_back_office, require_finance,
                                        require_finance_accounts, require_super_admin)
-from app.db import agency_deposits as deposit_store, agency_wallets as wallets, expenses as expense_store, finance as store, finance_ops as ops, servicing, supplier_ledger as ledger
+from app.db import agency_deposits as deposit_store, agency_wallets as wallets, expenses as expense_store, finance as store, finance_ops as ops, payment_accounts, servicing, supplier_ledger as ledger
 from app.schemas.booking_common import BookingMoney
 from app.schemas.finance import ChargePayerView
 from app.services import expense_receipt, ticket_pdf
@@ -284,6 +284,7 @@ class SaleRequest(BaseModel):
     ticketing_deadline: datetime | None = Field(None, description="Required when ticket_status is on_hold (ignored otherwise). Staff are "
                                                                   "alerted 2 hours before it. Without a time zone: Pakistan time.")
     supplier_booking_ref: str | None = Field(None, max_length=40, description="The supplier's own booking reference, e.g. SPA-ZCP.")
+    cash_note: str | None = Field(None, max_length=200, description="Paid in cash: a short note, for example who gave it. Ignored otherwise.")
 
     def to_input(self) -> ops.SaleInput:
         values = self.model_dump(exclude={"passengers", "amounts"})
@@ -374,6 +375,7 @@ class SaleView(BaseModel):
     issued_at: datetime | None = Field(None, description="Issued on (Issued tickets).")
     ticketing_deadline: datetime | None = Field(None, description="On-hold tickets: the ticketing deadline.")
     supplier_booking_ref: str | None = None
+    cash_note: str | None = None
 
 
 def _sale_view(s: ops.Sale) -> SaleView:
@@ -389,7 +391,7 @@ def _sale_view(s: ops.Sale) -> SaleView:
                     supplier_paid_account=s.supplier_paid_account, supplier_paid_reference=s.supplier_paid_reference, supplier_paid_at=s.supplier_paid_at,
                     airline=s.airline, flight_number=s.flight_number, departure_at=s.departure_at, final_pnr=s.final_pnr,
                     has_ticket_pdf=s.has_ticket_pdf, booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline,
-                    supplier_booking_ref=s.supplier_booking_ref, amounts="total" if ops.is_split_total(s.passengers) else "per_passenger",
+                    supplier_booking_ref=s.supplier_booking_ref, cash_note=s.cash_note, amounts="total" if ops.is_split_total(s.passengers) else "per_passenger",
                     passengers=[PassengerView(position=i, name=p.name, ticket_number=p.ticket_number, cost=money(p.cost_minor),  # type: ignore[arg-type]
                                               sale=money(p.sale_minor)) for i, p in enumerate(s.passengers, start=1)])  # type: ignore[arg-type]
 
@@ -514,6 +516,7 @@ class SaleDetail(BaseModel):
     due: BookingMoney
     profit: BookingMoney | None = None
     payment_account: str | None = None
+    cash_note: str | None = None
     notes: str | None = None
     rejected_reason: str | None = None
     correction_reason: str | None = None
@@ -550,7 +553,7 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
         supplier_type=s.supplier_type if names else None,  # type: ignore[arg-type]
         cost=money(s.cost_minor) if margin else None, sale=money(s.sale_minor), received=money(s.received_minor),  # type: ignore[arg-type]
         due=money(s.due_minor), profit=money(s.profit_minor) if margin else None, payment_account=s.payment_account,  # type: ignore[arg-type]
-        notes=s.notes, rejected_reason=s.rejected_reason, correction_reason=s.correction_reason,
+        cash_note=s.cash_note, notes=s.notes, rejected_reason=s.rejected_reason, correction_reason=s.correction_reason,
         corrects_number=s.corrects_number, corrected_by_number=s.corrected_by_number,
         history=[SaleEvent(at=e["at"], number=e["number"], label=HISTORY_LABELS.get(e["action"]) or e["action"].replace("_", " ").capitalize(),
                            by_name=e["actor_name"], by_role=e["actor_role"], reason=e["reason"]) for e in events
@@ -681,6 +684,7 @@ class Option(BaseModel):
 class SaleOptions(BaseModel):
     suppliers: list[Option]
     accounts: list[Option]
+    cash_account: Option | None = Field(None, description="Travelian's cash: a choice for Customer paid into only.")
     partners: list[Option] = Field(description="B2B partner agencies.")
     is_finance: bool
 
@@ -694,9 +698,11 @@ async def sale_options(viewer: Annotated[BackOfficeUser, Depends(require_back_of
             suppliers = [Option(id=s.id, name=s.name, detail=SECTION_LABEL.get(s.section, s.section), source_type=ops.SOURCE_TYPES[s.section])  # type: ignore[arg-type]
                          for s in ledger.suppliers(connection) if s.section in ops.SOURCE_TYPES]
             accounts = [Option(id=r[0], name=r[1], detail=r[2]) for r in connection.execute(text(
-                "SELECT id, label, ownership FROM payment_accounts WHERE active ORDER BY ownership, label")).all()]
+                "SELECT id, label, ownership FROM payment_accounts WHERE active AND method <> 'cash' ORDER BY ownership, label")).all()]
             partners = [Option(id=r[0], name=r[1]) for r in connection.execute(text("SELECT id, name FROM agencies ORDER BY name LIMIT 500")).all()]
-        return SaleOptions(suppliers=suppliers, accounts=accounts, partners=partners, is_finance=_is_finance(viewer))
+            cash_id, cash_label = payment_accounts.cash_account(connection, viewer.user_id)
+        return SaleOptions(suppliers=suppliers, accounts=accounts, cash_account=Option(id=cash_id, name=cash_label), partners=partners,
+                           is_finance=_is_finance(viewer))
     return await run_in_threadpool(read)
 
 
@@ -1139,11 +1145,22 @@ class AccountView(BaseModel):
     current_balance: BookingMoney
 
 
+class CashReceiptView(BaseModel):
+    number: int
+    at: datetime
+    customer: str
+    amount: BookingMoney
+    note: str | None = None
+
+
 class AccountList(BaseModel):
     business: list[AccountView]
     personal: list[AccountView]
     business_total: BookingMoney
     personal_total: BookingMoney
+    cash: list[AccountView] = Field(default_factory=list, description="Travelian's cash, apart from the bank accounts.")
+    cash_total: BookingMoney | None = None
+    cash_receipts: list[CashReceiptView] = Field(default_factory=list, description="Received in cash on Ticket Sale Entries, newest first.")
 
 
 def _account_view(a: ops.AccountBalance) -> AccountView:
@@ -1157,12 +1174,18 @@ def _account_view(a: ops.AccountBalance) -> AccountView:
 
 @router.get("/accounts", response_model=AccountList)
 async def accounts(viewer: Annotated[BackOfficeUser, Depends(require_finance_accounts)]) -> AccountList:
-    """Business and personal accounts (D54: personal accounts are never in the company totals)."""
+    """Business and personal bank accounts (D54: personal accounts are never in the company totals), and cash apart from them."""
     rows = await run_in_threadpool(ops.account_balances)
-    business, personal = [a for a in rows if a.ownership == "business"], [a for a in rows if a.ownership == "personal"]
+    cash, banks = [a for a in rows if a.method == "cash"], [a for a in rows if a.method != "cash"]
+    receipts = await run_in_threadpool(ops.cash_receipts) if cash else []
+    business, personal = [a for a in banks if a.ownership == "business"], [a for a in banks if a.ownership == "personal"]
     return AccountList(business=[_account_view(a) for a in business], personal=[_account_view(a) for a in personal],
                        business_total=money(sum(a.current_minor for a in business if a.active)),  # type: ignore[arg-type]
-                       personal_total=money(sum(a.current_minor for a in personal if a.active)))  # type: ignore[arg-type]
+                       personal_total=money(sum(a.current_minor for a in personal if a.active)),  # type: ignore[arg-type]
+                       cash=[_account_view(a) for a in cash],
+                       cash_total=money(sum(a.current_minor for a in cash)) if cash else None,  # type: ignore[arg-type]
+                       cash_receipts=[CashReceiptView(number=r.number, at=r.at, customer=r.customer, amount=money(r.amount_minor),  # type: ignore[arg-type]
+                                                      note=r.note) for r in receipts])
 
 
 class AccountUpdate(BaseModel):
@@ -1224,7 +1247,8 @@ async def overview(viewer: Annotated[BackOfficeUser, Depends(require_finance)], 
         balances = [b for b in ledger.balances() if not supplier_id or b.supplier.id == supplier_id]
         known = [b for b in balances if b.current_minor is not None]
         attention = [b for b in known if b.status in ("low", "negative")]
-        accounts = [a for a in ops.account_balances() if a.active and (account_type == "all" or a.ownership == "business")]
+        accounts = [a for a in ops.account_balances()
+                    if a.active and a.method != "cash" and (account_type == "all" or a.ownership == "business")]
         dues = ops.customer_dues()
         refunds = [r for r in ops.list_refunds(supplier_id=supplier_id) if r.status in ops.REFUND_OPEN]
         view = OverviewView(

@@ -313,7 +313,7 @@ def add_top_up(actor: finance.Actor, supplier_id: str, *, kind: str, amount_mino
             raise finance.FinanceRefused(404, "Supplier not found.", "unknown_supplier")
         if s.balance_mode != "manual":
             raise finance.FinanceRefused(422, f"{s.name}'s balance comes from its own system; record top-ups there.", "not_manual")
-        if paid_from_account_id and not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a"), {"a": paid_from_account_id}):
+        if paid_from_account_id and not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a AND method <> 'cash'"), {"a": paid_from_account_id}):
             raise finance.FinanceRefused(422, "Choose the bank account the top-up was paid from.", "unknown_account")
         if amount_minor < 0:
             covers(connection, supplier_id, -amount_minor, what="This adjustment")
