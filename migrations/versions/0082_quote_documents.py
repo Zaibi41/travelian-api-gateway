@@ -1,5 +1,5 @@
 """What the shared quotation and invoice design prints: a quotation number (Q-10001 onwards, given by the database), the tax
-on a manual quotation, and an agency's tagline and office address for its letterhead."""
+on a manual quotation, and the tagline and office address of an agency's (and Travelian's) letterhead."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -26,7 +26,13 @@ def upgrade() -> None:
     op.add_column("agencies", sa.Column("office_address", sa.String(200), nullable=True))
 
 
+    op.add_column("site_contact", sa.Column("tagline", sa.String(100), nullable=True))
+    op.add_column("site_contact", sa.Column("office_address", sa.String(200), nullable=True))
+
+
 def downgrade() -> None:
+    op.drop_column("site_contact", "office_address")
+    op.drop_column("site_contact", "tagline")
     op.drop_column("agencies", "office_address")
     op.drop_column("agencies", "tagline")
     op.drop_constraint("ck_quotations_tax", "quotations", type_="check")
