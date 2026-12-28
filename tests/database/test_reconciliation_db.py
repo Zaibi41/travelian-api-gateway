@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from app.db import finance, public_bookings
 from app.db import reconciliation as recon
+from app.services import alfalah_match
 from app.services.statement_csv import Line
 from tests.database.test_booking_payments import account_for
 from tests.database.test_finance_foundations import WHO, fresh, pay
@@ -113,3 +114,20 @@ def test_supplier_statement_import(database):
     with pytest.raises(recon.ReconRefused, match="not found"):
         recon.list_lines("00000000-0000-4000-8000-000000000000")
     assert date.today() is not None
+
+
+def test_bank_alfalah_check_reads_payments_and_changes_nothing(database):
+    connection, metadata, _ = database
+    reference = fresh(connection, metadata, pnr="AL0001")
+    public_bookings.create_attempt(reference, "TRVAL0001ABCD1234", 48_100, "PKR", card_fee_minor=1_400, provider="alfalah")
+    public_bookings.record_result("TRVAL0001ABCD1234", paid=True, err_code="00", transaction_id="1263781929", amount_minor=48_100, message=None,
+                                  source="return", now=NOW, provider="alfalah")
+    before = connection.execute(text("SELECT (SELECT count(*) FROM booking_payments), (SELECT count(*) FROM payment_fees),"
+                                     " (SELECT max(revision) FROM bookings), (SELECT count(*) FROM recon_mismatches)")).one()
+    [payment] = recon.alfalah_payments()
+    assert (payment["reference"], payment["order_id"], payment["charged_minor"], payment["booking_reference"], payment["day"], payment["test_money"]) \
+        == ("1263781929", "TRVAL0001ABCD1234", 48_100, reference, TODAY, False)
+    result = alfalah_match.match([line(2, "TRVAL0001ABCD1234", 48_100)], [payment], TODAY, TODAY)
+    assert len(result.matched) == 1 and not result.not_in_file
+    assert before == connection.execute(text("SELECT (SELECT count(*) FROM booking_payments), (SELECT count(*) FROM payment_fees),"
+                                             " (SELECT max(revision) FROM bookings), (SELECT count(*) FROM recon_mismatches)")).one()

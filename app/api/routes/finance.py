@@ -6,6 +6,9 @@ granted; agency and customer roles get 403. Nothing here moves money or calls a 
 
 from __future__ import annotations
 
+import base64
+import re
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal, Any
@@ -765,10 +768,11 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.db import reconciliation as recon  # noqa: E402
 from app.schemas.finance import (  # noqa: E402
+    AlfalahFileRequest, AlfalahFileRow, AlfalahMatchRequest, AlfalahMatchResult, AlfalahRecordedPayment,
     MismatchList, MismatchView, ResolveMismatchRequest, StatementImportList, StatementImportRequest, StatementImportResult, StatementImportView,
     StatementLineList, StatementLineView, StatementPreview, StatementPreviewRequest,
 )
-from app.services import statement_csv  # noqa: E402
+from app.services import alfalah_match, statement_csv, statement_table  # noqa: E402
 
 
 
@@ -786,6 +790,65 @@ async def preview_statement(body: StatementPreviewRequest, viewer: Annotated[Bac
     except statement_csv.StatementError as error:
         return _recon_error(error)
     return StatementPreview(columns=header, sample=rows[:5], rows=len(rows), date_formats=list(statement_csv.DATE_FORMATS))
+
+
+def _file_bytes(content_base64: str) -> bytes:
+    try:
+        return base64.b64decode(content_base64, validate=True)
+    except ValueError:
+        raise statement_csv.StatementError("The file couldn't be read. Choose it again.") from None
+
+
+@router.post("/reconciliation/alfalah/preview", response_model=StatementPreview, responses={422: {"description": "Not a readable CSV or .xlsx."}})
+async def preview_alfalah(body: AlfalahFileRequest, viewer: Annotated[BackOfficeUser, Depends(require_finance)]):
+    """A Bank Alfalah file's columns and first rows, so staff can say which column is which. Nothing is saved."""
+    try:
+        header, rows = await run_in_threadpool(lambda: statement_table.read(_file_bytes(body.content_base64), body.header_row))
+    except statement_csv.StatementError as error:
+        return _recon_error(error)
+    filled = [row for row in rows if any(row)]
+    sample = [[cell[:200] for cell in row[:len(header)]] for row in filled[:5]]
+    return StatementPreview(columns=header, sample=sample, rows=len(filled), date_formats=list(statement_csv.DATE_FORMATS))
+
+
+def _match_alfalah(body: AlfalahMatchRequest) -> AlfalahMatchResult:
+    header, rows = statement_table.read(_file_bytes(body.content_base64), body.header_row, body.date_format)
+    mapping = {k: v for k, v in body.columns.model_dump().items() if v}
+    lines, problems = statement_csv.lines(header, rows, mapping, body.date_format)
+    if problems:
+        # statement_csv counts from a header on row 1.
+        problems = [re.sub(r"^Row (\d+)", lambda m: f"Row {int(m[1]) + body.header_row - 1}", problem) for problem in problems]
+        raise recon.ReconRefused(422, f"{len(problems)} row{'s' if len(problems) != 1 else ''} couldn't be read. Nothing was checked.", problems)
+    lines = [replace(line, line_no=line.line_no + body.header_row - 1) for line in lines]
+    if not lines:
+        raise recon.ReconRefused(422, "No amounts were found with these columns.")
+    dates = [line.occurred_on for line in lines if line.occurred_on]
+    if not dates:
+        raise recon.ReconRefused(422, "No dates were found with these columns.")
+    result = alfalah_match.match(lines, recon.alfalah_payments(), min(dates), max(dates))
+    pkr = lambda minor: None if minor is None else money(minor, "PKR")  # noqa: E731
+
+    def view(row: alfalah_match.Row) -> AlfalahFileRow:
+        line, payment = row.line, row.payment or {}
+        return AlfalahFileRow(line_no=line.line_no, reference=(alfalah_match.clean_reference(line.reference) or None), occurred_on=line.occurred_on,
+                              amount=money(line.amount_minor, "PKR"), fee=pkr(line.fee_minor), recorded=pkr(payment.get("charged_minor")),
+                              booking_reference=payment.get("booking_reference"), note=row.note)
+
+    return AlfalahMatchResult(
+        rows=len(lines), date_from=min(dates), date_to=max(dates), matched=[view(r) for r in result.matched],
+        amount_differs=[view(r) for r in result.amount_differs], file_only=[view(r) for r in result.file_only],
+        not_in_file=[AlfalahRecordedPayment(booking_reference=p["booking_reference"], reference=p["reference"], order_id=p["order_id"],
+                                            received_on=p["day"], amount=money(p["charged_minor"], "PKR")) for p in result.not_in_file])
+
+
+@router.post("/reconciliation/alfalah/match", response_model=AlfalahMatchResult, responses={422: {"description": "Unreadable file or rows (listed)."}})
+async def match_alfalah(body: AlfalahMatchRequest, viewer: Annotated[BackOfficeUser, Depends(require_finance)]):
+    """Compare a Bank Alfalah settlement file with the recorded Bank Alfalah payments. Read only: the file isn't kept and
+    no payment, booking, fee or ledger changes."""
+    try:
+        return await run_in_threadpool(_match_alfalah, body)
+    except (statement_csv.StatementError, recon.ReconRefused) as error:
+        return _recon_error(error)
 
 
 @router.post("/reconciliation/imports", response_model=StatementImportResult, status_code=201,
