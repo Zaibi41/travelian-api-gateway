@@ -1,7 +1,7 @@
 """The booking's documents drawn with ReportLab: the data of an itinerary / e-ticket (admin, agency and website
 downloads, Flights and Group Ticketing), the sale invoice, and the blocks the quotation and hotel voucher share.
 
-The itinerary print itself (travelian#422) is laid out in app.services.itinerary_print; render() hands it over. An
+The itinerary itself is drawn by the shared document module (app.documents.itinerary); render() hands it over. An
 agency's document (agency_contact set) carries only the agency's own logo, name and contact details, never Travelian's.
 
 Times: flight times are local at each airport, as the supplier gave them. Booked, issued and hold-expiry times are
@@ -204,44 +204,11 @@ def _agency_logo(data: bytes, height: float, max_width: float = 60 * mm):
 
 
 def brand_for_agency(document: "Itinerary", agency_id: str) -> None:
-    """Make this the agency's own document: its name, its logo, and only the contact details it has filled in."""
-    from app.db import agencies, agency_logos
+    """Make this the agency's own document: its letterhead, with only the details it has filled in."""
+    from app.documents import common
 
-    document.agency_name = agency_logos.agency_name(agency_id) or ""
-    logo = agency_logos.get(agency_id)
-    document.logo = logo[1] if logo is not None else None
-    document.agency_contact = agencies.footer_contact(agency_id)
-
-
-def _airline_logo(code: str | None, name: str | None, height: float):
-    """The airline's logo from the website's shared manifest (gateway#62), else its IATA code as a badge, never an empty
-    box; None only when neither the logo nor the code is known (the airline name is printed beside it anyway)."""
-    from app.services import airline_logos
-
-    code, data = airline_logos.logo_for(code, name)
-    if data:
-        try:
-            reader = ImageReader(io.BytesIO(data))
-            width_px, height_px = reader.getSize()
-            image = Image(io.BytesIO(data), width=min(height * width_px / height_px, 3.2 * height), height=height)
-            image.hAlign = "LEFT"
-            return image
-        except Exception:  # noqa: BLE001 - an unreadable image: the badge instead
-            pass
-    return _code_badge(code, height) if code else None
-
-
-def _code_badge(code: str, height: float) -> Table:
-    """The airline's IATA code in a small rounded navy-outlined box, the same height as a logo."""
-    badge = Table([[_p(code, size=max(7.5, height / mm * 1.15), bold=True, color=NAVY, align=TA_CENTER)]],
-                  colWidths=[max(height * 1.4, 10 * mm)], rowHeights=[height])
-    badge.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), SOFT), ("BOX", (0, 0), (-1, -1), 0.8, NAVY), ("ROUNDEDCORNERS", [3, 3, 3, 3]),
-        ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-    ]))
-    badge.hAlign = "LEFT"
-    return badge
+    document.brand = common.brand(agency_id)
+    document.agency_name, document.agency_contact = document.brand.name, document.brand.contacts
 
 
 # ---------- the document ----------
@@ -279,7 +246,7 @@ class Itinerary:
     card_fee_minor: int = 0  # card fee paid on top of the fare (travelian#74); printed under Paid when not 0
     kind: str = "itinerary"  # "invoice": a sale invoice (no status banner; issued by `issuer`)
     issuer: str | None = None  # the agency that issues an invoice
-    logo: bytes | None = None  # an agency's own logo (PNG or JPEG) printed in place of Travelian's; None: Travelian's
+    brand: object | None = None  # the letterhead (app.documents.model.Brand); None: Travelian's
     #: An agency's own document (issue 373): its filled-in [phone, email, website] (possibly none) replace Travelian's contact details
     #: in the footer and the contact card. None: a Travelian document, printed with Travelian's details exactly as before.
     agency_contact: list[str] | None = None
@@ -314,17 +281,15 @@ def _section(title: str, width: float) -> KeepTogether:
 
 
 def render(doc: Itinerary, now: datetime) -> bytes:
-    """The PDF: the itinerary print (app.services.itinerary_print). Invoices are app.documents.invoice."""
-    from app.services import itinerary_print
+    """The PDF, from the shared document module (app.documents.itinerary)."""
+    from app.documents import itinerary, render as documents
 
-    return itinerary_print.render(doc, now)
+    return documents.pdf(itinerary.document(doc, now))
 
 
 def render_png(doc: Itinerary, now: datetime) -> bytes:
-    """The itinerary as one image, laid out narrower than A4 so it reads on a phone."""
-    from app.services import itinerary_print
-
-    return itinerary_print.render_png(doc, now)
+    """The same PDF as one image, its pages one under another."""
+    return to_png(render(doc, now))
 
 
 # ---------- PNG ----------

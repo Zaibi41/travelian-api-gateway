@@ -263,7 +263,22 @@ def test_visa_and_service_lines_are_priced_by_the_gateway_and_counted_in_the_tot
         assert part in text, part
 
 
-@pytest.mark.parametrize("line", [{**VISA, "passengers": 0}, {**VISA, "fee_minor": -1}, {**CAR, "quantity": 0}, {**CAR, "amount": 1},
+HOTEL = {"kind": "hotel", "hotel": "Synthetic Hotel", "city": "Dubai", "check_in": "2027-03-12", "check_out": "2027-03-16", "rooms": 2,
+         "rate_minor": 1_000_000}
+
+
+def test_a_priced_hotel_stay_is_rooms_times_nights_times_rate_and_prints_as_accommodation(api):
+    plain = create(api, FLIGHT)["total"]["amount_minor"]
+    made = create(api, FLIGHT, extra_lines=[HOTEL])
+    line = made["extra_lines"][0]
+    assert (line["nights"], line["amount"]["amount_minor"]) == (4, 8_000_000)
+    assert made["total"]["amount_minor"] == plain + 8_000_000
+    assert store.get(made["id"]).extra_lines == [HOTEL]
+    text = " ".join(words(api.get(f"/v1/quotations/{made['id']}/pdf").content).split())
+    assert "ACCOMMODATION" in text and "Synthetic Hotel" in text and "PKR 80,000" in text and "4 nights" in text
+
+
+@pytest.mark.parametrize("line", [{**HOTEL, "check_out": "2027-03-12"}, {**HOTEL, "rooms": 0}, {**VISA, "passengers": 0}, {**VISA, "fee_minor": -1}, {**CAR, "quantity": 0}, {**CAR, "amount": 1},
                                   {"kind": "hotel", "name": "x", "quantity": 1, "rate_minor": 1}])
 def test_a_wrong_extra_line_is_refused(api, line):
     assert api.post("/v1/quotations/manual", json={**UMRAH, "extra_lines": [line]}).status_code == 422 and count(api) == 0

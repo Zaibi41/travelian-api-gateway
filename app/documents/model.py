@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -51,10 +52,22 @@ class Brand:
     contacts: list[str] = field(default_factory=list)  # phone, email, website, office address: only what is filled in
     logo: str | None = None  # data: URI
 
+    @property
+    def footer(self) -> list[tuple[str, str]]:
+        """(kind, value) of each contact, for its mark."""
+        def kind(value: str) -> str:
+            if value.lower().startswith(("http://", "https://", "www.")):
+                return "website"
+            if "@" in value and " " not in value:
+                return "email"
+            return "phone" if re.fullmatch(r"\+?[0-9][0-9 ()-]*", value) else "address"
+
+        return [(kind(value), value) for value in self.contacts]
+
 
 @dataclass
 class Document:
-    kind: str  # "QUOTATION" or "INVOICE"
+    kind: str  # "QUOTATION", "INVOICE" or "FLIGHT ITINERARY"
     brand: Brand
     meta: list[list[tuple[str, str]]] = field(default_factory=list)  # header lines: [(label, value), ...]
     alert: str | None = None  # "This quotation has expired..."
@@ -66,9 +79,11 @@ class Document:
     rows: list[tuple[str, str]] = field(default_factory=list)  # totals above the bar
     bar: tuple[str, str] | None = None
     after: list[tuple[str, str, bool]] = field(default_factory=list)  # totals under the bar: label, value, strong
+    notes: list[tuple[str, list[str]]] = field(default_factory=list)  # headed paragraphs: (heading, lines)
     valid_until: str | None = None
     terms: list[str] = field(default_factory=list)
     terms_heading: str | None = None
+    bullets: bool = False  # each line of the terms as a bullet
     stamp: str | None = None
     stamp_warning: bool = False
     title: str = ""  # the PDF's title

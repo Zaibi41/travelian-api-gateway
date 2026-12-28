@@ -42,20 +42,22 @@ def save_page(viewer, slug: str, content: dict[str, str] | None, expected) -> di
 
 def contact() -> dict | None:
     with transaction() as connection:
-        row = connection.execute(text("SELECT phone, whatsapp, email FROM site_contact WHERE id=1")).mappings().one_or_none()
+        row = connection.execute(text("SELECT phone, whatsapp, email, tagline, office_address FROM site_contact WHERE id=1")).mappings().one_or_none()
     return dict(row) if row else None
 
 
 def save_contact(viewer, value: dict | None) -> dict | None:
     with transaction() as connection:
         connection.execute(text(_LOCK))
-        before = connection.execute(text("SELECT phone, whatsapp, email FROM site_contact WHERE id=1")).mappings().one_or_none()
+        before = connection.execute(text("SELECT phone, whatsapp, email, tagline, office_address FROM site_contact WHERE id=1")).mappings().one_or_none()
         if value is None:
             connection.execute(text("DELETE FROM site_contact"))
         else:
             connection.execute(
-                text("INSERT INTO site_contact (id, phone, whatsapp, email, updated_by_user_id) VALUES (1, :phone, :whatsapp, :email, :a)"
-                     " ON CONFLICT (id) DO UPDATE SET phone=:phone, whatsapp=:whatsapp, email=:email, updated_by_user_id=:a,"
+                text("INSERT INTO site_contact (id, phone, whatsapp, email, tagline, office_address, updated_by_user_id)"
+                     " VALUES (1, :phone, :whatsapp, :email, :tagline, :office_address, :a)"
+                     " ON CONFLICT (id) DO UPDATE SET phone=:phone, whatsapp=:whatsapp, email=:email, tagline=:tagline, office_address=:office_address,"
+                     " updated_by_user_id=:a,"
                      " updated_at=clock_timestamp()"), {**value, "a": viewer.user_id})
         audit(connection, Actor(viewer.user_id, viewer.role), "site_contact_reset" if value is None else "site_contact_saved",
               "site_contact", "1", before=dict(before) if before else None, after=value)

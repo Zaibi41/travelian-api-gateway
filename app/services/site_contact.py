@@ -18,6 +18,8 @@ class Contact:
     phone: str
     whatsapp: str
     email: str
+    tagline: str | None = None  # under the name on Travelian's documents
+    office_address: str | None = None  # in the footer of Travelian's documents
 
     @property
     def tel(self) -> str:

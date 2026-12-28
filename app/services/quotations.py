@@ -31,10 +31,10 @@ from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser
 from app.db import bookings as booking_store
 from app.db import quotations as store
-from app.db.quotations import Quotation, extra_amount
+from app.db.quotations import Quotation, extra_amount, hotel_nights
 from app.schemas.flights import FlightSearchRequest
 from app.schemas.live_flights import FlightMoney, FlightSearchView
-from app.schemas.quotations import (ROOM_KINDS, ManualHotel, ManualPriceLine, ServiceExtraLine, UmrahPackageView, VisaExtraLine, ManualQuotationCreate, PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
+from app.schemas.quotations import (ROOM_KINDS, ManualHotel, ManualPriceLine, ServiceExtraLine, UmrahPackageView, HotelExtraLine, VisaExtraLine, ManualQuotationCreate, PublicQuotationView, QuotationAgencyContact, QuoteFlight, QuotationAccepted, QuotationCreate, QuotationPreview, QuotationRevise, QuotationShare,
                                     QuotationView, Revalidation, Travelers, Trip)
 from app.services import baggage, group_terms, itinerary_pdf, live_flights
 from app.services.group_ticketing_view import Party
@@ -298,7 +298,7 @@ def _manual_fields(body: ManualQuotationCreate, markup_minor: int | None, percen
             "itinerary": [_manual_flight(flight, index + 1 if multi else None) for index, flight in enumerate(body.flights)],
             "price_lines": lines, "package": body.umrah.model_dump(mode="json") if body.umrah else None,
             "refund_note": (body.refund_note or "").strip() or None, "notes": (body.notes or "").strip() or None,
-            "extra_lines": [line.model_dump() for line in body.extra_lines] or None, "discount_minor": body.discount_minor, "tax_minor": body.tax_minor,
+            "extra_lines": [line.model_dump(mode="json", exclude_none=True) for line in body.extra_lines] or None, "discount_minor": body.discount_minor, "tax_minor": body.tax_minor,
             "customer_phone": body.customer_phone, "customer_email": body.customer_email, "show_contact": body.show_contact,
             "fare_minor": cost, "markup_minor": markup}
 
@@ -422,8 +422,12 @@ def manual_parts(quotation: Quotation, public: bool = False) -> dict:
     if not is_manual(quotation):
         return {}
     money = lambda minor: FlightMoney(amount_minor=minor, currency=quotation.currency)  # noqa: E731
-    extras = _stored(lambda: [(VisaExtraLine if line["kind"] == "visa" else ServiceExtraLine)(**line, amount=money(extra_amount(line)))
-                              for line in quotation.extra_lines or []])
+    def extra(line: dict):
+        if line["kind"] == "hotel":
+            return HotelExtraLine(**line, nights=hotel_nights(line), amount=money(extra_amount(line)))
+        return (VisaExtraLine if line["kind"] == "visa" else ServiceExtraLine)(**line, amount=money(extra_amount(line)))
+
+    extras = _stored(lambda: [extra(line) for line in quotation.extra_lines or []])
     contact, balance = not public or quotation.show_contact, not public or quotation.show_balance
     return {"price_lines": _stored(lambda: price_lines_view(quotation)), "package": package_view(quotation), "extra_lines": extras or None,
             "subtotal": money(quotation.subtotal_minor), "discount": money(quotation.discount_minor), "tax": money(quotation.tax_minor),
@@ -493,7 +497,7 @@ def manual_price_text(quotation: Quotation) -> list[str]:
 
 
 def extra_blocks(quotation: Quotation) -> list[list[str]]:
-    """One block per visa, transport or other line."""
+    """One block per visa, hotel, transport or other line."""
     money = functools.partial(itinerary_pdf.money, currency=quotation.currency)
     blocks = []
     for line in quotation.extra_lines or []:
@@ -501,6 +505,11 @@ def extra_blocks(quotation: Quotation) -> list[list[str]]:
             count = line["passengers"]
             blocks.append([f"Visa: {line['country']}, {line['visa_type']}, {line['entries']}", f"Processing time: {line['processing_time']}",
                            f"{count} passenger{'' if count == 1 else 's'} × {money(line['fee_minor'])}: {money(extra_amount(line))}"])
+        elif line["kind"] == "hotel":
+            nights, rooms = hotel_nights(line), line["rooms"]
+            blocks.append([f"Hotel: {', '.join(part for part in (line['hotel'], line.get('city')) if part)}",
+                           f"{rooms} room{'' if rooms == 1 else 's'} × {nights} night{'' if nights == 1 else 's'} × {money(line['rate_minor'])}: "
+                           f"{money(extra_amount(line))}"])
         else:
             blocks.append([line["name"], f"{line['quantity']} × {money(line['rate_minor'])}: {money(extra_amount(line))}"])
     return blocks

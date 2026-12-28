@@ -138,7 +138,25 @@ class ExtraServiceInput(_Typed):
     rate_minor: Money = Field(description="The price of one, as the customer pays it: no markup is added.")
 
 
-ExtraLineInput = Annotated[ExtraVisaInput | ExtraServiceInput, Field(discriminator="kind")]
+class ExtraHotelInput(_Typed):
+    kind: Literal["hotel"]
+    hotel: _text(120) = Field(description="The hotel's name.")
+    city: _text(60) | None = None
+    check_in: date
+    check_out: date
+    room_type: _text(60) | None = None
+    meal: _text(60) | None = None
+    rooms: int = Field(ge=1, le=99)
+    rate_minor: Money = Field(description="One room for one night, as the customer pays it: no markup is added.")
+
+    @model_validator(mode="after")
+    def stay(self):
+        if not 1 <= (self.check_out - self.check_in).days <= 90:
+            raise ValueError("check-out must be 1 to 90 nights after check-in")
+        return self
+
+
+ExtraLineInput = Annotated[ExtraVisaInput | ExtraServiceInput | ExtraHotelInput, Field(discriminator="kind")]
 
 
 class UmrahInclusions(_Typed):
@@ -183,7 +201,7 @@ class ManualQuotationCreate(_Typed):
     markup_minor: int | None = Field(None, ge=0, le=100_000_000, description="For the whole quotation, spread over adults and children.")
     markup_percent: float | None = Field(None, ge=0, le=100, description="Instead of markup_minor: added to each cost.")
     valid_until: datetime | None = Field(None, description="Default: 24 hours from now. At most 30 days ahead.")
-    extra_lines: list[ExtraLineInput] = Field(default_factory=list, max_length=20, description="Visa, transport and other priced lines.")
+    extra_lines: list[ExtraLineInput] = Field(default_factory=list, max_length=20, description="Visa, hotel, transport and other priced lines.")
     discount_minor: int = Field(0, ge=0, le=100_000_000_000, description="Taken off the subtotal; never more than it.")
     tax_minor: int = Field(0, ge=0, le=100_000_000_000, description="Added after the discount; printed only when entered.")
     pnr: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z0-9]{5,10}$")] | None = Field(None, description="Flight quotes only.")
@@ -267,6 +285,11 @@ class VisaExtraLine(ExtraVisaInput):
 
 
 class ServiceExtraLine(ExtraServiceInput):
+    amount: FlightMoney
+
+
+class HotelExtraLine(ExtraHotelInput):
+    nights: int
     amount: FlightMoney
 
 
@@ -356,7 +379,7 @@ class QuotationView(BaseModel):
     source: Source = Field("search", description="search: a flight search; group: a group fare; manual: typed by hand.")
     price_lines: list[ManualPriceLine] | None = Field(None, description="Manual quotations: the selling price per person.")
     package: UmrahPackageView | None = Field(None, description="Umrah quotations.")
-    extra_lines: list[VisaExtraLine | ServiceExtraLine] | None = None
+    extra_lines: list[VisaExtraLine | ServiceExtraLine | HotelExtraLine] | None = None
     subtotal: FlightMoney | None = Field(None, description="Manual quotations: before the discount.")
     discount: FlightMoney | None = None
     tax: FlightMoney | None = None
@@ -418,7 +441,7 @@ class PublicQuotationView(BaseModel):
     total: FlightMoney
     price_lines: list[ManualPriceLine] | None = None
     package: UmrahPackageView | None = None
-    extra_lines: list[VisaExtraLine | ServiceExtraLine] | None = None
+    extra_lines: list[VisaExtraLine | ServiceExtraLine | HotelExtraLine] | None = None
     subtotal: FlightMoney | None = None
     discount: FlightMoney | None = None
     tax: FlightMoney | None = None

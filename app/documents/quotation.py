@@ -131,7 +131,11 @@ def _price_table(quotation: Quotation) -> Section | None:
 def _extras(quotation: Quotation) -> list[Section]:
     currency = quotation.currency
     visas, services = [], []
+    hotels = common.hotel_section([line for line in quotation.extra_lines or [] if line["kind"] == "hotel"], currency,
+                                  "Additional accommodation" if quotation.package else "Accommodation")
     for line in quotation.extra_lines or []:
+        if line["kind"] == "hotel":
+            continue
         amount = extra_amount(line)
         shown = money(amount, currency) if amount else "Included"
         if line["kind"] == "visa":
@@ -139,7 +143,7 @@ def _extras(quotation: Quotation) -> list[Section]:
                           Cell(str(line["passengers"])), Cell(money(line["fee_minor"], currency)), Cell(shown)])
         else:
             services.append([Cell(line["name"]), Cell(str(line["quantity"])), Cell(money(line["rate_minor"], currency)), Cell(shown)])
-    sections = []
+    sections = [hotels] if hotels else []
     if visas:
         sections.append(Section([Column("Country"), Column("Visa"), Column("Processing"), Column("Pax", "c"), Column("Fee / pax", "r"),
                                  Column("Amount", "r")], visas, "Visa services"))
@@ -201,7 +205,9 @@ def document(quotation: Quotation, at: datetime) -> Document:
         if service.added(quotation, "show_validity"):
             result.valid_until = base.pkt(quotation.valid_until)
         result.terms = [line for line in (quotation.refund_note, quotation.notes) if line]
-        result.terms += [line for line in (quotation.quote_terms or "").splitlines() if line.strip()]
+        result.terms += [line.strip() for line in (quotation.quote_terms or "").splitlines() if line.strip()]
     elif service.is_group(quotation):
         result.terms = [group_terms.TERM]
+    if result.terms:
+        result.terms_heading, result.bullets = "Terms & conditions", True
     return result

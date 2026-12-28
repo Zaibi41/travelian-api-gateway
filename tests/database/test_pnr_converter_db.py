@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.services import airline_logos
 from app.core.authentication import require_authenticated_user
 from app.main import app
 from app.services import itinerary_pdf
@@ -18,7 +19,7 @@ BODY = {"text": "2 PK 303 Y 15JAN 5 KHILHE HK1 0800 0945"}
 
 def test_agency_and_staff_may_convert_and_a_customer_may_not(database, monkeypatch):
     connection, _, _ = database
-    monkeypatch.setattr(itinerary_pdf, "_airline_logo", lambda *args: None)
+    monkeypatch.setattr(airline_logos, "logo_for", lambda code, name=None: (code, None))
     admin, _ = person(connection, "pnr-admin", 5)
     app.dependency_overrides[require_authenticated_user] = lambda: admin
     try:
@@ -50,7 +51,7 @@ INVOICE = {**BODY, "invoice_number": "INV-000001", "bill_to_name": "Sample Payer
 
 def test_invoice_carries_the_issuers_letterhead_and_records_nothing(database, monkeypatch):
     connection, _, _ = database
-    monkeypatch.setattr(itinerary_pdf, "_airline_logo", lambda *args: None)
+    monkeypatch.setattr(airline_logos, "logo_for", lambda code, name=None: (code, None))
     admin, _ = person(connection, "inv-admin", 5)
     app.dependency_overrides[require_authenticated_user] = lambda: admin
     try:

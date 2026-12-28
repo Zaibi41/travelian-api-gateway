@@ -117,7 +117,7 @@ def test_the_staff_itinerary_keeps_travelians_footer(monkeypatch):
     everything = text_of(answer.content)
     assert all(part in everything for part in TRAVELIAN_LINE)          # header: phone, email, website
     footer = footer_of(answer.content)
-    assert "Travelian · +92 324 4440014 · info@travelian.pk · 904-J2, Johar Town, Lahore" in " ".join(footer.split())
+    assert "+92 324 4440014 info@travelian.pk www.travelian.pk 904-J2, Johar Town, Lahore" in " ".join(footer.split())
 
 
 def agency_outputs(monkeypatch, contact):
@@ -145,7 +145,7 @@ def test_the_agency_png_is_drawn_from_the_same_agency_document(monkeypatch):
     seen = []
     monkeypatch.setattr(base, "render_png", lambda document, now: seen.append(document) or b"png")
     assert client(monkeypatch, FULL).get("/v1/agency/bookings/B1/itinerary.pdf?format=png").content == b"png"
-    assert seen[0].agency_contact == FULL and seen[0].agency_name == "Sky Travels" and seen[0].logo is None
+    assert seen[0].agency_contact == FULL and seen[0].agency_name == "Sky Travels" and seen[0].brand.logo is None
 
 
 @pytest.mark.parametrize("value", ["https://sky.example.pk", "http://sky.example.pk/about?x=1", "HTTPS://Sky.Example", ""])

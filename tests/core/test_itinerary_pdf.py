@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pymupdf
 import pytest
 
 from app.core.field_visibility import NONE, BackOfficeUser
@@ -54,6 +55,12 @@ def pdf_text(content: bytes, tmp_path) -> str:
     return subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, text=True, check=True).stdout
 
 
+def cell_text(content: bytes) -> str:
+    """The PDF's words cell by cell, so text wrapped inside a table cell reads as one line."""
+    with pymupdf.open(stream=content, filetype="pdf") as document:
+        return " ".join(" ".join(page.get_text() for page in document).split())
+
+
 def get(monkeypatch, reference, viewer=SUPER_ADMIN, who=None):
     api = client(monkeypatch, rows=[FLIGHT_HOLD, GROUP_PAID, ISSUED, GROUP_ONE_WAY, GROUP_TICKETED], viewer=viewer)
     monkeypatch.setattr(booking_people, "read", lambda ref: who)
@@ -68,27 +75,28 @@ def test_hold_pdf_status_banner_pkt_expiry_and_one_flight(monkeypatch, tmp_path)
     assert response.content.startswith(b"%PDF-") and len(response.content) > 10_000
     text = pdf_text(response.content, tmp_path)
     assert "On hold" in text and "Pay before" in text and re.search(r"\d\d \w{3} 2026, 3:00 PM PKT", text)
-    assert "TRV-41" in text and "63B55C" in text and "Flight itinerary" in text
-    assert "Departure" in text and "Return" not in text and "ISB · Islamabad" in text and "JED · Jeddah" in text
-    assert "06:40" in text and "10:05" in text and "Fly Jinnah · 9P 700" in text and "10+20 kg" in text
-    assert "Important information" in text and "Arrive at the airport at least 3 hours before departure." in text
-    assert "Mr Ali Raza" in text and "Rs 88,000" in text and "Travelian" in text and "+92 324 4440014" in text
+    assert "TRV-41" in text and "63B55C" in text and "FLIGHT ITINERARY" in text
+    assert "OUTBOUND" in text and "RETURN" not in text and "Islamabad (ISB)" in text and "Jeddah (JED)" in text
+    cells = cell_text(response.content)
+    assert "06:40" in cells and "10:05" in cells and "Fly Jinnah" in cells and "10+20 kg" in cells
+    assert "IMPORTANT" in text and "Arrive at the airport at least 3 hours before departure." in text
+    assert "Mr Ali Raza" in text and "PKR 88,000" in text and "Travelian" in text and "+92 324 4440014" in text
 
 
 def test_ticketed_group_return_shows_both_flights_the_final_pnr_and_the_selling_price_only(monkeypatch, tmp_path):
     text = pdf_text(get(monkeypatch, "TRV-45", who=GROUP_TICKETS()).content, tmp_path)
     assert "Ticketed" in text and "K7P2QX" in text and "4YB8HL" not in text
     assert "2147483647011" in text and "2147483647012" in text
-    assert text.index("Departure") < text.index("Return") and "9P 701" in text
-    assert "Rs 176,400" in text and "176,000" not in text and "Profit" not in text and "cost" not in text.lower()
+    assert text.index("OUTBOUND") < text.index("RETURN") and "9P 701" in text
+    assert "PKR 176,400" in text and "176,000" not in text and "Profit" not in text and "cost" not in text.lower()
     assert "skypass" not in text.lower() and not re.search(r"Group \d", text)
 
 
 def test_issued_pdf_is_an_e_ticket_with_ticket_numbers(monkeypatch, tmp_path):
     who = people(traveler(0, "Ali", ticket="2147483647001"), traveler(1, "Sana", ticket="2147483647002"), paid=17_600_000)
     text = pdf_text(get(monkeypatch, "TRV-43", who=who).content, tmp_path)
-    assert "Flight itinerary" in text and "Ticketed" in text
-    assert "2147483647001" in text and "2147483647002" in text and "Rs 176,000" in text and "Due" not in text
+    assert "FLIGHT ITINERARY" in text and "Ticketed" in text
+    assert "2147483647001" in text and "2147483647002" in text and "PKR 176,000" in text and "Due" not in text
 
 
 def test_a_group_itinerary_is_refused_until_ticketed(monkeypatch):
@@ -137,8 +145,8 @@ def test_group_pdf_carries_non_refundable_next_to_the_fare_and_the_full_line_in_
                        paid=17_640_000)
     text = " ".join(pdf_text(get(monkeypatch, "TRV-45", who=who).content, tmp_path).split())
     assert "Non-refundable · Non-changeable" in text
-    assert "Terms • Group fares are non-refundable and non-changeable. Names and dates cannot be altered after booking." in text
-    assert text.index("Rs 176,400") < text.index("Non-refundable · Non-changeable") < text.index("Important information")   # right under the fare
+    assert "TERMS Group fares are non-refundable and non-changeable. Names and dates cannot be altered after booking." in text
+    assert text.index("PKR 176,400") < text.index("Non-refundable · Non-changeable") < text.index("IMPORTANT")   # right under the fare
 
 
 def test_a_booking_without_the_stored_term_has_no_terms_box(monkeypatch, tmp_path):
@@ -154,10 +162,10 @@ def test_print_without_fare_has_no_money_at_all(monkeypatch, tmp_path):
     response = api.get("/v1/admin/bookings/TRV-43/itinerary.pdf?fare=false")
     assert response.status_code == 200 and response.headers["content-disposition"] == 'attachment; filename="TRV-43-no-fare.pdf"'
     text = pdf_text(response.content, tmp_path)
-    assert "Flight itinerary" in text and "2147483647001" in text and "Mr Ali Raza" in text
-    assert "Rs " not in text and "Base fare" not in text and "Total" not in text and "Due" not in text
+    assert "FLIGHT ITINERARY" in text and "2147483647001" in text and "Mr Ali Raza" in text
+    assert "PKR " not in text and "Base fare" not in text and "Total" not in text and "Due" not in text
     with_fare = pdf_text(api.get("/v1/admin/bookings/TRV-43/itinerary.pdf").content, tmp_path)
-    assert "Rs 176,000" in with_fare and "Total" in with_fare
+    assert "PKR 176,000" in with_fare and "Total" in with_fare
     png = api.get("/v1/admin/bookings/TRV-43/itinerary.pdf?fare=false&format=png")
     assert png.headers["content-disposition"] == 'attachment; filename="TRV-43-itinerary-no-fare.png"'
 
@@ -173,6 +181,9 @@ def public_get(monkeypatch, row, who, status, token="guest-token-123", agency=Fa
 
     public_booking.PAY_LIMIT._hits.clear()
     public_booking.VIEW_LIMIT._hits.clear()
+    from app.db import quotations as quotation_store
+
+    monkeypatch.setattr(quotation_store, "sender", lambda agency_id: {"agency_name": "Sky Travels", "contact_phone": "+923001234567", "has_logo": False})
     if not agency:
         row = replace(row, agency_id=None, agency_name=None)  # a guest's own booking
 
@@ -193,10 +204,10 @@ def test_website_itinerary_of_an_unpaid_hold_shows_the_pnr_not_ticketed_and_pay_
     assert response.status_code == 200 and response.headers["content-type"] == "application/pdf"
     assert response.headers["content-disposition"] == 'attachment; filename="TRV-41-itinerary.pdf"'
     text = pdf_text(response.content, tmp_path)
-    assert "Flight itinerary" in text and "On hold" in text and "TRV-41" in text
-    assert "ISB · Islamabad" in text and "06:40" in text and "9P 700" in text and "Mr Ali Raza" in text and "Rs 88,000" in text
-    assert "Airline PNR" in text and "63B55C" in text and "Not ticketed" in text                        # travelian#540
-    assert "Pay before" in text and re.search(r"5 Nov 2026, 3:00 PM PKT", text) and "Ticket no." not in text
+    assert "FLIGHT ITINERARY" in text and "On hold" in text and "TRV-41" in text
+    assert "Islamabad (ISB)" in text and "06:40" in text and "9P 700" in text and "Mr Ali Raza" in text and "PKR 88,000" in text
+    assert "PNR " in text and "63B55C" in text and "Not ticketed" in text                        # travelian#540
+    assert "Pay before" in text and re.search(r"5 Nov 2026, 3:00 PM PKT", text) and "Ticket no" not in text
     assert "southair" not in text.lower() and "85,000" not in text                                     # no supplier or cost
 
 
@@ -206,7 +217,7 @@ def test_website_itinerary_of_a_paid_unissued_flight_shows_the_pnr_and_not_ticke
     who = people(traveler(0, "Ali", ticket="2147483647001"), paid=8_800_000)    # a number saved early still isn't printed
     text = pdf_text(public_get(monkeypatch, paid, who, "confirmed").content, tmp_path)
     assert "63B55C" in text and "Not ticketed" in text and "Paid, ticket pending" in text
-    assert "Pay before" not in text and "2147483647001" not in text and "Ticket no." not in text
+    assert "Pay before" not in text and "2147483647001" not in text and "Ticket no" not in text
 
 
 @pytest.mark.parametrize("changes, status", [
@@ -217,13 +228,13 @@ def test_website_itinerary_of_a_paid_unissued_flight_shows_the_pnr_and_not_ticke
 ])
 def test_website_itinerary_of_an_ended_hold_has_no_pnr(monkeypatch, tmp_path, changes, status):
     text = pdf_text(public_get(monkeypatch, replace(FLIGHT_HOLD, **changes), people(traveler(0, "Ali")), status).content, tmp_path)
-    assert "63B55C" not in text and "Airline PNR" not in text and "Pay before" not in text
+    assert "63B55C" not in text and "PNR " not in text and "Pay before" not in text
 
 
 @pytest.mark.parametrize("row", [GROUP_ONE_WAY, GROUP_PAID])
 def test_website_group_hold_shows_no_supplier_pnr(monkeypatch, tmp_path, row):
     text = pdf_text(public_get(monkeypatch, row, people(traveler(0, "Ali")), "held").content, tmp_path)
-    assert row.pnr.split("-")[0] not in text and "Airline PNR" not in text and "Not ticketed" not in text
+    assert row.pnr.split("-")[0] not in text and "PNR " not in text and "Not ticketed" not in text
 
 
 def test_the_admin_print_is_unchanged_by_the_website_wording(monkeypatch, tmp_path):
@@ -238,7 +249,7 @@ def test_website_itinerary_of_an_issued_booking_is_the_e_ticket(monkeypatch, tmp
 
 def test_website_group_itinerary_never_shows_the_supplier_pnr(monkeypatch, tmp_path):
     held = pdf_text(public_get(monkeypatch, GROUP_ONE_WAY, people(traveler(0, "Ali")), "held").content, tmp_path)
-    assert "41SDS4" not in held and "dhillu" not in held.lower() and "LHE · Lahore" in held and "DMM · Dammam" in held
+    assert "41SDS4" not in held and "dhillu" not in held.lower() and "Lahore (LHE)" in held and "Dammam (DMM)" in held
     ticketed = pdf_text(public_get(monkeypatch, GROUP_TICKETED, GROUP_TICKETS(), "issued").content, tmp_path)
     assert "K7P2QX" in ticketed and "4YB8HL" not in ticketed
 
@@ -254,7 +265,7 @@ def test_base_fare_and_taxes_print_only_when_the_booking_kept_them_and_they_add_
         api = client(monkeypatch, rows=[kept], viewer=SUPER_ADMIN)
         monkeypatch.setattr(booking_people, "read", lambda ref: people(traveler(0, "Ali")))
         text = pdf_text(api.get("/v1/admin/bookings/TRV-46/itinerary.pdf").content, tmp_path)
-        assert ("Base fare" in text and "Rs 70,000" in text and "Taxes and fees" in text and "Rs 18,000" in text) is shown
+        assert ("Base fare" in text and "PKR 70,000" in text and "Taxes and fees" in text and "PKR 18,000" in text) is shown
         assert ("Base fare" in text) is shown
 
 
@@ -263,8 +274,8 @@ def test_unknown_meal_prints_nothing_and_stops_and_duration_print_when_stored(mo
                      itinerary=[{**OUT, "meal": None, "duration_minutes": 205, "stops": 1, "stop_cities": ["DXB"]}])
     api = client(monkeypatch, rows=[flight], viewer=SUPER_ADMIN)
     monkeypatch.setattr(booking_people, "read", lambda ref: people(traveler(0, "Ali")))
-    text = pdf_text(api.get("/v1/admin/bookings/TRV-47/itinerary.pdf").content, tmp_path)
-    assert "Meal" not in text and "3h 25m" in text and "1 stop (DXB)" in text
+    text = cell_text(api.get("/v1/admin/bookings/TRV-47/itinerary.pdf").content)
+    assert "Meal" not in text and "meal" not in text and "3h 25m" in text and "1 stop (DXB)" in text
 
 
 def test_an_expired_booking_prints_no_banner(monkeypatch, tmp_path):
@@ -307,5 +318,5 @@ def test_an_agency_booking_downloaded_from_the_website_is_the_agencys_own_withou
     monkeypatch.setattr(agency_logos, "get", lambda agency_id: None)
     monkeypatch.setattr(agencies, "footer_contact", lambda agency_id: ["+923001234567"])
     text = pdf_text(public_get(monkeypatch, FLIGHT_HOLD, people(traveler(0, "Ali")), "held", agency=True).content, tmp_path)
-    assert "Sky Travels" in text and "+923001234567" in text and "travelian" not in text.lower() and "Rs " not in text
+    assert "Sky Travels" in text and "+923001234567" in text and "travelian" not in text.lower() and "PKR " not in text
     assert "63B55C" in text and "Not ticketed" in text and "Pay before" in text

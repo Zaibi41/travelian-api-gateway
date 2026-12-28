@@ -74,6 +74,9 @@ def test_the_itinerary_prints_the_agency_logo_not_travelians(store, monkeypatch)
     monkeypatch.setattr(booking_store, "list_agency_dashboard_bookings", lambda agency_id: [row(1, status="hold", payment_status="unpaid", ticket_status=None)])
     monkeypatch.setattr(booking_people, "read", lambda ref: people(traveler(0, "Ali")))
     monkeypatch.setattr(agency_bookings.booking_people, "read", lambda ref: people(traveler(0, "Ali")))
+    from app.db import quotations as quotation_store
+
+    monkeypatch.setattr(quotation_store, "sender", lambda agency_id: {"agency_name": "Sky Travels", "has_logo": agency_id in store})
     api = client()
     without = api.get("/v1/agency/bookings/B1/itinerary.pdf")
     assert without.status_code == 200 and without.content.startswith(b"%PDF")

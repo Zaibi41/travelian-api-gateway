@@ -26,7 +26,7 @@
   </div>
 
   <div class="ftr">
-    {% if doc.brand.contacts %}<div class="contacts">{{ doc.brand.contacts|join(' · ') }}</div>{% endif %}
+    {% if doc.brand.contacts %}<div class="contacts">{% for kind, value in doc.brand.footer %}<span class="contact"><img src="{{ icons[kind] }}" alt=""> {{ value }}</span> {% endfor %}</div>{% endif %}
     <div class="rule"></div>
   </div>
 
@@ -83,12 +83,19 @@
     </div>
     {% endif %}
 
+    {% for heading, lines in doc.notes %}
+    <div class="keep">
+      <h3>{{ heading }}</h3>
+      {% for line in lines %}<div class="note">{{ line }}</div>{% endfor %}
+    </div>
+    {% endfor %}
+
     {% if doc.valid_until or doc.terms or doc.stamp %}
     <table class="foot2"><tr>
       <td class="terms">
         {% if doc.terms_heading %}<div class="lbl head">{{ doc.terms_heading }}</div>{% endif %}
         {% if doc.valid_until %}<p><b>Valid until {{ doc.valid_until }}.</b></p>{% endif %}
-        {% for line in doc.terms %}<p>{{ line }}</p>{% endfor %}
+        {% for line in doc.terms %}<p>{% if doc.bullets %}• {% endif %}{{ line }}</p>{% endfor %}
       </td>
       {% if doc.stamp %}<td class="stamp-cell"><span class="stamp{% if doc.stamp_warning %} unpaid{% endif %}">{{ doc.stamp }}</span></td>{% endif %}
     </tr></table>

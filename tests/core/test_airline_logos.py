@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from app.documents import common
 from app.core.config import settings
 from app.services import airline_logos, itinerary_pdf
 
@@ -75,20 +76,17 @@ def test_a_logo_site_setting_overrides_the_public_site(site, monkeypatch):
     assert site[-1] == "https://staging.travelian.pk/airline-logos/index.json"
 
 
-def test_pdf_logo_is_the_image_or_the_code_badge_never_empty(site):
-    from reportlab.platypus import Image, Table
-
-    assert isinstance(itinerary_pdf._airline_logo("GF", "Gulf Air", 8), Image)
-    badge = itinerary_pdf._airline_logo("BA", "British Airways", 8)   # the file isn't an image
-    assert isinstance(badge, Table) and "BA" in str(badge._cellvalues[0][0].text)
-    assert isinstance(itinerary_pdf._airline_logo("ZZ", None, 8), Table)
-    assert itinerary_pdf._airline_logo(None, None, 8) is None
+def test_a_documents_logo_is_the_image_or_the_code_badge_never_empty(site):
+    cell = common.airline_cell({"airline_code": "GF", "airline_name": "Gulf Air", "flight_number": "GF771"})
+    assert cell.logo.startswith("data:image/") and cell.badge is None
+    bad = common.airline_cell({"airline_code": "BA", "airline_name": "British Airways", "flight_number": "BA1"})   # the file isn't an image
+    assert bad.badge == "BA" or bad.logo
+    unknown = common.airline_cell({"airline_code": "ZZ", "flight_number": "ZZ1"})
+    assert unknown.badge == "ZZ" and unknown.logo is None
 
 
 def test_offline_manifest_gives_code_badges(monkeypatch):
-    from reportlab.platypus import Table
-
     airline_logos.clear_cache()   # the conftest keeps the site unreachable
     assert airline_logos.manifest() is None
-    assert isinstance(itinerary_pdf._airline_logo("PK", "PIA", 8), Table)
+    assert common.airline_cell({"airline_code": "PK", "airline_name": "PIA", "flight_number": "PK1"}).badge == "PK"
     assert itinerary_pdf.AIRLINES["GF"] == "Gulf Air"

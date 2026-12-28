@@ -1,4 +1,4 @@
-"""Visual snapshots of each document type (Umrah quotation, flight quotation, invoice): the pages as PNG against the stored
+"""Visual snapshots of each document type (Umrah quotation, flight quotation, invoice, itinerary): the pages as PNG against the stored
 ones in tests/snapshots/documents/. After a design change the owner approved: UPDATE_SNAPSHOTS=1 pytest tests/test_document_snapshots.py
 and look at the new images before committing them. All data is made up."""
 
@@ -12,9 +12,9 @@ import pytest
 from PIL import Image, ImageChops, ImageStat
 
 from app.db.quotations import Quotation
-from app.documents import common, invoice as inv, quotation as qd, render
+from app.documents import common, invoice as inv, itinerary as itin, quotation as qd, render
 from app.schemas.pnr_converter import PnrInvoice
-from app.services import airline_logos, site_contact
+from app.services import airline_logos, itinerary_pdf, site_contact
 
 STORED = Path(__file__).parent / "snapshots" / "documents"
 
@@ -60,9 +60,24 @@ def fixed_sources(monkeypatch):
     monkeypatch.setattr(airline_logos, "logo_for", lambda code, name=None: (code, None))
 
 
+def seg(direction, origin, destination, departure, arrival):
+    return {"direction": direction, "origin": origin, "destination": destination, "departure_local": departure, "arrival_local": arrival,
+            "airline_code": "9P", "airline_name": "Fly Jinnah", "flight_number": "9P700", "duration_minutes": 325, "stops": 0,
+            "cabin": "Economy", "baggage": "20 kg", "meal": "No meal"}
+
+
+trip = itinerary_pdf.Itinerary(
+    reference="TRV-100", product="group_ticket", pnr="ABC123", booking_status="held", issuance_status="not_issued", payment_status="unpaid",
+    created_at=now, hold_expires_at=now + timedelta(days=1), currency="PKR", total_minor=17600000, paid_minor=0,
+    travelers=[itinerary_pdf.Traveler("ADT", "mr", "Ali", "Raza"), itinerary_pdf.Traveler("ADT", "mrs", "Sana", "Raza")],
+    segments=[seg("outbound", "ISB", "JED", "2027-03-02T06:40", "2027-03-02T10:05"),
+              seg("return", "JED", "ISB", "2027-03-21T11:05", "2027-03-21T18:05")], mark_not_ticketed=True)
+
+
 def documents():
     return {"umrah-quotation": qd.document(umrah, now), "flight-quotation": qd.document(flight, now),
-            "invoice": inv.from_pnr(body, conv(), [], common.brand(None), [A()], now, "6XK2LP")}
+            "invoice": inv.from_pnr(body, conv(), [], common.brand(None), [A()], now, "6XK2LP"),
+            "itinerary": itin.document(trip, now)}
 
 
 def pages(document) -> list[Image.Image]:
@@ -76,7 +91,7 @@ def pages(document) -> list[Image.Image]:
     return found
 
 
-@pytest.mark.parametrize("name", ["umrah-quotation", "flight-quotation", "invoice"])
+@pytest.mark.parametrize("name", ["umrah-quotation", "flight-quotation", "invoice", "itinerary"])
 def test_the_document_looks_like_its_snapshot(name):
     made = pages(documents()[name])
     if os.environ.get("UPDATE_SNAPSHOTS"):

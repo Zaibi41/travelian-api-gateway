@@ -12,7 +12,7 @@ td,th{vertical-align:top;text-align:left}
 .brand table{width:auto}
 .brand td{vertical-align:middle}
 .brand .logo{padding-right:3mm}
-.brand .logo img{display:block;height:14mm;max-width:45mm;object-fit:contain}
+.brand .logo img{display:block;height:14mm;max-width:55mm;object-fit:contain}
 .brand .initial{display:block;width:14mm;height:14mm;border-radius:3mm;background:var(--accent);color:#fff;font-weight:700;font-size:12pt;text-align:center;line-height:14mm}
 .brand h1{font-size:13pt;font-weight:700;line-height:1.25}
 .brand p{font-size:7.5pt;color:var(--muted)}
@@ -73,6 +73,8 @@ table.air .sub{white-space:normal}
 
 .ftr{text-align:center;font-size:7.5pt;color:var(--muted);overflow-wrap:anywhere}
 .ftr .contacts{border-top:1px solid var(--line);padding:3mm 0 2mm}
+.ftr .contact{display:inline-block;margin:0 2.5mm}
+.ftr .contact img{width:2.8mm;height:2.8mm;margin-right:.8mm;vertical-align:-.4mm}
 .ftr .rule{height:2px;background:var(--accent);margin-bottom:6mm}
 
 @media screen{

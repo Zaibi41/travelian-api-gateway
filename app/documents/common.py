@@ -8,7 +8,6 @@ from app.documents.model import Brand, Cell, Column, Section
 from app.documents.render import data_uri
 from app.services import itinerary_pdf as base
 
-TRAVELIAN_TAGLINE = "Air tickets · Hotels · Visas · Umrah"
 
 
 def money(minor: int, currency: str | None) -> str:
@@ -33,8 +32,14 @@ def brand(agency_id: str | None, sender: dict | None = None) -> Brand:
     """The letterhead of the issuer: the agency's own name, logo, tagline and filled-in contacts (never Travelian's), or
     Travelian's. sender: the agency's details when the caller already has them (as app.db.quotations.sender gives)."""
     if not agency_id:
-        contacts = base.footer_parts(None)
-        return Brand("Travelian", TRAVELIAN_TAGLINE, contacts)  # its mark is the "T" of the design
+        from app.services import site_contact
+        from app.services.email_templates import ADDRESS
+
+        # Travelian's tagline and office address are what Website > Branding saved.
+        saved = site_contact.saved()
+        contacts = [*base.footer_parts(None), (saved.office_address if saved else None) or ADDRESS]
+        logo = base.ASSETS / "travelian-logo.png"
+        return Brand("Travelian", saved.tagline if saved else None, contacts, data_uri(logo.read_bytes()))
     from app.db import quotations as store
 
     sender = sender if sender is not None else store.sender(agency_id)
@@ -82,12 +87,30 @@ def city_name(code: str | None) -> str:
     return base.city(code) or code
 
 
-def flight_section(heading: str, rows: list[list[Cell]]) -> Section:
-    return Section([Column("Flight"), Column("Departure"), Column("Arrival"), Column("Duration"), Column("Class / Status")],
+def hotel_section(lines: list[dict], currency: str | None, heading: str = "Accommodation") -> Section | None:
+    """Priced hotel lines: amount = rooms x nights x rate per night."""
+    from app.db.quotations import extra_amount, hotel_nights
+
+    rows = []
+    for line in lines:
+        nights = hotel_nights(line)
+        stay = f"{day(date.fromisoformat(str(line['check_in'])))} – {day(date.fromisoformat(str(line['check_out'])))}"
+        rows.append([Cell(line["hotel"], [line["city"]] if line.get("city") else [], strong=True),
+                     Cell(stay, [f"{nights} night{'' if nights == 1 else 's'}"]),
+                     Cell(line.get("room_type") or "", [line["meal"]] if line.get("meal") else []), Cell(str(line["rooms"])),
+                     Cell(money(line["rate_minor"], currency)), Cell(money(extra_amount(line), currency))])
+    if not rows:
+        return None
+    return Section([Column("Hotel"), Column("Stay"), Column("Room / Meal"), Column("Rooms", "c"), Column("Rate / night", "r"),
+                    Column("Amount", "r")], rows, heading).trimmed()
+
+
+def flight_section(heading: str, rows: list[list[Cell]], last: str = "Class / Status") -> Section:
+    return Section([Column("Flight"), Column("Departure"), Column("Arrival"), Column("Duration"), Column(last)],
                    rows, heading).trimmed()
 
 
-def flight_sections(segments: list[dict], rows: list[list[Cell]]) -> list[Section]:
+def flight_sections(segments: list[dict], rows: list[list[Cell]], status_column: str = "Class / Status") -> list[Section]:
     """One table per direction (multi-city: per flight), headed 'Outbound · Lahore → Dubai · 3h 15m'."""
     groups: list[tuple[tuple, list[int]]] = []
     for index, segment in enumerate(segments):
@@ -101,5 +124,5 @@ def flight_sections(segments: list[dict], rows: list[list[Cell]]) -> list[Sectio
         label = f"Flight {leg}" if leg else "Return" if direction == "return" else "Outbound"
         route = f"{city_name(first.get('origin'))} → {city_name(last.get('destination'))}"
         total = span(segments[indexes[0]].get("duration_minutes")) if len(indexes) == 1 else ""
-        sections.append(flight_section(" · ".join(part for part in (label, route, total) if part), [rows[i] for i in indexes]))
+        sections.append(flight_section(" · ".join(part for part in (label, route, total) if part), [rows[i] for i in indexes], status_column))
     return sections

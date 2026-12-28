@@ -49,10 +49,24 @@ def _stylesheet(embedded: bool) -> str:
     return "\n".join(faces) + "\n" + (HERE / "document.css").read_text(encoding="utf-8")
 
 
+def _icon(path: str) -> str:
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#1E4E8C"><path d="{path}"/></svg>'
+    return data_uri(svg.encode(), "image/svg+xml")
+
+
+#: The footer's small marks, one for each kind of contact (Brand.footer).
+ICONS = {
+    "phone": _icon("M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"),
+    "email": _icon("M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm8 9 8-5V6l-8 5-8-5v2z"),
+    "website": _icon("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15 15 0 0 0-1.3-3.4A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8 8 0 0 1 0-4h3.4a16 16 0 0 0 0 4zm.8 2h3a15 15 0 0 0 1.3 3.4A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.3-3.4A15 15 0 0 0 8.1 8zM12 20c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a15 15 0 0 1 0-4h4.6a15 15 0 0 1 0 4zm.3 5.4c.6-1 1-2.2 1.3-3.4h3a8 8 0 0 1-4.3 3.4zM16.3 14a16 16 0 0 0 0-4h3.4a8 8 0 0 1 0 4z"),
+    "address": _icon("M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"),
+}
+
+
 def html(document: Document, *, embedded: bool = True) -> str:
     """The one page of the document. embedded: fonts inside, for showing in a browser."""
     lines = len(document.meta)
-    return _templates.get_template("template.html").render(doc=document, css=_stylesheet(embedded), header_lines=max(2, min(lines, 7)))
+    return _templates.get_template("template.html").render(doc=document, css=_stylesheet(embedded), icons=ICONS, header_lines=max(2, min(lines, 7)))
 
 
 def _no_fetching(url: str, *args, **kwargs):

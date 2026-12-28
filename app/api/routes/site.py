@@ -52,6 +52,13 @@ class SiteContact(BaseModel):
     phone: str = Field(max_length=24)
     whatsapp: str = Field(max_length=24)
     email: str = Field(max_length=254)
+    tagline: str | None = Field(None, max_length=100, description="Under the name on Travelian's documents.")
+    office_address: str | None = Field(None, max_length=200, description="In the footer of Travelian's documents.")
+
+    @field_validator("tagline", "office_address")
+    @classmethod
+    def one_line(cls, value: str | None) -> str | None:
+        return " ".join((value or "").split()) or None
 
     @field_validator("phone", "whatsapp")
     @classmethod

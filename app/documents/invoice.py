@@ -51,10 +51,13 @@ def from_pnr(invoice, conversion, travelers: list, brand, accounts: list, now: d
              common.airport_cell(s["destination"], s["arrival_local"]), Cell(common.span(s["duration_minutes"])), Cell()] for s in segments]
     if rows:
         result.sections.append(common.flight_section("Flights", rows))
+    hotels = common.hotel_section([{"kind": "hotel", **hotel.model_dump(mode="json")} for hotel in invoice.hotels], "PKR")
+    if hotels:
+        result.sections.append(hotels)
     result.sections.append(_lines(
         [Column("#", "c", "narrow"), Column("Description"), Column("Amount", "r")],
         [[Cell(str(i)), Cell(line.description), Cell(money(line.amount_minor, "PKR"))] for i, line in enumerate(invoice.lines, 1)]))
-    subtotal = sum(line.amount_minor for line in invoice.lines)
+    subtotal = invoice.items_total
     total = subtotal - invoice.discount_minor + invoice.tax_minor
     due = total if invoice.amount_due_minor is None else invoice.amount_due_minor
     if invoice.discount_minor or invoice.tax_minor:

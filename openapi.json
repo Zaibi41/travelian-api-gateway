@@ -10938,6 +10938,95 @@
         "title": "ExpenseView",
         "type": "object"
       },
+      "ExtraHotelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "hotel": {
+            "description": "The hotel's name.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Hotel",
+            "type": "string"
+          },
+          "kind": {
+            "const": "hotel",
+            "title": "Kind",
+            "type": "string"
+          },
+          "meal": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meal"
+          },
+          "rate_minor": {
+            "description": "One room for one night, as the customer pays it: no markup is added.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          },
+          "room_type": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Type"
+          },
+          "rooms": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Rooms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "hotel",
+          "check_in",
+          "check_out",
+          "rooms",
+          "rate_minor"
+        ],
+        "title": "ExtraHotelInput",
+        "type": "object"
+      },
       "ExtraServiceInput": {
         "additionalProperties": false,
         "properties": {
@@ -16308,6 +16397,104 @@
         "title": "HotelExchangeRateInput",
         "type": "object"
       },
+      "HotelExtraLine": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/FlightMoney"
+          },
+          "check_in": {
+            "format": "date",
+            "title": "Check In",
+            "type": "string"
+          },
+          "check_out": {
+            "format": "date",
+            "title": "Check Out",
+            "type": "string"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "hotel": {
+            "description": "The hotel's name.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Hotel",
+            "type": "string"
+          },
+          "kind": {
+            "const": "hotel",
+            "title": "Kind",
+            "type": "string"
+          },
+          "meal": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meal"
+          },
+          "nights": {
+            "title": "Nights",
+            "type": "integer"
+          },
+          "rate_minor": {
+            "description": "One room for one night, as the customer pays it: no markup is added.",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Rate Minor",
+            "type": "integer"
+          },
+          "room_type": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Type"
+          },
+          "rooms": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Rooms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "hotel",
+          "check_in",
+          "check_out",
+          "rooms",
+          "rate_minor",
+          "nights",
+          "amount"
+        ],
+        "title": "HotelExtraLine",
+        "type": "object"
+      },
       "HotelGuest": {
         "properties": {
           "first_name": {
@@ -18821,10 +19008,11 @@
             "title": "Expected Total Minor"
           },
           "extra_lines": {
-            "description": "Visa, transport and other priced lines.",
+            "description": "Visa, hotel, transport and other priced lines.",
             "items": {
               "discriminator": {
                 "mapping": {
+                  "hotel": "#/components/schemas/ExtraHotelInput",
                   "service": "#/components/schemas/ExtraServiceInput",
                   "visa": "#/components/schemas/ExtraVisaInput"
                 },
@@ -18836,6 +19024,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/ExtraServiceInput"
+                },
+                {
+                  "$ref": "#/components/schemas/ExtraHotelInput"
                 }
               ]
             },
@@ -22030,6 +22221,15 @@
             "title": "Discount Minor",
             "type": "integer"
           },
+          "hotels": {
+            "description": "Priced hotel stays: rooms x nights x rate per night.",
+            "items": {
+              "$ref": "#/components/schemas/ExtraHotelInput"
+            },
+            "maxItems": 10,
+            "title": "Hotels",
+            "type": "array"
+          },
           "invoice_number": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9/_.-]{0,39}$",
             "title": "Invoice Number",
@@ -23408,6 +23608,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ServiceExtraLine"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HotelExtraLine"
                     }
                   ]
                 },
@@ -24336,6 +24539,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ServiceExtraLine"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HotelExtraLine"
                     }
                   ]
                 },
@@ -29579,10 +29785,36 @@
             "title": "Email",
             "type": "string"
           },
+          "office_address": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In the footer of Travelian's documents.",
+            "title": "Office Address"
+          },
           "phone": {
             "maxLength": 24,
             "title": "Phone",
             "type": "string"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Under the name on Travelian's documents.",
+            "title": "Tagline"
           },
           "whatsapp": {
             "maxLength": 24,

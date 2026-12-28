@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 from sqlalchemy import text
@@ -23,8 +23,14 @@ _SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, a.c
        FROM quotations q LEFT JOIN agencies a ON a.id = q.agency_id LEFT JOIN bookings bk ON bk.id = q.booking_id LEFT JOIN users u ON u.id = q.created_by_user_id"""
 
 
+def hotel_nights(line: dict) -> int:
+    return (date.fromisoformat(str(line["check_out"])) - date.fromisoformat(str(line["check_in"]))).days
+
+
 def extra_amount(line: dict) -> int:
-    """The price of one visa or service line: the only place it is multiplied."""
+    """The price of one visa, hotel or service line: the only place it is multiplied."""
+    if line["kind"] == "hotel":
+        return line["rooms"] * hotel_nights(line) * line["rate_minor"]
     if line["kind"] == "visa":
         return line["passengers"] * line["fee_minor"]
     return line["quantity"] * line["rate_minor"]
