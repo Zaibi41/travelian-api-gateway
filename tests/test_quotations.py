@@ -671,16 +671,17 @@ def test_an_agency_quote_with_a_logo_serves_that_agencys_logo_and_links_it(api):
         assert body["logo_url"].endswith("/v1/public/quotations/" + "T" * 32 + "/logo") and body["quoted_by"] == "Al Noor"
         logo = api.get("/v1/public/quotations/" + "T" * 32 + "/logo")
         assert logo.status_code == 200 and logo.headers["content-type"] == "image/png" and logo.content == _png()
-        assert api.get("/v1/public/quotations/" + "T" * 32 + "/pdf").content.startswith(b"%PDF")
-    with patch.object(store, "logo_of", return_value=("image/png", _png())) as lookup:
+        with patch.object(store, "logo_of_agency", return_value=("image/png", _png())):
+            assert api.get("/v1/public/quotations/" + "T" * 32 + "/pdf").content.startswith(b"%PDF")
+    with patch.object(store, "logo_of_agency", return_value=("image/png", _png())) as lookup:
         from app.services import quotation_pdf
         assert quotation_pdf.render(mine, NOW).startswith(b"%PDF")
         assert lookup.called   # the agency's logo is the one the PDF header reads
 
 
-def test_an_agency_quote_without_a_logo_has_no_logo_link_and_prints_travelians(api):
+def test_an_agency_quote_without_a_logo_has_no_logo_link_and_names_the_agency(api):
     plain = quotation(agency_id="agency-a", agency_name="Al Noor", has_logo=False)
-    with patch.object(store, "get_by_token", return_value=plain), patch.object(store, "logo_of") as lookup:
+    with patch.object(store, "get_by_token", return_value=plain), patch.object(store, "logo_of_agency") as lookup:
         assert "logo_url" not in api.get("/v1/public/quotations/" + "T" * 32).json()
         assert api.get("/v1/public/quotations/" + "T" * 32 + "/logo").status_code == 404
         from app.services import quotation_pdf
@@ -695,9 +696,9 @@ def test_a_back_office_quote_never_has_an_agency_logo(api):
         assert api.get("/v1/public/quotations/" + "T" * 32 + "/logo").status_code == 404
 
 
-def test_an_unreadable_agency_logo_falls_back_to_travelians_in_the_pdf():
+def test_an_unreadable_agency_logo_names_the_agency_in_the_pdf():
     from app.services import quotation_pdf
-    with patch.object(store, "logo_of", return_value=("image/png", b"not an image")):
+    with patch.object(store, "logo_of_agency", return_value=("image/png", b"not an image")):
         assert quotation_pdf.render(quotation(agency_id="agency-a", agency_name="Al Noor", has_logo=True), NOW).startswith(b"%PDF")
 
 
@@ -796,8 +797,8 @@ def test_the_image_is_a_phone_width_png_and_an_agencys_carries_only_its_own_deta
     import pymupdf
     with pymupdf.open(stream=quotation_image._pdf(mine, NOW), filetype="pdf") as document:
         words = document[0].get_text()
-    assert "+92 300 1234567" in words and "Price: Rs 95,000" in words and "Al Noor" in words
-    assert all(line in words for _, line in service.flight_lines(mine.itinerary[0], False))
+    assert "+92 300 1234567" in words and "Total Price" in words and "Rs 95,000" in words and "Al Noor" in words
+    assert all(line in " ".join(words.split()) for _, line in service.flight_lines(mine.itinerary[0], False))
     for dropped in ("Valid", "Meal", "Total fare", "local at each airport", "Fare:", "Travelian"):
         assert dropped not in words
     for leaked in (itinerary_pdf.TRAVELIAN["phone"], itinerary_pdf.TRAVELIAN["email"], "AIRSIALAPI", "southair", "Rs 5,000", "Rs 90,000"):
