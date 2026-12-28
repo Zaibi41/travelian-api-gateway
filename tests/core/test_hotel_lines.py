@@ -1,10 +1,13 @@
 """Priced hotel lines on manual quotes and PNR invoices: amount = rooms x nights x rate, computed here."""
 
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
 import pytest
 from pydantic import ValidationError
 
 from app.db.quotations import extra_amount
-from app.documents import common
+from app.documents import common, invoice
 from app.schemas.pnr_converter import PnrInvoice
 from app.services import site_contact
 
@@ -45,3 +48,16 @@ def test_travelians_tagline_and_address_come_from_branding(monkeypatch):
     brand = common.brand(None)
     assert brand.tagline == "Synthetic tagline"
     assert ("address", "1 Sample Road") in brand.footer and [kind for kind, _ in brand.footer] == ["phone", "email", "website", "address"]
+
+
+def test_the_invoice_is_one_table_with_qty_and_rate(monkeypatch):
+    monkeypatch.setattr(site_contact, "saved", lambda: None)
+    body = PnrInvoice(text="x", invoice_number="INV-2", bill_to_name="Sample", hotels=[STAY],
+                      lines=[{"description": "Air ticket · Adult", "amount_minor": 100_000, "quantity": 2}])
+    document = invoice.from_pnr(body, SimpleNamespace(flights=[]), [], common.brand(None), [], datetime.now(timezone.utc), None)
+    (table,) = document.sections
+    assert [column.label for column in table.columns] == ["#", "Description", "Qty", "Rate", "Amount"]
+    assert [[cell.main for cell in row] for row in table.rows] == [
+        ["1", "Air ticket · Adult", "2", "PKR 1,000", "PKR 2,000"],
+        ["2", "Synthetic Hotel, Dubai", "8", "PKR 18,000", "PKR 144,000"]]
+    assert table.rows[1][1].sub == ["12–16 Mar 2027 · 4 nights · 2 rooms · Twin · Breakfast"]

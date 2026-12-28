@@ -23,7 +23,8 @@ class PnrText(BaseModel):
 class PnrInvoiceLine(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     description: str = Field(min_length=1, max_length=160)
-    amount_minor: int = Field(ge=0, le=MAX_AMOUNT, description="Paisa, as typed by the agent.")
+    quantity: int = Field(default=1, ge=1, le=999, description="Printed as Qty: the amount is quantity x amount_minor.")
+    amount_minor: int = Field(ge=0, le=MAX_AMOUNT, description="The rate: paisa for one, as typed by the agent.")
 
 
 class PnrInvoice(PnrText):
@@ -42,7 +43,7 @@ class PnrInvoice(PnrText):
     @property
     def items_total(self) -> int:
         hotels = sum(hotel.rooms * (hotel.check_out - hotel.check_in).days * hotel.rate_minor for hotel in self.hotels)
-        return sum(line.amount_minor for line in self.lines) + hotels
+        return sum(line.quantity * line.amount_minor for line in self.lines) + hotels
 
     @model_validator(mode="after")
     def amounts_fit(self) -> "PnrInvoice":

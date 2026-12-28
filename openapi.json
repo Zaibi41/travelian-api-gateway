@@ -22273,7 +22273,7 @@
         "additionalProperties": false,
         "properties": {
           "amount_minor": {
-            "description": "Paisa, as typed by the agent.",
+            "description": "The rate: paisa for one, as typed by the agent.",
             "maximum": 100000000000.0,
             "minimum": 0.0,
             "title": "Amount Minor",
@@ -22284,6 +22284,14 @@
             "minLength": 1,
             "title": "Description",
             "type": "string"
+          },
+          "quantity": {
+            "default": 1,
+            "description": "Printed as Qty: the amount is quantity x amount_minor.",
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
           }
         },
         "required": [

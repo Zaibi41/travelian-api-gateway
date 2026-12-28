@@ -47,7 +47,7 @@ flight = Quotation(id="2", number=10031, customer_name="Ayesha Malik", customer_
                  {"kind": "service", "name": "Dubai airport transfers", "quantity": 2, "rate_minor": 900000}],
     quote_terms="Fares are not held and may change until the ticket is issued.\nPlease check passport validity and visa rules before travel.", **base)
 body = PnrInvoice(text="x", invoice_number="INV-000045", bill_to_name="Ayesha Malik", bill_to_details="+92 321 7654321\nayesha@example.com\nHouse 12, Street 4, Lahore",
-    lines=[{"description": "Air ticket · Adult × 2", "amount_minor": 33000000}, {"description": "Air ticket · Child", "amount_minor": 13200000}], discount_minor=600000, amount_due_minor=15600000)
+    lines=[{"description": "Air ticket · Adult", "amount_minor": 16500000, "quantity": 2}, {"description": "Air ticket · Child", "amount_minor": 13200000}], discount_minor=600000, amount_due_minor=15600000)
 class A: bank_name, account_title, account_number, iban = "Bank name", "Account title", "0000000000", "PK00XXXX0000000000000000"
 def conv():
     N = SimpleNamespace
