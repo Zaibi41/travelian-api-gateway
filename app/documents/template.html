@@ -6,7 +6,7 @@
 <title>{{ doc.title }}</title>
 <style>{{ css|safe }}</style>
 </head>
-<body class="h{{ header_lines }}">
+<body class="h{{ header_lines }}{% if doc.style %} {{ doc.style }}{% endif %}">
 <div class="page">
   <div class="hdr">
     <table class="hdr-in"><tr>
@@ -58,7 +58,8 @@
       {% for row in section.rows %}
       <tr>{% for cell in row %}<td class="{{ section.columns[loop.index0].align }}">
         {% if cell.logo or cell.badge %}<table class="air"><tr><td class="mark">{% if cell.logo %}<img src="{{ cell.logo }}" alt="">{% else %}<span class="badge">{{ cell.badge }}</span>{% endif %}</td><td>{% endif %}
-        {% if cell.lead %}<b>{{ cell.lead }}</b>{% if cell.main %} · {% endif %}{% endif %}{% if cell.strong %}<b>{{ cell.main }}</b>{% else %}{{ cell.main }}{% endif %}
+        {% if cell.lead %}<span class="when"><b>{{ cell.lead }}</b>{% if cell.main %} · {% endif %}{% endif %}{% if cell.strong %}<b>{{ cell.main }}</b>{% else %}{{ cell.main }}{% endif %}{% if cell.lead %}</span>{% endif %}
+        {% if cell.mid %}<span class="mid">{{ cell.mid }}</span>{% endif %}
         {% for line in cell.sub %}<span class="sub">{{ line }}</span>{% endfor %}
         {% if cell.logo or cell.badge %}</td></tr></table>{% endif %}
       </td>{% endfor %}</tr>

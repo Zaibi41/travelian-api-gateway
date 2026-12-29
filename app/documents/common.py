@@ -49,7 +49,7 @@ def brand(agency_id: str | None, sender: dict | None = None) -> Brand:
                  data_uri(found[1]) if found else None)
 
 
-def airport_cell(code: str | None, when: str | None, terminal: str | None = None) -> Cell:
+def airport_cell(code: str | None, when: str | None, terminal: str | None = None, split: bool = False) -> Cell:
     """'04:30 · Fri, 12 Mar 2027' over 'Lahore (LHE) · Allama Iqbal International Airport'."""
     from app.services import pnr_converter
 
@@ -65,18 +65,22 @@ def airport_cell(code: str | None, when: str | None, terminal: str | None = None
         clock = f"{moment:%H:%M}" if "T" in when else ""
     except ValueError:
         pass
+    if split:  # city (code) on its own line, the airport under it
+        return Cell(when_day, [name.removesuffix(" Airport")] if name else [], lead=clock, mid=place)
     sub = " · ".join(part for part in (place, name) if part)
     return Cell(when_day, [sub] if sub else [], lead=clock)
 
 
-def airline_cell(segment: dict) -> Cell:
-    """The airline's logo (else its two letters), the flight number and the airline."""
+def airline_cell(segment: dict, name_first: bool = False) -> Cell:
+    """The airline's logo (else its two letters), the flight number and the airline. With name_first a known airline
+    name decides the logo, whatever code the flight number carries."""
     from app.services import airline_logos
 
     code, name, number = base.airline_of(segment)
-    found_code, data = airline_logos.logo_for(code, name)
+    logo_code = (airline_logos.code_of(name) if name_first else None) or code
+    found_code, data = airline_logos.logo_for(logo_code, name)
     logo = data_uri(data) if data else None
-    badge = None if logo else (found_code or code)
+    badge = None if logo else (found_code or logo_code)
     if number:
         return Cell(number, [name] if name else [], strong=True, logo=logo, badge=badge)
     return Cell(name or "", strong=True, logo=logo, badge=badge)

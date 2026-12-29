@@ -14,9 +14,10 @@ class Cell:
     strong: bool = False
     logo: str | None = None  # data: URI of an airline logo
     badge: str | None = None  # the airline's two letters, when there is no logo
+    mid: str = ""  # a second line in the main colour (quotations: "Lahore (LHE)")
 
     def empty(self) -> bool:
-        return not (self.main or self.lead or self.sub or self.logo or self.badge)
+        return not (self.main or self.lead or self.sub or self.logo or self.badge or self.mid)
 
 
 @dataclass
@@ -87,3 +88,4 @@ class Document:
     stamp: str | None = None
     stamp_warning: bool = False
     title: str = ""  # the PDF's title
+    style: str = ""  # an extra body class: "q" is the quotation's own look

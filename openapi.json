@@ -18822,6 +18822,20 @@
             "title": "Origin",
             "type": "string"
           },
+          "status": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed under the class, as typed (e.g. Confirmed).",
+            "title": "Status"
+          },
           "stops": {
             "default": 0,
             "maximum": 3.0,
@@ -25066,6 +25080,17 @@
           "origin": {
             "title": "Origin",
             "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           },
           "stop_cities": {
             "default": [],
