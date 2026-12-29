@@ -154,11 +154,11 @@ def test_a_wrong_flight_quote_is_refused(api, change):
       "8 nights", "450 m", "to the Haram", "Breakfast", "Hotel Taiba", "6 nights", "to Masjid an-Nabawi", "PACKAGE PRICE", "Adult · Sharing",
       "PKR 202,611", "Adult · Quad room", "PKR 222,500", "Child", "PKR 152,500", "Infant", "PKR 40,000", "Adult · Triple room", "PKR 242,500", "INCLUSIONS",
       "Visa", "Transport", "Ticket not included", "Private car, airport to hotel", "Total package price", "PKR 880,222", "Passport valid for 6 months.",
-      "Valid until", "Prepared by"]),
+      "Valid until"]),
     (FLIGHT, ["Quotation for Bilal", "Saudia SV 735", "Baggage: 2x23 kg", "Adult: Rs 110,000 × 2", "Infant: Rs 11,000 × 1",
               "Total: Rs 231,000", "Non-refundable, date change Rs 5,000", "Valid until"],
      ["QUOTATION", "Al Noor", "PREPARED FOR", "Bilal", "SV 735", "Saudia", "Baggage: 2x23 kg", "AIR FARES", "PKR 110,000", "PKR 11,000",
-      "Total price", "PKR 231,000", "Non-refundable, date change Rs 5,000", "Valid until", "Prepared by"]),
+      "Total package price", "PKR 231,000", "Non-refundable, date change Rs 5,000", "Valid until"]),
 ])
 def test_the_image_pdf_message_and_public_page_have_the_quote_and_nothing_internal(api, body, shown, on_page):
     made = create(api, body)
@@ -288,7 +288,8 @@ def test_nights_are_worked_out_from_check_in_and_check_out(api):
     made = create(api)
     assert (made["package"]["makkah"]["nights"], made["package"]["madinah"]["nights"]) == (8, 6)
     assert "nights" not in made["manual"]["umrah"]["makkah"]
-    assert "6 Feb 2027 – 14 Feb 2027" in words(api.get(f"/v1/quotations/{made['id']}/pdf").content)
+    stay = " – ".join(f"{day.day} {day:%b %Y}" for day in (date.fromisoformat(GO), date.fromisoformat(MID)))  # the dates move with today
+    assert stay in " ".join(words(api.get(f"/v1/quotations/{made['id']}/pdf").content).split())
     for change in ({"check_out": GO}, {"nights": 3}):
         package = {**UMRAH["umrah"], "makkah": {**UMRAH["umrah"]["makkah"], **change}}
         assert api.post("/v1/quotations/manual", json={**UMRAH, "umrah": package}).status_code == 422

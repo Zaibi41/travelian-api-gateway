@@ -103,6 +103,7 @@ class ManualFlightInput(_Typed):
     baggage: _text(40) | None = None
     meal: _text(40) | None = None
     fare_name: _text(40) | None = None
+    status: _text(20) | None = Field(None, description="Printed under the class, as typed (e.g. Confirmed).")
 
 
 class ManualHotelInput(_Typed):
@@ -355,6 +356,7 @@ class QuoteFlight(BaseModel):
     fare_name: str | None = None
     baggage: str | None = None
     meal: str | None = None
+    status: str | None = None
     # Nothing here names a supplier: a manual flight carries only what is typed for the customer.
 
 

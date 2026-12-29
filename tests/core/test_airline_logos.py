@@ -90,3 +90,12 @@ def test_offline_manifest_gives_code_badges(monkeypatch):
     assert airline_logos.manifest() is None
     assert common.airline_cell({"airline_code": "PK", "airline_name": "PIA", "flight_number": "PK1"}).badge == "PK"
     assert itinerary_pdf.AIRLINES["GF"] == "Gulf Air"
+
+
+def test_a_quotation_takes_the_logo_of_the_airline_typed_not_of_the_flight_number(site):
+    flight = {"airline_name": "AirSial", "flight_number": "PK143"}
+    assert common.airline_cell(flight, name_first=True).logo == common.data_uri(PNG)
+    assert site[-1] == "https://travelian.pk/airline-logos/airsial-mark.png"
+    unlisted = common.airline_cell({"airline_name": "Unknown Air", "flight_number": "GF5"}, name_first=True)
+    assert unlisted.logo and site[-1] == "https://travelian.pk/airline-logos/gulf-air.png"  # name not listed: the number's code
+    assert common.airline_cell(flight).badge == "PK"  # other documents (itinerary) keep following the number

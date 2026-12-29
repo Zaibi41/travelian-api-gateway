@@ -94,6 +94,12 @@ def resolve(code: str | None, name: str | None) -> tuple[str | None, str | None]
     return code, path
 
 
+def code_of(name: str | None) -> str | None:
+    """The IATA code the manifest has for an airline name; None when the name isn't listed."""
+    found = manifest()
+    return found.codes.get((name or "").strip().lower()) if found else None
+
+
 def image_bytes(path: str | None) -> bytes | None:
     """The logo file's bytes (PNG / JPEG, at most 2 MB), or None."""
     if not path or not LOGO_PATH.match(path):

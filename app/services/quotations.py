@@ -45,7 +45,7 @@ MAX_VALIDITY = timedelta(days=30)
 DEFAULT_VALIDITY = timedelta(hours=24)
 #: What of a flight is kept: what the customer is shown. No provider, supplier name, cost or internal reference.
 _FLIGHT_KEYS = ("direction", "leg", "origin", "destination", "airline_code", "airline_name", "flight_number", "departure_local",
-                "arrival_local", "duration_minutes", "stops", "stop_cities", "layovers", "fare_name", "baggage", "meal", "refundable")
+                "arrival_local", "duration_minutes", "stops", "stop_cities", "layovers", "fare_name", "baggage", "meal", "refundable", "status")
 
 
 class QuotationError(Exception):
@@ -275,7 +275,7 @@ def _manual_flight(flight, leg: int | None) -> dict:
             "airline_name": flight.airline, "flight_number": flight.flight_number,
             "departure_local": f"{flight.date.isoformat()}T{flight.departure_time}", "arrival_local": f"{lands.isoformat()}T{flight.arrival_time}",
             "stops": max(flight.stops, len(flight.via)), "stop_cities": list(flight.via), "baggage": flight.baggage, "meal": flight.meal,
-            "fare_name": flight.fare_name}
+            "fare_name": flight.fare_name, "status": flight.status}
     return {key: value for key, value in kept.items() if value is not None}
 
 
@@ -351,7 +351,7 @@ def _typed(quotation: Quotation) -> ManualQuotationCreate:
     flights = [{"direction": f.get("direction", "outbound"), "origin": f["origin"], "destination": f["destination"], "airline": f["airline_name"],
                 "flight_number": f["flight_number"], "date": f["departure_local"][:10], "departure_time": f["departure_local"][11:16],
                 "arrival_time": f["arrival_local"][11:16], "stops": f.get("stops", 0), "via": f.get("stop_cities", []),
-                "baggage": f.get("baggage"), "meal": f.get("meal"), "fare_name": f.get("fare_name")} for f in quotation.itinerary]
+                "baggage": f.get("baggage"), "meal": f.get("meal"), "fare_name": f.get("fare_name"), "status": f.get("status")} for f in quotation.itinerary]
     trip_type = None
     if quotation.product == "flight":
         trip_type = ("multicity" if any(f.get("leg") for f in quotation.itinerary)

@@ -13,6 +13,11 @@ from app.schemas.quotations import ROOM_KINDS
 from app.services import baggage, group_terms, itinerary_pdf as base, quotations as service
 
 _EXPIRED = "This quotation has expired. Ask for a new one."
+#: Printed when the sender has no terms of their own (the owner's sample).
+_STANDARD_TERMS = ("Fares and availability are subject to change until tickets are issued.",
+                   "Hotel rates are per room per night unless stated otherwise.",
+                   "Visa approval is at the sole discretion of the embassy; visa fees are non-refundable.",
+                   "Cancellation and change penalties apply as per airline and hotel policy.")
 
 
 def _stops(flight: dict, group: bool) -> str:
@@ -23,7 +28,7 @@ def _stops(flight: dict, group: bool) -> str:
             return ""  # a group fare doesn't say: nothing is claimed
         stops = len(cities)
     if not stops:
-        return "Non-stop"
+        return ""  # a direct flight is just its duration
     return service.stops_line(flight, group)
 
 
@@ -35,16 +40,16 @@ def _flight_rows(quotation: Quotation) -> list[list[Cell]]:
     for flight in quotation.itinerary:
         fare = flight.get("fare_name") or ""
         main = cabin or fare
-        bags = baggage.bags_text(flight.get("baggage"))
-        extras = [fare if cabin else "", bags, base.meal(flight["meal"]) if flight.get("meal") else ""]
+        bags = baggage.bags_text(flight["baggage"]) if flight.get("baggage") else ""
+        extras = [flight.get("status") or "", fare if cabin else "", bags, base.meal(flight["meal"]) if flight.get("meal") else ""]
         duration = common.span(flight.get("duration_minutes"))
         stops = _stops(flight, group)
         rows.append([
-            common.airline_cell(flight),
-            common.airport_cell(flight.get("origin"), flight.get("departure_local")),
-            common.airport_cell(flight.get("destination"), flight.get("arrival_local")),
+            common.airline_cell(flight, name_first=True),  # the name typed, not the number's code
+            common.airport_cell(flight.get("origin"), flight.get("departure_local"), split=True),
+            common.airport_cell(flight.get("destination"), flight.get("arrival_local"), split=True),
             Cell(duration, [stops] if stops else []) if duration else Cell(stops),
-            Cell(main, [" · ".join(part for part in extras if part)]),
+            Cell(main, [part for part in extras if part]),
         ])
     return rows
 
@@ -74,15 +79,12 @@ def _trip_box(quotation: Quotation) -> Box:
         title = package["name"] + (f" · from {city}" if city else "")
         dates = _dates(package.get("departure_date"), package.get("return_date"))
     else:
+        # First departure to last arrival, as the flights say.
         flights = quotation.itinerary
-        if trip.multi_city:
-            route = " → ".join([common.city_name(flights[0].get("origin")), *(common.city_name(f.get("destination")) for f in flights)])
-            title = f"Multi-city · {route}"
-        else:
-            arrow, label = ("⇄", "Return") if trip.return_date else ("→", "One-way")
-            title = f"{label} · {common.city_name(trip.origin)} {arrow} {common.city_name(trip.destination)}"
-        dates = _dates(trip.departure_date.isoformat() if trip.departure_date else None,
-                       trip.return_date.isoformat() if trip.return_date else None)
+        title = "Flight"
+        leaves = (flights[0].get("departure_local") or "")[:10] if flights else ""
+        lands = (flights[-1].get("arrival_local") or "")[:10] if flights else ""
+        dates = _dates(leaves or (trip.departure_date.isoformat() if trip.departure_date else None), lands or None)
     line = " · ".join(part for part in (dates, _party(quotation), trip.cabin.replace("_", " ").capitalize() if trip.cabin and trip.cabin != "economy" else "") if part)
     return Box("Trip summary", title, [line] if line else [])
 
@@ -155,13 +157,13 @@ def _extras(quotation: Quotation) -> list[Section]:
 
 def _totals(quotation: Quotation, document: Document) -> None:
     currency = quotation.currency
-    if quotation.discount_minor or quotation.tax_minor:
+    if quotation.discount_minor or quotation.tax_minor or (quotation.price_lines and service.added(quotation, "show_per_person")):
         document.rows.append(("Subtotal", money(quotation.subtotal_minor, currency)))
     if quotation.discount_minor:
         document.rows.append(("Discount", f"– {money(quotation.discount_minor, currency)}"))
     if quotation.tax_minor:
         document.rows.append(("Tax", money(quotation.tax_minor, currency)))
-    document.bar = ("Total package price" if quotation.package else "Total price", money(quotation.total_minor, currency))
+    document.bar = ("Total package price", money(quotation.total_minor, currency))
     if quotation.show_balance:
         document.after = [("Amount received", money(quotation.received_minor, currency), False),
                           ("Balance due", money(quotation.total_minor - quotation.received_minor, currency), True)]
@@ -174,13 +176,12 @@ def document(quotation: Quotation, at: datetime) -> Document:
         "office_address": quotation.office_address})
     manual = service.is_manual(quotation)
     meta: list[list[tuple[str, str]]] = []
-    if quotation.number:
-        meta.append([("Quote", f"Q-{quotation.number}"), ("Rev", str(quotation.revision))])
     if quotation.search_request.get("pnr"):
         meta.append([("PNR", quotation.search_request["pnr"])])
+    elif quotation.number:
+        meta.append([("Quote", f"Q-{quotation.number}")])
     meta.append([("Date", common.day(quotation.created_at.astimezone(base.PKT)))])
-    meta.append([("Prepared by", quotation.prepared_by or service.quoted_by(quotation))])
-    result = Document("QUOTATION", brand, meta, title=f"{brand.name} quotation")
+    result = Document("QUOTATION", brand, meta, title=f"{brand.name} quotation", style="q")
     if quotation.status(at) == "expired":
         result.alert = _EXPIRED
     result.boxes = [box for box in (_customer_box(quotation), _trip_box(quotation)) if box]
@@ -208,6 +209,7 @@ def document(quotation: Quotation, at: datetime) -> Document:
         result.terms += [line.strip() for line in (quotation.quote_terms or "").splitlines() if line.strip()]
     elif service.is_group(quotation):
         result.terms = [group_terms.TERM]
+    result.terms = result.terms or list(_STANDARD_TERMS)
     if result.terms:
         result.terms_heading, result.bullets = "Terms & conditions", True
     return result

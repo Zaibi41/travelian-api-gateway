@@ -12,6 +12,8 @@ from app.documents.model import Box, Cell, Column, Document, Section
 from app.services import itinerary_pdf as base
 
 _GENERATED = "This is a computer-generated invoice."
+_PNR_TERMS = ("Fares are subject to availability at the time of ticketing. Hotel rates are per room per night. "
+              "Visa approval is at the discretion of the embassy.")
 _COLUMNS = [Column("#", "c", "narrow"), Column("Description"), Column("Qty", "c"), Column("Rate", "r"), Column("Amount", "r")]
 
 #: (description, muted lines under it, quantity, rate, amount), money in minor units.
@@ -80,20 +82,21 @@ def _name(traveler) -> str:
 
 def from_pnr(invoice, conversion, travelers: list, brand, accounts: list, now: datetime, pnr: str | None) -> Document:
     """invoice: app.schemas.pnr_converter.PnrInvoice. accounts: the bank accounts customers pay into (Travelian's only)."""
-    meta = [[("Invoice", invoice.invoice_number)]]
-    if pnr:
-        meta.append([("PNR", pnr)])
+    meta = [[("PNR", pnr)]] if pnr else []
+    meta.append([("Invoice", invoice.invoice_number)])
     meta.append([("Date", common.day(now.astimezone(base.PKT)))])
-    result = Document("INVOICE", brand, meta, title=f"{brand.name} invoice {invoice.invoice_number}".strip())
+    result = Document("INVOICE", brand, meta, title=f"{brand.name} invoice {invoice.invoice_number}".strip(), style="q")
     details = [line.strip() for line in (invoice.bill_to_details or "").split("\n") if line.strip()]
     result.boxes = [Box("Bill to", invoice.bill_to_name.strip(), details)]
     if accounts:
-        result.side_boxes = [
+        bank, payment = [
             Box("Bank account details", lines=[" · ".join(part for part in (
                 account.bank_name, account.account_title,
                 f"Account {account.account_number}" if account.account_number else None,
                 f"IBAN {account.iban}" if account.iban else None) if part) for account in accounts]),
             Box("Payment details", lines=[f"Bank transfer · Ref {invoice.invoice_number}"])]
+        result.boxes.append(bank)
+        result.under_boxes = [payment]
     segments = [{"origin": f.origin.code, "destination": f.destination.code, "departure_local": f.departure_local,
                  "airline_code": f.airline_code, "airline_name": f.airline_name,
                  "flight_number": f"{f.airline_code}{f.flight_number}"} for f in conversion.flights]
@@ -114,11 +117,11 @@ def from_pnr(invoice, conversion, travelers: list, brand, accounts: list, now: d
         result.rows.append(("Discount", f"– {money(invoice.discount_minor, 'PKR')}"))
     if invoice.tax_minor:
         result.rows.append(("Tax", money(invoice.tax_minor, "PKR")))
-    result.rows.append(("Total", money(total, "PKR")))
-    if total - due > 0:
+    if total - due > 0:  # "Amount due" alone says the total when nothing was received
+        result.rows.append(("Total", money(total, "PKR")))
         result.rows.append(("Amount received", money(total - due, "PKR")))
     result.bar = ("Amount due", money(due, "PKR"))
-    result.terms_heading, result.terms = "Terms & conditions", [_GENERATED]
+    result.terms_heading, result.terms = "Terms & conditions", [_PNR_TERMS, _GENERATED]
     _stamp(result, total - due, total)
     return result
 
@@ -154,7 +157,7 @@ def from_booking(booking: base.Itinerary, brand, now: datetime) -> Document:
     if booking.pnr:
         meta.append([("PNR", booking.pnr)])
     meta.append([("Date", common.day((booking.created_at or now).astimezone(base.PKT)))])
-    result = Document("INVOICE", brand, meta, title=f"{brand.name} {booking.reference}".strip())
+    result = Document("INVOICE", brand, meta, title=f"{brand.name} {booking.reference}".strip(), style="q")
     if booking.customer:
         result.boxes = [Box("Bill to", booking.customer)]
     lines = _booking_lines(booking)

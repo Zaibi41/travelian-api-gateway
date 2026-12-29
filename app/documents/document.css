@@ -77,6 +77,39 @@ table.air .sub{white-space:normal}
 .ftr .contact img{width:2.8mm;height:2.8mm;margin-right:.8mm;vertical-align:-.4mm}
 .ftr .rule{height:2px;background:var(--accent);margin-bottom:6mm}
 
+/* The look of the owner's samples: quotation, invoice and itinerary. */
+body.q{font-size:10.5pt;color:#1A1D24}
+.q .hdr-in{border-bottom:2px solid #1A1D24}
+.q .brand{width:62%}
+.q .brand .logo img{height:21mm;max-width:78mm}
+.q .brand h1{font-size:17pt}
+.q .brand p{font-size:9pt}
+.q .doc h2{font-size:19pt;white-space:nowrap}
+.q .doc p{font-size:9pt}
+.q .boxes td.box{background:#fff;padding:4mm}
+.q .lbl{font-size:8pt}
+.q .box .v{font-size:10.5pt;font-weight:700}
+.q .box .s{font-size:10pt;color:#1A1D24}
+.q h3{font-size:8.5pt}
+.q .lines th{background:#F0F3FA;font-size:8pt;padding:3mm 2.5mm}
+.q .lines td{padding:3mm 2mm;font-size:10pt}
+.q .lines th{white-space:nowrap}
+.q .lines b{white-space:nowrap}
+.q .sub{font-size:8.5pt}
+.q .mid{display:block;font-weight:400}
+.q .lines table.air td.mark{width:17mm;padding-right:2mm}
+.q .air img{width:15mm;height:14mm}
+.q .badge{width:15mm;height:15mm;line-height:15mm;font-size:11pt}
+.q table.air b{font-size:12pt}
+.q .totals .bar{font-size:13pt}
+.q .totals .bar td{padding:3.8mm}
+.q .terms{font-size:8.5pt}
+.q .ftr{font-size:9pt}
+.q .ftr .rule{height:2.4mm;border-radius:1.2mm}
+
+.q .boxes.under{margin-top:4mm}
+.q .stamp-cell{vertical-align:middle}
+
 @media screen{
   body{background:#e5e7eb}
   .page{width:210mm;min-height:297mm;margin:0 auto;background:#fff;padding:12mm 12mm 0;display:flex;flex-direction:column}
@@ -96,7 +129,13 @@ table.air .sub{white-space:normal}
   @page h6{margin-top:49.3mm}
   @page h7{margin-top:53mm}
   body.h2{page:h2} body.h3{page:h3} body.h4{page:h4} body.h5{page:h5} body.h6{page:h6} body.h7{page:h7}
+  @page q2{margin-top:45mm}
+  @page q4{margin-top:49mm}
+  @page q5{margin-top:53mm}
+  body.q.h2,body.q.h3{page:q2}
+  body.q.h4{page:q4} body.q.h5{page:q5}
   .hdr{position:running(letterhead)}
   .ftr{position:running(foot)}
   .content > :first-child{margin-top:0}
 }
+.q .when{white-space:nowrap}
