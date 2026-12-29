@@ -820,3 +820,11 @@ def test_the_image_routes_serve_a_png_and_the_share_answer_has_the_short_message
     assert "Price: Rs 95,000" in shared["image_text"] and "PDF" not in shared["image_text"]
     assert quotation(agency_id="a", agency_name="Al Noor") and service.image_text(quotation(agency_id="a", agency_name="Al Noor")).endswith("\n\nAl Noor")
     assert shared["image_whatsapp_url"].startswith("https://wa.me/?text=")
+
+
+def test_a_typed_flight_prints_its_duration_from_the_local_times():
+    from app.services import pnr_converter
+
+    assert pnr_converter.flight_minutes("LHE", "DXB", "2027-01-01T14:45", "2027-01-01T16:30") == 165  # Dubai is an hour behind
+    assert pnr_converter.flight_minutes("LHE", "ZZZ", "2027-01-01T14:45", "2027-01-01T16:30") is None
+    assert pnr_converter.flight_minutes("LHE", "DXB", "2027-01-01T14:45", "2027-01-01T01:00") is None

@@ -65,6 +65,20 @@ def _zone(code: str) -> ZoneInfo | None:
         return None
 
 
+def flight_minutes(origin: str, destination: str, departs: str, arrives: str) -> int | None:
+    """Minutes between two local times; None unless both airports' time zones are known and the answer makes sense."""
+    start_zone, end_zone = _zone((origin or "").upper()), _zone((destination or "").upper())
+    if not (start_zone and end_zone):
+        return None
+    try:
+        start = datetime.fromisoformat(departs).replace(tzinfo=start_zone).astimezone(timezone.utc)
+        end = datetime.fromisoformat(arrives).replace(tzinfo=end_zone).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    minutes = int((end - start).total_seconds() // 60)
+    return minutes if minutes > 0 else None
+
+
 @dataclass
 class _Day:
     """A date as written: the year may be missing."""

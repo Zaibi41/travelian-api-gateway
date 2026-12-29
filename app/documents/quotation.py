@@ -3,6 +3,7 @@ names, supplier cost, margin, the fare/markup split or internal ids."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime
 
 from app.db.quotations import Quotation, extra_amount
@@ -170,6 +171,7 @@ def _totals(quotation: Quotation, document: Document) -> None:
 
 
 def document(quotation: Quotation, at: datetime) -> Document:
+    quotation = replace(quotation, itinerary=common.with_durations(quotation.itinerary))
     brand = common.brand(quotation.agency_id, {
         "agency_name": quotation.agency_name, "has_logo": quotation.has_logo, "tagline": quotation.tagline,
         "contact_phone": quotation.contact_phone, "contact_email": quotation.contact_email, "website": quotation.website,

@@ -118,7 +118,8 @@ def document(doc: base.Itinerary, now: datetime) -> Document:
         lines = ["Not ticketed"] if doc.mark_not_ticketed else []
         lines += [f"Pay before {pay_before}"] if pay_before else []
         result.boxes.append(Box("Status", word, lines))
-    result.sections = common.flight_sections(doc.segments, _rows(doc.segments), status_column="Class")
+    segments = common.with_durations(doc.segments)
+    result.sections = common.flight_sections(segments, _rows(segments), status_column="Class")
     if not doc.segments:
         result.notes.append(("Flights", ["Flight details were not recorded for this booking."]))
     _fare(doc, result)
