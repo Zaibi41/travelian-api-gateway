@@ -49,6 +49,18 @@ def brand(agency_id: str | None, sender: dict | None = None) -> Brand:
                  data_uri(found[1]) if found else None)
 
 
+def with_durations(segments: list[dict]) -> list[dict]:
+    """A flight stored without a duration (a typed quotation, some bookings): worked out from its local times."""
+    from app.services import pnr_converter
+
+    found = []
+    for segment in segments:
+        minutes = None if segment.get("duration_minutes") else pnr_converter.flight_minutes(
+            segment.get("origin"), segment.get("destination"), segment.get("departure_local"), segment.get("arrival_local"))
+        found.append({**segment, "duration_minutes": minutes} if minutes else segment)
+    return found
+
+
 def airport_cell(code: str | None, when: str | None, terminal: str | None = None, split: bool = False) -> Cell:
     """'04:30 · Fri, 12 Mar 2027' over 'Lahore (LHE) · Allama Iqbal International Airport'."""
     from app.services import pnr_converter
