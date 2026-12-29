@@ -50,6 +50,15 @@
     </tr></table>
     {% endif %}
 
+    {% if doc.under_boxes %}
+    <table class="boxes under"><tr>
+      {% for box in doc.under_boxes %}
+      <td class="box"><div class="lbl">{{ box.label }}</div>{% if box.value %}<div class="v">{{ box.value }}</div>{% endif %}{% for line in box.lines %}<div class="s">{{ line }}</div>{% endfor %}</td>
+      <td class="gap"></td><td></td>
+      {% endfor %}
+    </tr></table>
+    {% endif %}
+
     {% for section in doc.sections %}
     {% if section.heading %}<h3>{{ section.heading }}</h3>{% endif %}
     <table class="lines{% if not section.heading %} bare{% endif %}">

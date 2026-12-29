@@ -50,12 +50,13 @@ def _rows(segments: list[dict]) -> list[list[Cell]]:
         ends = []
         for place, when, terminal in (("origin", "departure_local", "departure_terminal"),
                                       ("destination", "arrival_local", "arrival_terminal")):
-            cell = common.airport_cell(segment.get(place), segment.get(when), segment.get(terminal))
+            cell = common.airport_cell(segment.get(place), segment.get(when), segment.get(terminal), split=True)
             if not cell.lead:
                 cell.main = f"Time not provided · {cell.main}" if cell.main else "Time not provided"
             ends.append(cell)
         duration = flight_words.duration(segment.get("duration_minutes"))
         stops = flight_words.stops(segment)
+        stops = "" if stops == "Non-stop" else stops
         cabin = str(segment.get("cabin") or "").replace("_", " ").title()
         extras = []
         if "baggage" in segment or cabin:
@@ -109,7 +110,7 @@ def document(doc: base.Itinerary, now: datetime) -> Document:
     if doc.pnr:
         meta.append([("PNR", doc.pnr)])
     meta.append([("Issued", pkt(now))])
-    result = Document("FLIGHT ITINERARY", brand, meta, title=f"{brand.name} {doc.reference}".strip())
+    result = Document("FLIGHT ITINERARY", brand, meta, title=f"{brand.name} {doc.reference}".strip(), style="q")
     passengers = _passengers(doc)
     result.boxes = [passengers] if passengers else []
     if not converted:
@@ -125,5 +126,5 @@ def document(doc: base.Itinerary, now: datetime) -> Document:
         result.notes.append(("Fare", [doc.fare_note]))
     if doc.terms:
         result.notes.append(("Terms", list(doc.terms)))
-    result.notes.append(("Important", list(IMPORTANT)))
+    result.notes.append(("Important", [" ".join(IMPORTANT)]))  # one paragraph, as the sample
     return result

@@ -73,7 +73,8 @@ class Document:
     meta: list[list[tuple[str, str]]] = field(default_factory=list)  # header lines: [(label, value), ...]
     alert: str | None = None  # "This quotation has expired..."
     boxes: list[Box] = field(default_factory=list)  # the left box(es)
-    side_boxes: list[Box] = field(default_factory=list)  # stacked on the right (invoice: bank and payment details)
+    side_boxes: list[Box] = field(default_factory=list)  # stacked on the right
+    under_boxes: list[Box] = field(default_factory=list)  # a second row, half width (invoice: payment details)
     sections: list[Section] = field(default_factory=list)
     included: list[str] = field(default_factory=list)  # ticked inclusions
     included_notes: list[str] = field(default_factory=list)
@@ -88,4 +89,4 @@ class Document:
     stamp: str | None = None
     stamp_warning: bool = False
     title: str = ""  # the PDF's title
-    style: str = ""  # an extra body class: "q" is the quotation's own look
+    style: str = ""  # an extra body class: "q" is the look of the owner's samples
