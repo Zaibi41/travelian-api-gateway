@@ -140,7 +140,7 @@ body.q{font-size:10.5pt;color:#1A1D24}
 }
 .q .when{white-space:nowrap}
 
-/* The flight quotation (travelian#558). */
+/* The flight quotation (travelian#558) and booking (travelian#560). */
 .fq .brand .logo h1{font-size:17pt}
 .fq .prepared{border:1px solid var(--line);border-radius:2mm;padding:3.5mm 4mm;overflow-wrap:anywhere}
 .fq .content > .prepared{margin-top:5mm}
@@ -168,3 +168,18 @@ body.q{font-size:10.5pt;color:#1A1D24}
   body.q.fq{page:fq}
   .fq .ftr .rule{margin-bottom:5mm}
 }
+.fq .band{margin-top:4mm;background:#FCF3E0;border:1px solid #EFD59A;border-radius:2mm;border-collapse:separate;border-spacing:0}
+.fq .band td{padding:2.6mm 4mm;text-align:center}
+.fq .band td:first-child{text-align:left}
+.fq .band td:last-child{text-align:right}
+.fq .band .lbl{display:block;margin-bottom:.5mm}
+.fq .band b{font-size:12pt}
+.fq .band td.warn b{color:#8A4B00}
+.fq .notice{margin-top:1.5mm;color:#6B4300;font-size:9.5pt}
+.fq .band + .notice + .prepared{margin-top:3.5mm}
+.fq .prepared .right{float:right;white-space:nowrap}
+.fq .prepared .right b{margin:0;font-size:10.5pt}
+.fq .paid{text-align:right;margin-top:1.5mm;font-size:9.5pt}
+.fq .paid span{white-space:nowrap}
+.fq .totals .paid b{font-weight:700}
+@media print{.fq .content > .band{margin-top:0}}

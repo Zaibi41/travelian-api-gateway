@@ -102,6 +102,10 @@ def _fare(doc: base.Itinerary, result: Document) -> None:
 
 
 def document(doc: base.Itinerary, now: datetime) -> Document:
+    if doc.booking_print and doc.product == "flight" and doc.state != "issued":
+        from app.documents import flight_booking
+
+        return flight_booking.document(doc, now)
     brand = doc.brand or common.brand(None)
     converted = doc.kind == "converted"
     meta: list[list[tuple[str, str]]] = []

@@ -139,6 +139,14 @@ def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, se
     return _quotation(row)
 
 
+def of_booking(reference: str, agency_id: str) -> Quotation | None:
+    """The agency's latest quotation that was turned into this booking."""
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(text(_SELECT + " WHERE bk.reference = :reference AND q.agency_id = :agency ORDER BY q.created_at DESC LIMIT 1"),
+                                 {"reference": reference, "agency": agency_id}).mappings().first()
+    return _quotation(row) if row else None
+
+
 def sender(agency_id: str) -> dict:
     """The agency's own name, contact details and whether it has a logo, as a quotation of theirs would print them."""
     with agencies.application_engine().begin() as connection:
