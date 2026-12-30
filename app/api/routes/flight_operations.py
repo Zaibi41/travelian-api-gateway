@@ -90,7 +90,8 @@ def group_bookings_awaiting_final_pnr(rows: list[BookingRow], now: datetime, hou
         items.append(GroupAwaitingFinalPnrItem(
             booking_id=f"TSE-{sale.number}", kind="ticket_sale", ticket_sale_number=sale.number, departure_at=sale.departure_at,
             departs_soon=sale.departure_at is not None and sale.departure_at <= soon, route=sale.route, airline_name=sale.airline,
-            flight_number=sale.flight_number, customer_or_agency=f"{sale.customer} ({sale.agency})" if sale.agency else sale.customer,
+            flight_number=sale.flight_number, return_departure_at=sale.return_departure_at,
+            return_flight_number=sale.return_flight_number, customer_or_agency=f"{sale.customer} ({sale.agency})" if sale.agency else sale.customer,
             supplier_name=sale.supplier_name if supplier_names else None))
     items.sort(key=lambda item: (item.departure_at is None, item.departure_at or now, item.booking_id))
     return GroupAwaitingFinalPnr(window_hours=hours, total=len(items), departs_soon=sum(item.departs_soon for item in items), items=items)

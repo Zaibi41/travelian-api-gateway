@@ -99,6 +99,11 @@ class SaleInput:
     supplier_booking_ref: str | None = None
     #: travelian#546: the short note on a cash receipt; kept only while the customer paid in cash.
     cash_note: str | None = None
+    #: travelian#565: "return" or "one_way"; None (an older caller): a return when any way back was sent.
+    trip_type: str | None = None
+    return_date: date | None = None
+    return_flight_number: str | None = None
+    return_departure_at: datetime | None = None
 
     def __post_init__(self) -> None:
         """The entry's cost and sale price are the passengers' totals (worked out here, never taken from the page)."""
@@ -121,6 +126,14 @@ class SaleInput:
         self.cash_note = " ".join((self.cash_note or "").split())[:200] or None
         if self.departure_at is not None and self.travel_date is None:
             self.travel_date = (self.departure_at.astimezone(PKT) if self.departure_at.tzinfo else self.departure_at).date()  # the day in Pakistan
+        if self.trip_type == "one_way":
+            self.return_date = self.return_flight_number = self.return_departure_at = None
+        elif self.trip_type is None:
+            self.trip_type = "return" if (self.return_date or self.return_flight_number or self.return_departure_at) else "one_way"
+        if self.return_departure_at is not None:
+            back = self.return_departure_at
+            self.return_date = (back.astimezone(PKT) if back.tzinfo else back).date()
+        self.return_flight_number = (self.return_flight_number or "").replace(" ", "").upper()[:12] or None
 
     def passenger_rows(self, customer: str | None) -> tuple[Passenger, ...]:
         if self.passengers:
@@ -180,6 +193,22 @@ def date_problems(booked_at: datetime | None, issued_at: datetime | None, status
     return problems
 
 
+def _return_problems(sale: SaleInput, group: bool) -> list[str]:
+    """travelian#565: what a return ticket still needs, and a way back that comes before the way out."""
+    if sale.trip_type != "return":
+        return []
+    if group and not (sale.return_flight_number and sale.return_departure_at):
+        return ["For a return group ticket, enter the return flight number and the return departure date and time."]
+    if not sale.return_date:
+        return ["Enter the return date, or choose One-way."]
+    if sale.departure_at and sale.return_departure_at:
+        if sale.return_departure_at <= sale.departure_at:
+            return ["The return flight leaves before the outbound one. Check the return departure date and time."]
+    elif sale.travel_date and sale.return_date < sale.travel_date:
+        return ["The return date is before the travel date. Choose a return date on or after it."]
+    return []
+
+
 def preview_sale(sale: SaleInput, *, confirmed: bool) -> SalePreview:
     """What saving this entry will do ("This entry will also"), worked out here so the page shows the gateway's numbers."""
     with agencies.application_engine().begin() as connection:
@@ -234,6 +263,7 @@ def _preview(connection, sale: SaleInput, confirmed: bool, charged: int = 0) -> 
                                               ("the departure date and time", sale.departure_at)) if not (str(value).strip() if value else None)]
         if missing:
             problems.append("For a group ticket, enter " + ", ".join(missing[:-1]) + (" and " if len(missing) > 1 else "") + missing[-1] + ".")
+    problems += _return_problems(sale, group)
     profit, due = sale.sale_minor - sale.cost_minor, max(sale.sale_minor + charged - sale.received_minor, 0)
     effects: list[str] = []
     after = None
@@ -338,8 +368,16 @@ class Sale:
     #: travelian#495: reissue, void and penalty charges added to what the customer owes, and those Travelian bears.
     customer_charges_minor: int = 0
     borne_charges_minor: int = 0
+    #: travelian#565: a return ticket's way back (no return date: one-way).
+    return_date: date | None = None
+    return_flight_number: str | None = None
+    return_departure_at: datetime | None = None
     #: Paid by the customer against a voided entry's fees (migration 0078).
     fee_received_minor: int = 0
+
+    @property
+    def trip_type(self) -> str:
+        return "return" if self.return_date else "one_way"
 
     @property
     def profit_minor(self) -> int:
@@ -380,7 +418,8 @@ def _sale(row, passengers: tuple[Passenger, ...] = ()) -> Sale:
                 row["supplier_payment"], row["supplier_paid_account_id"], row["supplier_paid_label"], row["supplier_paid_reference"],
                 row["supplier_paid_at"], row["airline"], row["flight_number"], row["departure_at"], row["final_pnr"], bool(row["ticket_pdf_key"]),
                 passengers, booked_at=row["booked_at"], issued_at=row["issued_at"], ticketing_deadline=row["ticketing_deadline"],
-                supplier_booking_ref=row["supplier_booking_ref"], cash_note=row["cash_note"])
+                supplier_booking_ref=row["supplier_booking_ref"], cash_note=row["cash_note"], return_date=row["return_date"],
+                return_flight_number=row["return_flight_number"], return_departure_at=row["return_departure_at"])
 
 
 def _with_charges(connection, sales: list[Sale]) -> list[Sale]:
@@ -417,10 +456,10 @@ def _insert_sale(connection, sale: SaleInput, *, state: str, submitted_by: str |
         " cost_minor, sale_minor, received_minor, payment_account_id, ticket_status, state, notes, submitted_by_user_id, submitted_at,"
         " confirmed_by_user_id, confirmed_at, corrects_sale_id, supplier_payment, supplier_paid_account_id, supplier_paid_reference,"
         " supplier_paid_at, supplier_paid_by_user_id, airline, flight_number, departure_at, final_pnr, ticket_pdf_key,"
-        " booked_at, issued_at, ticketing_deadline, supplier_booking_ref, cash_note)"
+        " booked_at, issued_at, ticketing_deadline, supplier_booking_ref, cash_note, return_date, return_flight_number, return_departure_at)"
         " VALUES (:id, :ch, :ag, :cp, :pn, :td, :rt, :pnr, :sup, :cost, :sale, :rec, :acc,"
         " :ts, :state, :notes, :u, :sat, :cu, :cat, :corr, :spay, :spacc, :spref, :spat, :spby, :al, :fn, :dep, :fpnr, :pdf,"
-        " :bat, :iat, :tdl, :sref, :cnote)"),
+        " :bat, :iat, :tdl, :sref, :cnote, :rd, :rfn, :rdep)"),
         {"id": sale_id, **_detail_values(sale, customer), **_money_values(sale), "state": state, "u": submitted_by,
          "sat": submitted_at, "cu": confirmed_by, "cat": confirmed_at, "corr": corrects_sale_id,
          "spat": submitted_at if sale.supplier_payment == "bank_transfer" else None,
@@ -443,7 +482,7 @@ def _detail_values(sale: SaleInput, customer: str | None) -> dict:
             "pnr": (sale.pnr or "").strip().upper()[:20] or None, "notes": (sale.notes or "").strip() or None,
             "al": " ".join((sale.airline or "").split())[:80] or None, "fn": (sale.flight_number or "").replace(" ", "").upper()[:12] or None,
             "dep": sale.departure_at, "bat": sale.booked_at, "iat": sale.issued_at, "tdl": sale.ticketing_deadline, "sref": sale.supplier_booking_ref,
-            "cnote": sale.cash_note}
+            "cnote": sale.cash_note, "rd": sale.return_date, "rfn": sale.return_flight_number, "rdep": sale.return_departure_at}
 
 
 def _problem_code(problems: list[str]) -> tuple[int, str]:
@@ -519,17 +558,20 @@ def reject_sale(actor: finance.Actor, sale_id: str, reason: str) -> Sale:
 MONEY_FIELDS = ("cost_minor", "sale_minor", "received_minor", "supplier_id", "payment_account_id", "ticket_status", "supplier_payment",
                 "supplier_paid_account_id", "supplier_paid_reference")
 DETAIL_FIELDS = ("channel", "agency_id", "customer_person_id", "passenger_name", "travel_date", "route", "pnr", "notes", "airline", "flight_number",
-                 "departure_at", "booked_at", "issued_at", "ticketing_deadline", "supplier_booking_ref", "cash_note", "passengers")
+                 "departure_at", "return_date", "return_flight_number", "return_departure_at", "booked_at", "issued_at", "ticketing_deadline",
+                 "supplier_booking_ref", "cash_note", "passengers")
 FIELD_LABELS = {"cost_minor": "cost", "sale_minor": "sale price", "received_minor": "amount received", "supplier_id": "purchased from",
                 "payment_account_id": "customer paid into", "ticket_status": "status", "supplier_payment": "how the supplier was paid",
                 "supplier_paid_account_id": "how the supplier was paid", "supplier_paid_reference": "how the supplier was paid",
                 "channel": "channel", "agency_id": "B2B partner", "customer_person_id": "customer", "passenger_name": "customer",
                 "travel_date": "travel date", "route": "route", "pnr": "PNR", "notes": "notes", "airline": "airline", "flight_number": "flight number",
                 "departure_at": "departure", "booked_at": "booked on", "issued_at": "issued on", "ticketing_deadline": "ticketing deadline",
-                "supplier_booking_ref": "supplier booking reference", "cash_note": "cash note", "passengers": "passengers"}
+                "supplier_booking_ref": "supplier booking reference", "cash_note": "cash note", "passengers": "passengers",
+                "return_date": "return date", "return_flight_number": "return flight number", "return_departure_at": "return departure"}
 _DETAIL_KEYS = {"channel": "ch", "agency_id": "ag", "customer_person_id": "cp", "passenger_name": "pn", "travel_date": "td", "route": "rt",
                 "pnr": "pnr", "notes": "notes", "airline": "al", "flight_number": "fn", "departure_at": "dep", "booked_at": "bat", "issued_at": "iat",
-                "ticketing_deadline": "tdl", "supplier_booking_ref": "sref", "cash_note": "cnote"}
+                "ticketing_deadline": "tdl", "supplier_booking_ref": "sref", "cash_note": "cnote", "return_date": "rd",
+                "return_flight_number": "rfn", "return_departure_at": "rdep"}
 
 
 def _stored_as_input(connection, row) -> SaleInput:
@@ -541,7 +583,8 @@ def _stored_as_input(connection, row) -> SaleInput:
                      supplier_payment=row["supplier_payment"], supplier_paid_account_id=row["supplier_paid_account_id"],
                      supplier_paid_reference=row["supplier_paid_reference"], airline=row["airline"], flight_number=row["flight_number"],
                      departure_at=row["departure_at"], passengers=passengers, booked_at=row["booked_at"], issued_at=row["issued_at"],
-                     ticketing_deadline=row["ticketing_deadline"], supplier_booking_ref=row["supplier_booking_ref"], cash_note=row["cash_note"])
+                     ticketing_deadline=row["ticketing_deadline"], supplier_booking_ref=row["supplier_booking_ref"], cash_note=row["cash_note"],
+                     return_date=row["return_date"], return_flight_number=row["return_flight_number"], return_departure_at=row["return_departure_at"])
 
 
 def _changes(connection, before: SaleInput, after: SaleInput) -> tuple[list[str], list[str]]:
@@ -626,6 +669,7 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
                                 " supplier_id = :sup, cost_minor = :cost, sale_minor = :sale, received_minor = :rec, payment_account_id = :acc,"
                                 " ticket_status = :ts, supplier_payment = :spay, supplier_paid_account_id = :spacc, supplier_paid_reference = :spref,"
                                 " booked_at = :bat, issued_at = :iat, supplier_booking_ref = :sref, cash_note = :cnote,"
+                                " return_date = :rd, return_flight_number = :rfn, return_departure_at = :rdep,"
                                 " deadline_alerted_at = CASE WHEN ticketing_deadline IS DISTINCT FROM :tdl THEN NULL ELSE deadline_alerted_at END,"
                                 " ticketing_deadline = :tdl WHERE id = :id"),
                            {**_detail_values(sale, customer), **_money_values(sale), "id": sale_id})
@@ -919,6 +963,8 @@ class AwaitingFinalPnr:
     customer: str
     agency: str | None
     supplier_name: str | None
+    return_departure_at: datetime | None = None
+    return_flight_number: str | None = None
 
 
 def awaiting_final_pnr(now: datetime, own_user_id: str | None = None) -> list[AwaitingFinalPnr]:
@@ -926,7 +972,8 @@ def awaiting_final_pnr(now: datetime, own_user_id: str | None = None) -> list[Aw
     own_user_id: a viewer without Finance sees only the entries they submitted (as on Ticket Sale Entry)."""
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(
-            "SELECT t.number, t.departure_at, t.route, t.airline, t.flight_number, t.passenger_name, a.name, s.name"
+            "SELECT t.number, t.departure_at, t.route, t.airline, t.flight_number, t.passenger_name, a.name, s.name,"
+            " t.return_departure_at, t.return_flight_number"
             " FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN suppliers s ON s.id = t.supplier_id"
             " WHERE t.ticket_status = 'awaiting_final_pnr' AND t.state IN ('confirmed', 'pending')"
             " AND (t.departure_at IS NULL OR t.departure_at >= :now)"

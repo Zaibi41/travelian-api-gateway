@@ -155,6 +155,8 @@ class BooksSaleFields(BaseModel):
     pnr: str | None = Field(None, max_length=40)
     ticket_number: str | None = Field(None, max_length=120)
     travel_date: date | None = None
+    trip_type: Literal["one_way", "return"] | None = Field(None, description="travelian#565. return needs return_date.")
+    return_date: date | None = None
     supplier_name: str | None = Field(None, max_length=120)
     sale_minor: Amount
     cost_minor: Amount | None = None
