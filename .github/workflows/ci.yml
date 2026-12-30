@@ -2,6 +2,8 @@
 name: CI
 
 on:
+  # The issue automation runs the tests on a branch before it merges.
+  workflow_dispatch:
   pull_request:
     branches:
       - main
