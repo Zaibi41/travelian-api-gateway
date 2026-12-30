@@ -34,6 +34,8 @@ class CurrentUser(BaseModel):
     agency_id: str | None = None
     agency_status: Literal["active", "suspended"] | None = None
     application_status: str | None = None
+    #: travelian#568: the signed-in agency user's own agency, shown in the header. Left out for everyone else.
+    agency_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
     #: Admin menu module -> "view" or "edit" for this role (Users > Roles). Missing = no access. Super Admin: all "edit".
     modules: dict[str, ModuleLevel] = Field(default_factory=dict)
 

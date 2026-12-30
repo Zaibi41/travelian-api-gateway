@@ -82,7 +82,7 @@ def local_identity(identity):
         agency = (
             connection.execute(
                 text(
-                    "SELECT a.id AS agency_id,a.status AS agency_status,p.status AS application_status FROM agency_cognito_assignments x JOIN agencies a ON a.id=x.agency_id LEFT JOIN agency_applications p ON p.agency_id=a.id WHERE x.user_id=:id"
+                    "SELECT a.id AS agency_id,a.name AS agency_name,a.status AS agency_status,p.status AS application_status FROM agency_cognito_assignments x JOIN agencies a ON a.id=x.agency_id LEFT JOIN agency_applications p ON p.agency_id=a.id WHERE x.user_id=:id"
                 ),
                 {"id": local.id},
             )
