@@ -255,6 +255,11 @@ class SaleRequest(BaseModel):
     customer_person_id: str | None = Field(None, max_length=36)
     passenger_name: str | None = Field(None, max_length=160)
     travel_date: date | None = None
+    trip_type: Literal["one_way", "return"] | None = Field(None, description=(
+        "travelian#565. one_way clears the return fields. return needs return_date, or for a group ticket the return flight and departure."))
+    return_date: date | None = None
+    return_flight_number: str | None = Field(None, max_length=12)
+    return_departure_at: datetime | None = None
     route: str | None = Field(None, max_length=80)
     pnr: str | None = Field(None, max_length=20)
     supplier_id: str | None = Field(None, max_length=40)
@@ -288,7 +293,7 @@ class SaleRequest(BaseModel):
 
     def to_input(self) -> ops.SaleInput:
         values = self.model_dump(exclude={"passengers", "amounts"})
-        for key in ("departure_at", "booked_at", "issued_at", "ticketing_deadline"):
+        for key in ("departure_at", "return_departure_at", "booked_at", "issued_at", "ticketing_deadline"):
             if values[key] is not None and values[key].tzinfo is None:
                 values[key] = values[key].replace(tzinfo=ops.PKT)
         if self.amounts == "total" and self.passengers:
@@ -333,6 +338,10 @@ class SaleView(BaseModel):
     agency_name: str | None = None
     passenger_name: str
     travel_date: date | None = None
+    trip_type: Literal["one_way", "return"] = "one_way"
+    return_date: date | None = None
+    return_flight_number: str | None = None
+    return_departure_at: datetime | None = None
     route: str | None = None
     pnr: str | None = None
     agency_id: str | None = None
@@ -391,6 +400,8 @@ def _sale_view(s: ops.Sale) -> SaleView:
                     supplier_paid_account=s.supplier_paid_account, supplier_paid_reference=s.supplier_paid_reference, supplier_paid_at=s.supplier_paid_at,
                     airline=s.airline, flight_number=s.flight_number, departure_at=s.departure_at, final_pnr=s.final_pnr,
                     has_ticket_pdf=s.has_ticket_pdf, booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline,
+                    trip_type=s.trip_type, return_date=s.return_date, return_flight_number=s.return_flight_number,  # type: ignore[arg-type]
+                    return_departure_at=s.return_departure_at,
                     supplier_booking_ref=s.supplier_booking_ref, cash_note=s.cash_note, amounts="total" if ops.is_split_total(s.passengers) else "per_passenger",
                     passengers=[PassengerView(position=i, name=p.name, ticket_number=p.ticket_number, cost=money(p.cost_minor),  # type: ignore[arg-type]
                                               sale=money(p.sale_minor)) for i, p in enumerate(s.passengers, start=1)])  # type: ignore[arg-type]
@@ -501,6 +512,10 @@ class SaleDetail(BaseModel):
     route: str | None = None
     travel_date: date | None = None
     departure_at: datetime | None = None
+    trip_type: Literal["one_way", "return"] = "one_way"
+    return_date: date | None = None
+    return_flight_number: str | None = None
+    return_departure_at: datetime | None = None
     airline: str | None = None
     flight_number: str | None = None
     supplier_booking_ref: str | None = None
@@ -546,6 +561,8 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
         id=s.id, number=s.number, state=s.state, ticket_status=s.ticket_status, channel=s.channel, agency_name=s.agency_name,  # type: ignore[arg-type]
         customer_name=s.passenger_name, pnr=s.pnr, final_pnr=s.final_pnr, route=s.route, travel_date=s.travel_date,
         departure_at=s.departure_at, airline=s.airline, flight_number=s.flight_number, supplier_booking_ref=s.supplier_booking_ref,
+        trip_type=s.trip_type, return_date=s.return_date, return_flight_number=s.return_flight_number,  # type: ignore[arg-type]
+        return_departure_at=s.return_departure_at,
         booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline, submitted_at=s.submitted_at,
         passengers=[SaleDetailPassenger(name=p.name, ticket_number=p.ticket_number, sale=money(p.sale_minor),  # type: ignore[arg-type]
                                         cost=money(p.cost_minor) if margin else None) for p in s.passengers],

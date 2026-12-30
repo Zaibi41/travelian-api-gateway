@@ -31,6 +31,8 @@ class GroupAwaitingFinalPnrItem(BaseModel):
     airline_name: str | None = None
     flight_number: str | None = None
     customer_or_agency: str | None = None
+    return_departure_at: datetime | None = Field(None, description="travelian#565: a return ticket's way back.")
+    return_flight_number: str | None = None
     supplier_name: str | None = Field(None, description="Only for viewers who may see supplier names.")
 
 

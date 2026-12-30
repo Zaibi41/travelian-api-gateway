@@ -7384,6 +7384,18 @@
             "title": "Received Minor",
             "type": "integer"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
           "route": {
             "anyOf": [
               {
@@ -7442,6 +7454,22 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "one_way",
+                  "return"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#565. return needs return_date.",
+            "title": "Trip Type"
           }
         },
         "required": [
@@ -7908,6 +7936,18 @@
             "title": "Received Minor",
             "type": "integer"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
           "route": {
             "anyOf": [
               {
@@ -7966,6 +8006,22 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "one_way",
+                  "return"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#565. return needs return_date.",
+            "title": "Trip Type"
           }
         },
         "required": [
@@ -8353,6 +8409,18 @@
             "title": "Received Minor",
             "type": "integer"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
           "route": {
             "anyOf": [
               {
@@ -8411,6 +8479,22 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "one_way",
+                  "return"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#565. return needs return_date.",
+            "title": "Trip Type"
           }
         },
         "required": [
@@ -8498,6 +8582,18 @@
             ],
             "title": "Pnr"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
           "route": {
             "anyOf": [
               {
@@ -8556,6 +8652,22 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "one_way",
+                  "return"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#565. return needs return_date.",
+            "title": "Trip Type"
           }
         },
         "required": [
@@ -9397,6 +9509,42 @@
             "title": "Received Minor",
             "type": "integer"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
+          "return_departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Departure At"
+          },
+          "return_flight_number": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Flight Number"
+          },
           "route": {
             "anyOf": [
               {
@@ -9519,6 +9667,22 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "one_way",
+                  "return"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#565. one_way clears the return fields. return needs return_date, or for a group ticket the return flight and departure.",
+            "title": "Trip Type"
           }
         },
         "required": [
@@ -13418,6 +13582,30 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "return_departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#565: a return ticket's way back.",
+            "title": "Return Departure At"
+          },
+          "return_flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Flight Number"
           },
           "route": {
             "anyOf": [
@@ -27098,6 +27286,41 @@
             ],
             "title": "Rejected Reason"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
+          "return_departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Departure At"
+          },
+          "return_flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Flight Number"
+          },
           "route": {
             "anyOf": [
               {
@@ -27209,6 +27432,15 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "default": "one_way",
+            "enum": [
+              "one_way",
+              "return"
+            ],
+            "title": "Trip Type",
+            "type": "string"
           }
         },
         "required": [
@@ -27656,6 +27888,42 @@
             "title": "Received Minor",
             "type": "integer"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
+          "return_departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Departure At"
+          },
+          "return_flight_number": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Flight Number"
+          },
           "route": {
             "anyOf": [
               {
@@ -27778,6 +28046,22 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "one_way",
+                  "return"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "travelian#565. one_way clears the return fields. return needs return_date, or for a group ticket the return flight and departure.",
+            "title": "Trip Type"
           }
         },
         "required": [
@@ -28111,6 +28395,41 @@
             ],
             "title": "Rejected Reason"
           },
+          "return_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Date"
+          },
+          "return_departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Departure At"
+          },
+          "return_flight_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Flight Number"
+          },
           "reversed_at": {
             "anyOf": [
               {
@@ -28309,6 +28628,15 @@
               }
             ],
             "title": "Travel Date"
+          },
+          "trip_type": {
+            "default": "one_way",
+            "enum": [
+              "one_way",
+              "return"
+            ],
+            "title": "Trip Type",
+            "type": "string"
           }
         },
         "required": [

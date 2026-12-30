@@ -317,7 +317,7 @@ def receipt_key(agency_id: str, entry_id: str) -> str:
 # ---------- ticket sales and what customers owe ----------
 
 _SALE_SELECT = """SELECT s.id, s.number, s.sold_on, s.passenger_name, s.customer_person_id, s.passengers, s.route, s.airline, s.pnr,
-  s.ticket_number, s.travel_date, s.supplier_name, s.booking_reference, s.sale_minor, s.cost_minor, s.note, s.state,
+  s.ticket_number, s.travel_date, s.return_date, s.supplier_name, s.booking_reference, s.sale_minor, s.cost_minor, s.note, s.state,
   coalesce((SELECT sum(e.amount_minor) FROM agency_books_entries e WHERE e.sale_id = s.id AND e.state = 'active'), 0) AS received_minor,
   NULLIF(TRIM(CONCAT(p.first_name, ' ', p.last_name)), '') AS customer_name,
   CASE WHEN p.phone <> '' THEN concat('+', p.phone_code, ' ', p.phone) END AS customer_phone
@@ -338,6 +338,7 @@ def _cash_receipts(connection, agency_id: str, sale_ids: list[str]) -> dict[str,
 
 def _sale(row) -> dict:
     out = dict(row)
+    out["trip_type"] = "return" if out.get("return_date") else "one_way"
     out["received_minor"] = int(out["received_minor"])
     out["due_minor"] = max(out["sale_minor"] - out["received_minor"], 0) if out["state"] == "active" else 0
     out["profit_minor"] = None if out["cost_minor"] is None else out["sale_minor"] - out["cost_minor"]
@@ -382,6 +383,13 @@ def _sale_values(connection, agency_id: str, values: dict) -> dict:
     if not 1 <= out["passengers"] <= 100:
         raise Refused(422, "Enter the number of passengers.", "invalid_passengers")
     _past(out["sold_on"])
+    trip = out.pop("trip_type", None) or ("return" if out.get("return_date") else "one_way")
+    if trip == "one_way":
+        out["return_date"] = None
+    elif not out.get("return_date"):
+        raise Refused(422, "Enter the return date, or choose One-way.", "return_date_required")
+    elif out.get("travel_date") and out["return_date"] < out["travel_date"]:
+        raise Refused(422, "The return date is before the travel date. Choose a return date on or after it.", "return_before_travel")
     _amount(out["sale_minor"])
     if out["cost_minor"] is not None:
         _amount(out["cost_minor"], zero=True)
@@ -393,7 +401,7 @@ def _sale_values(connection, agency_id: str, values: dict) -> dict:
 
 
 _SALE_FIELDS = ("sold_on", "passenger_name", "customer_person_id", "passengers", "route", "airline", "pnr", "ticket_number",
-                "travel_date", "supplier_name", "sale_minor", "cost_minor", "note")
+                "travel_date", "return_date", "supplier_name", "sale_minor", "cost_minor", "note")
 
 
 def _lock_agency(connection, agency_id: str) -> None:
