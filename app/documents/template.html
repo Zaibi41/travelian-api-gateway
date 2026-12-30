@@ -42,10 +42,12 @@
   <div class="content">
     {% if doc.alert %}<p class="alert">{{ doc.alert }}</p>{% endif %}
 
-    {% if doc.band %}
-    <table class="band"><tr>{% for label, value, warn in doc.band %}<td{% if warn %} class="warn"{% endif %}><span class="lbl">{{ label }}</span><b>{{ value }}</b></td>{% endfor %}</tr></table>
+    {% if doc.band or doc.warning %}
+    <div class="pnrbox">
+      {% if doc.warning %}<p class="strip"><b>{{ doc.warning[0] }}</b> {{ doc.warning[1] }}</p>{% endif %}
+      {% if doc.band %}<table class="cols"><tr>{% for label, value, warn in doc.band %}<td{% if warn %} class="warn"{% endif %}><span class="lbl">{{ label }}</span><b>{{ value }}</b></td>{% endfor %}</tr></table>{% endif %}
+    </div>
     {% endif %}
-    {% if doc.warning %}<p class="notice"><b>{{ doc.warning[0] }}</b> {{ doc.warning[1] }}</p>{% endif %}
 
     {% if doc.prepared %}
     <div class="prepared">{% if doc.prepared_right %}<span class="right">{{ doc.prepared_right[0] }} <b>{{ doc.prepared_right[1] }}</b></span>{% endif %}<span class="lbl">{{ doc.prepared_label }}</span>{% if doc.prepared[0] %}<b>{{ doc.prepared[0] }}</b>{% endif %}{% if doc.prepared[1] %}<span>{{ doc.prepared[1] }}</span>{% endif %}</div>
