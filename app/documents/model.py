@@ -16,8 +16,10 @@ class Cell:
     badge: str | None = None  # the airline's two letters, when there is no logo
     mid: str = ""  # a second line in the main colour (quotations: "Lahore (LHE)")
 
+    pairs: list[tuple[str, str]] = field(default_factory=list)  # "label: <b>value</b>" lines (baggage)
+
     def empty(self) -> bool:
-        return not (self.main or self.lead or self.sub or self.logo or self.badge or self.mid)
+        return not (self.main or self.lead or self.sub or self.logo or self.badge or self.mid or self.pairs)
 
 
 @dataclass
@@ -32,6 +34,7 @@ class Section:
     columns: list[Column]
     rows: list[list[Cell]]
     heading: str | None = None
+    banners: dict[int, str] = field(default_factory=dict)  # a full-width line before row N (a layover)
 
     def trimmed(self) -> "Section":
         """Without the columns that have nothing in any row (a column with no data is not printed)."""
@@ -90,3 +93,7 @@ class Document:
     stamp_warning: bool = False
     title: str = ""  # the PDF's title
     style: str = ""  # an extra body class: "q" is the look of the owner's samples
+    logo_only: bool = False  # the letterhead is the logo alone (the name only when there is no logo)
+    prepared: tuple[str, str] | None = None  # "Prepared for" on one line: name, contact number
+    total_label: str = ""
+    standard_terms: list[str] = field(default_factory=list)  # printed when the sender has none

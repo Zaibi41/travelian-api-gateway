@@ -427,9 +427,13 @@ def segment_views(segments) -> list[SegmentView]:
 
 
 def _layovers(segments) -> dict:
-    """{"layovers": minutes on the ground at each stop, in order} for a connection; nothing for a direct flight."""
-    gaps = [view.layover_minutes for view in segment_views(segments)[1:]]
-    return {"layovers": gaps} if gaps else {}
+    """{"layovers": minutes on the ground at each stop, in order, "segments": its flights one by one} for a connection;
+    nothing for a direct flight. Documents print a row for each flight (travelian#558)."""
+    views = segment_views(segments)
+    if len(views) < 2:
+        return {}
+    return {"layovers": [view.layover_minutes for view in views[1:]],
+            "segments": [view.model_dump(exclude_none=True, exclude={"layover_minutes"}) for view in views]}
 
 
 def segment(direction: str, leg: normalize.Leg, flight: normalize.Flight, fare: normalize.Fare) -> dict:

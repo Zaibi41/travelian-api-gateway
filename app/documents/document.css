@@ -139,3 +139,32 @@ body.q{font-size:10.5pt;color:#1A1D24}
   .content > :first-child{margin-top:0}
 }
 .q .when{white-space:nowrap}
+
+/* The flight quotation (travelian#558). */
+.fq .brand .logo h1{font-size:17pt}
+.fq .prepared{border:1px solid var(--line);border-radius:2mm;padding:3.5mm 4mm;overflow-wrap:anywhere}
+.fq .content > .prepared{margin-top:5mm}
+.fq .prepared .lbl{margin:0 7mm 0 0}
+.fq .prepared b{margin-right:7mm;font-size:11.5pt}
+.fq .prepared span:not(.lbl){white-space:nowrap}
+.fq .pair{display:block;white-space:nowrap}
+.fq .lines tr.banner td{background:#FCF3E0;color:#6B4300;text-align:center;font-weight:500;padding:2mm}
+.fq .lines tr.banner{break-after:avoid}
+.fq .ftr .contact img{display:none}
+.fq .totals .bar td.r{font-size:17pt}
+.fq .lines td{padding:2.1mm 2mm}
+.fq .lines th{padding:2.2mm 2.5mm}
+.fq h3{margin:3.5mm 0 1.5mm}
+.fq .air img{width:9mm;height:9mm}
+.fq .badge{width:9mm;height:9mm;line-height:9mm;font-size:8pt}
+.fq .lines table.air td.mark{width:11mm}
+.fq .totals{margin-top:3mm}
+.fq .totals .bar td{padding:2.8mm 3.8mm}
+.fq .foot2{margin-top:3.5mm}
+.fq .terms p + p{margin-top:.5mm}
+@media print{
+  .fq .content > .prepared{margin-top:0}
+  @page fq{margin:42mm 12mm 19mm}
+  body.q.fq{page:fq}
+  .fq .ftr .rule{margin-bottom:5mm}
+}

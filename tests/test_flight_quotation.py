@@ -1,0 +1,52 @@
+"""The flight quotation's own rules (travelian#558): baggage words, fare rows that add up, layovers, class, no status."""
+
+from dataclasses import replace
+
+import pytest
+
+from app.documents import flight_quotation, quotation as quotation_document, render
+from tests.test_quotations import NOW, quotation
+
+
+@pytest.mark.parametrize("text, searched, said", [
+    ("7+30 kg", True, [("Hand Bag: ", "7 KG"), ("Checked Bag: ", "30 KG")]),
+    ("7 kg", True, [("Hand Bag: ", "7 KG"), ("Checked Bag: ", "Not included")]),
+    ("20 kg", False, [("Checked Bag: ", "20 KG")]),
+    ("7+23+23 kg", True, [("Hand Bag: ", "7 KG"), ("Checked Bag: ", "23 KG / 23 KG")]),
+    ("2×23 kg", False, [("Checked Bag: ", "2 × 23 KG")]),
+])
+def test_hand_and_checked_bags_are_said_separately(text, searched, said):
+    assert flight_quotation._baggage(text, searched).pairs == said
+
+
+@pytest.mark.parametrize("text", [None, "", "Baggage: check with airline", "Subject to supplier rules", "null"])
+def test_unknown_baggage_is_said_in_words(text):
+    assert flight_quotation._baggage(text, False).main == "Baggage info not available"
+
+
+@pytest.mark.parametrize("markup", [0, 1_000_000, 1_000_001])
+def test_each_type_has_a_row_and_the_rows_add_up_to_the_price(markup):
+    saved = quotation(markup_minor=markup, fare_minor=26_000_000)
+    prices = [{"type": "ADT", "count": 2, "each_minor": 10_000_000}, {"type": "CHD", "count": 1, "each_minor": 5_000_000},
+              {"type": "INF", "count": 1, "each_minor": 1_000_000}]
+    saved = replace(saved, search_request={**saved.search_request, "adults": 2, "children": 1, "infants": 1, "passenger_prices": prices})
+    rows = flight_quotation._fare_rows(saved)
+    assert [(label, count) for label, count, _ in rows] == [("Adult", 2), ("Child", 1), ("Infant", 1)]
+    assert sum(amount for _, _, amount in rows) == 26_000_000 + markup
+    assert rows[2][2] == 1_000_000  # an infant's fare carries no markup
+
+
+def test_a_connection_is_a_row_per_flight_with_the_layover_between_and_no_status():
+    parts = [{"origin": "LHE", "destination": "DXB", "departure_local": "2027-01-05T08:00", "arrival_local": "2027-01-05T10:00",
+              "flight_number": "PK 1"},
+             {"origin": "SHJ", "destination": "JED", "departure_local": "2027-01-05T13:00", "arrival_local": "2027-01-05T15:00",
+              "flight_number": "PK 2"}]
+    saved = quotation()
+    stored = {**saved.itinerary[0], "origin": "LHE", "destination": "JED", "segments": parts, "stops": 1, "status": "Confirmed"}
+    saved = replace(saved, itinerary=[stored], search_request={**saved.search_request, "cabin": "business"})
+    made = quotation_document.document(saved, NOW)
+    flights = made.sections[0]
+    assert len(flights.rows) == 2 and flights.banners == {1: "Change airport: DXB to SHJ · 3h 00m"}
+    assert flights.heading.endswith("1 stop") and "Business" in flights.rows[0][0].sub
+    page = render.html(made)
+    assert "Confirmed" not in page and "Trip summary" not in page and "FLIGHT QUOTATION" in page

@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import date, datetime
 
 from app.db.quotations import Quotation, extra_amount
-from app.documents import common
+from app.documents import common, flight_quotation
 from app.documents.common import money
 from app.documents.model import Box, Cell, Column, Document, Section
 from app.schemas.quotations import ROOM_KINDS
@@ -112,6 +112,14 @@ def _hotels(quotation: Quotation) -> Section:
     return Section([Column("Hotel"), Column("Stay"), Column("Distance"), Column("Room / Meal")], rows, "Accommodation").trimmed()
 
 
+def _passenger_table(quotation: Quotation) -> list[Section]:
+    passengers = quotation.search_request.get("passengers") or []
+    if not passengers:
+        return []
+    return [Section([Column("#", "c", "narrow"), Column("Name"), Column("Type")],
+                    [[Cell(str(i)), Cell(p["name"]), Cell(p["type"].capitalize())] for i, p in enumerate(passengers, 1)], "Passengers")]
+
+
 def _price_table(quotation: Quotation) -> Section | None:
     """Price per person, only when the sender ticked it."""
     if not service.added(quotation, "show_per_person"):
@@ -158,13 +166,13 @@ def _extras(quotation: Quotation) -> list[Section]:
 
 def _totals(quotation: Quotation, document: Document) -> None:
     currency = quotation.currency
-    if quotation.discount_minor or quotation.tax_minor or (quotation.price_lines and service.added(quotation, "show_per_person")):
+    if quotation.discount_minor or quotation.tax_minor or (quotation.price_lines and service.added(quotation, "show_per_person") and not document.total_label):
         document.rows.append(("Subtotal", money(quotation.subtotal_minor, currency)))
     if quotation.discount_minor:
         document.rows.append(("Discount", f"– {money(quotation.discount_minor, currency)}"))
     if quotation.tax_minor:
         document.rows.append(("Tax", money(quotation.tax_minor, currency)))
-    document.bar = ("Total package price", money(quotation.total_minor, currency))
+    document.bar = (document.total_label or "Total package price", money(quotation.total_minor, currency))
     if quotation.show_balance:
         document.after = [("Amount received", money(quotation.received_minor, currency), False),
                           ("Balance due", money(quotation.total_minor - quotation.received_minor, currency), True)]
@@ -190,11 +198,7 @@ def document(quotation: Quotation, at: datetime) -> Document:
     result.sections = common.flight_sections(quotation.itinerary, _flight_rows(quotation))
     if quotation.package:
         result.sections.append(_hotels(quotation))
-    passengers = quotation.search_request.get("passengers") or []
-    if passengers:
-        result.sections.append(Section([Column("#", "c", "narrow"), Column("Name"), Column("Type")],
-                                       [[Cell(str(i)), Cell(p["name"]), Cell(p["type"].capitalize())] for i, p in enumerate(passengers, 1)],
-                                       "Passengers"))
+    result.sections += _passenger_table(quotation)
     if manual:
         prices = _price_table(quotation)
         result.sections += ([prices] if prices else []) + _extras(quotation)
@@ -203,6 +207,10 @@ def document(quotation: Quotation, at: datetime) -> Document:
         result.included = [name.capitalize() for name in ("visa", "transport", "ziyarat", "ticket") if ticks.get(name)]
         missing = "Ticket not included" if not quotation.itinerary and not ticks.get("ticket") else None
         result.included_notes = [note for note in (quotation.package.get("transport_note"), missing) if note]
+    if service.product_of(quotation) == "flight" and not quotation.package:  # searched and typed flights (travelian#558)
+        flight_quotation.apply(quotation, result)
+        if manual:
+            result.sections += _passenger_table(quotation) + _extras(quotation)
     _totals(quotation, result)
     if manual:
         if service.added(quotation, "show_validity"):
@@ -211,7 +219,7 @@ def document(quotation: Quotation, at: datetime) -> Document:
         result.terms += [line.strip() for line in (quotation.quote_terms or "").splitlines() if line.strip()]
     elif service.is_group(quotation):
         result.terms = [group_terms.TERM]
-    result.terms = result.terms or list(_STANDARD_TERMS)
+    result.terms = result.terms or result.standard_terms or list(_STANDARD_TERMS)
     if result.terms:
         result.terms_heading, result.bullets = "Terms & conditions", True
     return result
