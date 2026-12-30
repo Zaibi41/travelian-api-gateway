@@ -33,7 +33,7 @@ def pdf(document: Document, filename: str, disposition: str = "inline") -> Respo
 def png(document: Document, filename: str, page: int = 1) -> Response:
     """One page; X-Page-Count says how many there are."""
     try:
-        image, count = render.pages_png(render.pdf(document), page)
+        image, count = render.pages_png(render.pdf(document), page, trim=document.flow_footer)
     except render.RendererUnavailable:
         raise _unavailable() from None
     except IndexError:

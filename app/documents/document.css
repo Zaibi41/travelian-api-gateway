@@ -183,3 +183,21 @@ body.q{font-size:10.5pt;color:#1A1D24}
 .fq .paid span{white-space:nowrap}
 .fq .totals .paid b{font-weight:700}
 @media print{.fq .content > .band{margin-top:0}}
+
+/* The flight quotation only (travelian#569): a slim TO line, and the footer straight after the terms with who made it. */
+.fquote .prepared{border:0;border-left:1.2mm solid var(--accent);border-radius:0 2mm 2mm 0;background:#F6F7FB;padding:2.4mm 4mm}
+.fquote .prepared .lbl{color:var(--accent);margin-right:4mm}
+.fquote .prepared b{margin-right:0}
+.fquote .prepared b + span::before{content:"·";color:var(--muted);margin:0 3mm}
+.fquote .ftr{break-inside:avoid}
+.fquote .ftr .rule{margin-bottom:0}
+.fquote .ftr .sign{margin-top:2.5mm;font-weight:700;color:#1A1D24}
+@media screen{
+  .fquote .page{min-height:0;padding-bottom:10mm}
+  .fquote .content{flex:0 0 auto}
+}
+@media print{
+  @page fquote{margin:42mm 12mm 12mm}
+  body.q.fq.fquote{page:fquote}
+  .fquote .ftr{position:static;margin-top:6mm}
+}

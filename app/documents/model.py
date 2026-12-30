@@ -97,6 +97,8 @@ class Document:
     prepared: tuple[str, str] | None = None  # "Prepared for" on one line: name, contact number
     total_label: str = ""
     prepared_label: str = "Prepared for"
+    flow_footer: bool = False  # the footer follows the last text instead of sitting at the foot of the page (travelian#569)
+    signature: str = ""  # under the footer's blue line
     prepared_right: tuple[str, str] | None = None  # at the end of that line: "Booked by", name
     band: list[tuple[str, str, bool]] = field(default_factory=list)  # the highlighted band: label, value, warning
     warning: tuple[str, str] | None = None  # under the band: bold words, then the rest

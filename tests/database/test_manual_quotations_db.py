@@ -157,7 +157,7 @@ def test_a_wrong_flight_quote_is_refused(api, change):
       "Valid until"]),
     (FLIGHT, ["Quotation for Bilal", "Saudia SV 735", "Baggage: 2x23 kg", "Adult: Rs 110,000 × 2", "Infant: Rs 11,000 × 1",
               "Total: Rs 231,000", "Non-refundable, date change Rs 5,000", "Valid until"],
-     ["FLIGHT QUOTATION", "Al Noor", "PREPARED FOR", "Bilal", "SV 735", "Saudia", "Checked Bag: 2 × 23 KG", "AIR FARES", "PKR 110,000", "PKR 11,000",
+     ["FLIGHT QUOTATION", "Al Noor", "TO", "Bilal", "SV 735", "Saudia", "Checked Bag: 2 × 23 KG", "AIR FARES", "PKR 110,000", "PKR 11,000",
       "Total price", "PKR 231,000", "Non-refundable, date change Rs 5,000", "Valid until"]),
 ])
 def test_the_image_pdf_message_and_public_page_have_the_quote_and_nothing_internal(api, body, shown, on_page):

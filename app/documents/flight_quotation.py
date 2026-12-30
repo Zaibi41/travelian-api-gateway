@@ -163,7 +163,10 @@ def _fares(quotation: Quotation) -> Section | None:
 
 def apply(quotation: Quotation, result: Document) -> None:
     """Turns the shared quotation document into the flight one: header, customer line, flight tables, fares and total."""
-    result.kind, result.style, result.logo_only = "FLIGHT QUOTATION", "q fq", True
+    result.kind, result.style, result.logo_only = "FLIGHT QUOTATION", "q fq fquote", True
+    result.flow_footer, result.prepared_label = True, "TO"
+    company = quotation.agency_name or result.brand.name if quotation.agency_id else "Travelian Private Limited"
+    result.signature = " · ".join(part for part in (quotation.prepared_by, company) if part)
     number = [("Quote", f"Q-{quotation.number}")] if quotation.number and not quotation.search_request.get("pnr") else []
     if quotation.search_request.get("pnr"):
         number = [("PNR", quotation.search_request["pnr"])]
@@ -171,8 +174,6 @@ def apply(quotation: Quotation, result: Document) -> None:
         number.append(("Rev", str(quotation.revision)))
     meta = [number] if number else []
     meta.append([("Date", common.day(quotation.created_at.astimezone(base.PKT)))])
-    if quotation.prepared_by:
-        meta.append([("Prepared by", quotation.prepared_by)])
     result.meta = meta
     # A typed quotation prints the number only when its sender ticked it; a searched one has a number only to be printed.
     phone = quotation.customer_phone if quotation.show_contact else None
@@ -182,6 +183,8 @@ def apply(quotation: Quotation, result: Document) -> None:
     fares = _fares(quotation)
     searched = not service.is_manual(quotation)
     flights = sections(quotation.itinerary, service.trip_of(quotation)[0].cabin or "", lambda flight: _baggage(flight.get("baggage"), searched))
+    if len(flights) == 1:  # one journey: nothing to tell apart
+        flights[0].heading = flights[0].heading.removeprefix("Outbound · ")
     result.sections = [*flights, *([fares] if fares else [])]
     result.standard_terms = list(_TERMS)
     result.total_label = "Total price"

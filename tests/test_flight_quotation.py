@@ -55,3 +55,34 @@ def test_a_connection_is_a_row_per_flight_with_the_layover_between_and_no_status
 def test_a_connection_on_another_airline_never_borrows_the_first_airlines_name():
     stored = {"airline_code": "PK", "airline_name": "PIA", "segments": [{"airline_code": "PK"}, {"airline_code": "QR"}]}
     assert [flight["airline_name"] for flight in flight_quotation._flights_of(stored)] == ["PIA", None]
+
+
+def test_the_header_names_nobody_and_the_footer_says_who_made_it():
+    """travelian#569."""
+    saved = replace(quotation(), prepared_by="Ali Raza", customer_name="Ayesha")
+    made = quotation_document.document(saved, NOW)
+    assert made.signature == "Ali Raza · Travelian Private Limited" and made.prepared_label == "TO"
+    assert not any(label == "Prepared by" for line in made.meta for label, _ in line)
+    agency = quotation_document.document(replace(saved, agency_id="a-1", agency_name="Sky Travels"), NOW)
+    assert agency.signature == "Ali Raza · Sky Travels" and "Travelian" not in render.html(agency).split("</style>")[1]
+    nobody = quotation_document.document(replace(saved, customer_name=None, customer_phone=None), NOW)
+    assert nobody.prepared is None
+
+
+def test_outbound_is_said_only_beside_a_return():
+    saved = quotation()
+    out = {**saved.itinerary[0], "direction": "outbound", "leg": None}
+    one = quotation_document.document(replace(saved, itinerary=[out]), NOW)
+    assert not one.sections[0].heading.startswith("Outbound")
+    back = {**out, "direction": "return", "origin": out["destination"], "destination": out["origin"]}
+    both = quotation_document.document(replace(saved, itinerary=[out, back]), NOW)
+    assert [section.heading.split(" · ")[0] for section in both.sections[:2]] == ["Outbound", "Return"]
+
+
+def test_the_image_ends_below_the_footer_and_the_pdf_stays_a4():
+    made = quotation_document.document(quotation(), NOW)
+    data = render.pdf(made)
+    full, pages = render.pages_png(data)
+    trimmed, _ = render.pages_png(data, trim=True)
+    height = lambda png: int.from_bytes(png[20:24], "big")
+    assert pages == 1 and height(full) == 2339 and height(trimmed) < 2000

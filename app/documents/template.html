@@ -1,3 +1,10 @@
+{% macro foot() %}
+  <div class="ftr">
+    {% if doc.brand.contacts %}<div class="contacts">{% for kind, value in doc.brand.footer %}<span class="contact"><img src="{{ icons[kind] }}" alt=""> {{ value }}</span> {% endfor %}</div>{% endif %}
+    <div class="rule"></div>
+    {% if doc.signature %}<div class="sign">{{ doc.signature }}</div>{% endif %}
+  </div>
+{% endmacro %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -29,11 +36,9 @@
     </tr></table>
   </div>
 
-  <div class="ftr">
-    {% if doc.brand.contacts %}<div class="contacts">{% for kind, value in doc.brand.footer %}<span class="contact"><img src="{{ icons[kind] }}" alt=""> {{ value }}</span> {% endfor %}</div>{% endif %}
-    <div class="rule"></div>
-  </div>
-
+  {% if not doc.flow_footer %}
+{{ foot() }}
+  {% endif %}
   <div class="content">
     {% if doc.alert %}<p class="alert">{{ doc.alert }}</p>{% endif %}
 
@@ -128,6 +133,9 @@
     </tr></table>
     {% endif %}
   </div>
+  {% if doc.flow_footer %}
+{{ foot() }}
+  {% endif %}
 </div>
 </body>
 </html>
