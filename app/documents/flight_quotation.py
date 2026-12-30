@@ -53,6 +53,30 @@ def bags_cell(bags: baggage.Baggage) -> Cell:
     return Cell(pairs=pairs) if pairs else Cell(_UNKNOWN)
 
 
+def meal_state(value) -> bool | None:
+    """Whether a meal is included, as the fare says it; None when it doesn't say (supplier text is never printed)."""
+    text = str(value).strip().casefold() if value is not None else ""
+    if text in ("1", "yes", "true", "y", "meal included", "included", "meal: included"):
+        return True
+    if text in ("0", "no", "false", "n", "no meal", "not included", "meal not included", "none", "meal: not included"):
+        return False
+    return None
+
+
+def with_meal(cell: Cell, value) -> Cell:
+    """The baggage cell with its third line, 'Meal: Included' or 'Meal: Not included'; unchanged when the meal is unknown."""
+    state = meal_state(value)
+    if state is not None:
+        cell.pairs = [*cell.pairs, ("Meal: ", "Included" if state else "Not included")]
+    return cell
+
+
+def _refundable(stored: list[dict]) -> bool | None:
+    """One journey is one fare: refundable only when every part says so; unknown when any part doesn't say."""
+    states = [part.get("refundable") for part in stored]
+    return None if not states or any(state is None for state in states) else all(states)
+
+
 def _flights_of(stored: dict) -> list[dict]:
     """A searched connection is stored as one journey with its flights inside; a typed flight is its own flight."""
     parts = stored.get("segments") or []
@@ -96,16 +120,17 @@ def _journey_minutes(flights: list[dict]) -> int | None:
     return pnr_converter.flight_minutes(first.get("origin"), last.get("destination"), first.get("departure_local"), last.get("arrival_local"))
 
 
-def sections(itinerary: list[dict], cabin: str, bags) -> list[Section]:
+def sections(itinerary: list[dict], cabin: str, bags, last: str = "Baggage") -> list[Section]:
     """A table per journey: a row per flight (bags(flight) makes its baggage cell) with the layovers between."""
-    journeys: list[tuple[tuple, list[dict]]] = []
+    journeys: list[tuple[tuple, list[dict], list[dict]]] = []
     for stored in itinerary:
         key = (stored.get("leg") or 0, stored.get("direction") or "outbound")
         if not journeys or journeys[-1][0] != key:
-            journeys.append((key, []))
+            journeys.append((key, [], []))
         journeys[-1][1].extend(_flights_of(stored))
+        journeys[-1][2].append(stored)
     found = []
-    for (leg, direction), flights in journeys:
+    for (leg, direction), flights, parts in journeys:
         rows, banners, stops = [], {}, len(flights) - 1
         for index, flight in enumerate(flights):
             if index:
@@ -127,7 +152,7 @@ def sections(itinerary: list[dict], cabin: str, bags) -> list[Section]:
         route = f"{common.city_name(flights[0].get('origin'))} → {common.city_name(flights[-1].get('destination'))}"
         count = "Direct" if not stops else f"{stops} stop{'' if stops == 1 else 's'}"
         heading = " · ".join(part for part in (label, route, common.span(_journey_minutes(flights)), count) if part)
-        found.append(Section([Column("Flight"), Column("Departure"), Column("Arrival"), Column("Baggage")], rows, heading, banners))
+        found.append(Section([Column("Flight"), Column("Departure"), Column("Arrival"), Column(last)], rows, heading, banners, _refundable(parts)))
     return found
 
 
@@ -182,7 +207,8 @@ def apply(quotation: Quotation, result: Document) -> None:
         result.prepared = (quotation.customer_name or "", phone or "")
     fares = _fares(quotation)
     searched = not service.is_manual(quotation)
-    flights = sections(quotation.itinerary, service.trip_of(quotation)[0].cabin or "", lambda flight: _baggage(flight.get("baggage"), searched))
+    flights = sections(quotation.itinerary, service.trip_of(quotation)[0].cabin or "", lambda flight: with_meal(_baggage(flight.get("baggage"), searched), flight.get("meal")),
+                       "Baggage & meal")
     if len(flights) == 1:  # one journey: nothing to tell apart
         flights[0].heading = flights[0].heading.removeprefix("Outbound · ")
     result.sections = [*flights, *([fares] if fares else [])]

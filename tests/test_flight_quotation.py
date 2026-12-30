@@ -107,7 +107,7 @@ def test_a_group_quotation_is_the_flight_quotation_with_the_group_terms():
     made = quotation_document.document(_group(prepared_by="Ali Raza"), NOW)
     assert made.kind == "FLIGHT QUOTATION" and made.logo_only and made.prepared_label == "TO" and made.boxes == []
     assert made.signature == "Ali Raza · Travelian Private Limited" and made.total_label == "Total price" and made.bar[0] == "Total price"
-    assert [column.label for column in made.sections[0].columns][-1] == "Baggage"
+    assert [column.label for column in made.sections[0].columns][-1] == "Baggage & meal"
     assert not made.sections[0].heading.startswith("Outbound")
     fares = made.sections[-1]
     assert fares.heading == "Air fares" and [row[0].main for row in fares.rows] == ["Adult", "Child", "Infant"]
@@ -129,3 +129,55 @@ def test_a_group_quotation_without_baggage_prints_no_blank_or_null():
     bare = replace(saved, itinerary=[{k: v for k, v in saved.itinerary[0].items() if k != "baggage"}])
     html = render.html(quotation_document.document(bare, NOW))
     assert "Baggage info not available" in html and "null" not in html.lower().split("</style>")[1]
+
+
+# ---------- refund status and meal (travelian#577) ----------
+
+def _with(**changes):
+    saved = quotation()
+    return replace(saved, itinerary=[{**saved.itinerary[0], **changes}])
+
+
+@pytest.mark.parametrize("refundable, tag", [(True, True), (False, False), (None, None)])
+def test_each_route_heading_carries_its_fares_refund_status(refundable, tag):
+    saved = _with(refundable=refundable) if refundable is not None else _with()
+    made = quotation_document.document(saved, NOW)
+    assert made.sections[0].tag is tag
+    page = render.html(made)
+    assert ("✓ Refundable" in page) is (tag is True) and ("✕ Non-refundable" in page) is (tag is False)
+
+
+def test_a_return_says_the_status_of_each_direction():
+    saved = quotation()
+    out = {**saved.itinerary[0], "direction": "outbound", "refundable": True}
+    back = {**saved.itinerary[0], "direction": "return", "refundable": False}
+    made = quotation_document.document(replace(saved, itinerary=[out, back]), NOW)
+    assert [section.tag for section in made.sections[:2]] == [True, False]
+
+
+@pytest.mark.parametrize("meal, line", [("Yes", "Included"), ("Meal included", "Included"), ("No", "Not included"), ("No meal", "Not included")])
+def test_the_meal_is_a_third_line_of_the_baggage_cell(meal, line):
+    made = quotation_document.document(_with(meal=meal), NOW)
+    assert made.sections[0].columns[-1].label == "Baggage & meal"
+    assert made.sections[0].rows[0][-1].pairs[-1] == ("Meal: ", line)
+
+
+@pytest.mark.parametrize("meal", [None, "", "Subject to supplier rules", "null"])
+def test_an_unknown_meal_prints_no_meal_line_and_no_supplier_text(meal):
+    saved = _with(meal=meal)
+    made = quotation_document.document(saved, NOW)
+    assert all(label != "Meal: " for label, _ in made.sections[0].rows[0][-1].pairs)
+    assert "supplier" not in render.html(made).split("</style>")[1].lower()
+
+
+def test_a_group_fare_is_non_refundable_on_each_route_heading():
+    saved = _group()
+    out = {**saved.itinerary[0], "refundable": False}
+    back = {**out, "direction": "return"}
+    made = quotation_document.document(replace(saved, itinerary=[out, back]), NOW)
+    assert [section.tag for section in made.sections[:2]] == [False, False]
+
+
+def test_a_quotation_saved_earlier_has_no_label():
+    made = quotation_document.document(_group(), NOW)
+    assert made.sections[0].tag is None and "Refundable" not in render.html(made).split("</style>")[1]

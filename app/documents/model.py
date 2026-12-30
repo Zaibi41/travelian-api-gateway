@@ -35,6 +35,7 @@ class Section:
     rows: list[list[Cell]]
     heading: str | None = None
     banners: dict[int, str] = field(default_factory=dict)  # a full-width line before row N (a layover)
+    tag: bool | None = None  # at the right of the heading: True "Refundable", False "Non-refundable", None nothing
 
     def trimmed(self) -> "Section":
         """Without the columns that have nothing in any row (a column with no data is not printed)."""

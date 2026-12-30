@@ -78,7 +78,7 @@
     {% endif %}
 
     {% for section in doc.sections %}
-    {% if section.heading %}<h3>{{ section.heading }}</h3>{% endif %}
+    {% if section.heading %}<h3>{% if section.tag is not none %}<span class="refund {{ 'yes' if section.tag else 'no' }}">{{ '✓ Refundable' if section.tag else '✕ Non-refundable' }}</span>{% endif %}{{ section.heading }}</h3>{% endif %}
     <table class="lines{% if not section.heading %} bare{% endif %}">
       <thead><tr>{% for column in section.columns %}<th class="{{ column.align }} {{ column.width }}">{{ column.label }}</th>{% endfor %}</tr></thead>
       <tbody>
