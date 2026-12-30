@@ -41,7 +41,7 @@ umrah = Quotation(id="1", number=10024, customer_name="Muhammad Waleed Khan", cu
 flight = Quotation(id="2", number=10031, customer_name="Ayesha Malik", customer_phone="+92 321 7654321", customer_email="ayesha@example.com", show_contact=True,
     search_request={"source": "manual", "show_per_person": True, "show_validity": True, "pnr": "6XK2LP",
                     "passengers": [{"name": "MALIK/AYESHA MRS", "type": "adult"}, {"name": "MALIK/HAMZA MR", "type": "adult"}, {"name": "MALIK/ZAINAB MISS", "type": "child"}]},
-    itinerary=[fl("outbound", "LHE", "DXB", "2027-03-12T04:30", "2027-03-12T06:45", 195, "Emirates", "EK623", meal="Yes"), fl("return", "DXB", "LHE", "2027-03-26T21:50", "2027-03-27T01:55", 185, "Emirates", "EK622", meal="Yes")],
+    itinerary=[fl("outbound", "LHE", "DXB", "2027-03-12T04:30", "2027-03-12T06:45", 195, "Emirates", "EK623", meal="Yes", refundable=True), fl("return", "DXB", "LHE", "2027-03-26T21:50", "2027-03-27T01:55", 185, "Emirates", "EK622", meal="Yes", refundable=False)],
     fare_minor=0, markup_minor=46200000, discount_minor=600000, tax_minor=250000, product="flight",
     price_lines=[{"kind": "adult", "label": "Adult", "count": 2, "price_minor": 16500000, "cost_minor": 0}, {"kind": "child", "label": "Child", "count": 1, "price_minor": 13200000, "cost_minor": 0}],
     extra_lines=[{"kind": "visa", "country": "United Arab Emirates", "visa_type": "Tourist", "entries": "30 days · single entry", "processing_time": "4 working days", "passengers": 3, "fee_minor": 3200000},
@@ -52,8 +52,8 @@ group = Quotation(id="3", number=10040, customer_name="Bilal Ahmed", customer_ph
                     "adults": 2, "children": 1, "infants": 1, "cabin": "economy", "group": {"ticket_id": "x"},
                     "passenger_prices": [{"type": "ADT", "count": 2, "each_minor": 15000000}, {"type": "CHD", "count": 1, "each_minor": 12000000},
                                          {"type": "INF", "count": 1, "each_minor": 2000000}]},
-    itinerary=[fl("outbound", "LHE", "JED", "2027-03-10T03:15", "2027-03-10T06:25", 310, baggage="7+20 kg", meal="Yes"),
-               fl("return", "JED", "LHE", "2027-03-24T19:40", "2027-03-25T02:15", 275, num="SV738", baggage="7+20 kg", meal="Yes")],
+    itinerary=[fl("outbound", "LHE", "JED", "2027-03-10T03:15", "2027-03-10T06:25", 310, baggage="7+20 kg", meal="Yes", refundable=False),
+               fl("return", "JED", "LHE", "2027-03-24T19:40", "2027-03-25T02:15", 275, num="SV738", baggage="7+20 kg", meal="Yes", refundable=False)],
     fare_minor=44000000, markup_minor=200000, product="group", **{**base, "source": "group"})
 body = PnrInvoice(text="x", invoice_number="INV-000045", bill_to_name="Ayesha Malik", bill_to_details="+92 321 7654321\nayesha@example.com\nHouse 12, Street 4, Lahore",
     lines=[{"description": "Air ticket · Adult", "amount_minor": 16500000, "quantity": 2}, {"description": "Air ticket · Child", "amount_minor": 13200000}], discount_minor=600000, amount_due_minor=15600000)

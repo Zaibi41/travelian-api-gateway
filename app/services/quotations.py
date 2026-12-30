@@ -139,7 +139,8 @@ def _group_flights(view) -> list[dict]:
         at = lambda day, clock: f"{day}T{clock}" if day and clock else day  # noqa: E731
         flight = {"direction": leg.direction, "origin": origin, "destination": destination, "airline_name": view.airline,
                   "flight_number": leg.flight_number, "departure_local": at(leg.departure_date or view.departure_date, leg.departure_time),
-                  "arrival_local": at(leg.arrival_date, leg.arrival_time), "baggage": leg.baggage_label, "meal": leg.meal}
+                  "arrival_local": at(leg.arrival_date, leg.arrival_time), "baggage": leg.baggage_label, "meal": leg.meal,
+                  "refundable": False}  # a group fare is non-refundable
         flights.append({key: value for key, value in flight.items() if value is not None})
     if not flights:
         raise QuotationError(422, "This group fare can't be quoted: its flight details are missing.", "not_quotable")

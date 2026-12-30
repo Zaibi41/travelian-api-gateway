@@ -25306,6 +25306,18 @@
             "title": "Origin",
             "type": "string"
           },
+          "refundable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the fare is refundable, as the fare showed it when quoted; null: not known.",
+            "title": "Refundable"
+          },
           "status": {
             "anyOf": [
               {
@@ -40371,7 +40383,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -40503,7 +40515,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -40567,7 +40579,7 @@
             "description": "negative_balance (D52), already settled, refund closed."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -41550,7 +41562,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -41704,7 +41716,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -41822,7 +41834,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -42785,7 +42797,7 @@
             "description": "Not allowed for this role."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -42831,7 +42843,7 @@
             "description": "Not allowed for this role."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -42895,7 +42907,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -43017,7 +43029,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -44346,7 +44358,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -45254,7 +45266,7 @@
             "description": "Caller doesn't have the Finance permission."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -45373,7 +45385,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -45493,7 +45505,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -45620,7 +45632,7 @@
             "description": "Caller doesn't have the Finance permission."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -45798,7 +45810,7 @@
             "description": "Caller doesn't have the Finance permission."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -45957,7 +45969,7 @@
             "description": "Not allowed for this role."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46021,7 +46033,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46084,7 +46096,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46164,7 +46176,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46413,7 +46425,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46477,7 +46489,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46650,7 +46662,7 @@
             "description": "negative_balance (D52)."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46891,7 +46903,7 @@
             "description": "insufficient_wallet, below_zero, negative_balance or not_chargeable."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -46948,7 +46960,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -47072,7 +47084,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -47208,7 +47220,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -47265,7 +47277,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -47329,7 +47341,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -47392,7 +47404,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -47456,7 +47468,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -47578,7 +47590,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Database not available."
@@ -47790,7 +47802,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Pricing rules unavailable."
@@ -47914,7 +47926,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Pricing rules unavailable."
@@ -48955,7 +48967,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Not available."
@@ -53680,7 +53692,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Not available."
@@ -53890,7 +53902,7 @@
             "description": "Super Admin only."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Not available."
@@ -54067,7 +54079,7 @@
             "description": "Super Admin only."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Not available."
@@ -55858,7 +55870,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -55896,7 +55908,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -55942,7 +55954,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56003,7 +56015,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56042,7 +56054,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56080,7 +56092,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56128,7 +56140,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56190,7 +56202,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56264,7 +56276,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56310,7 +56322,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56371,7 +56383,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56422,7 +56434,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56538,7 +56550,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56629,7 +56641,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56668,7 +56680,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56716,7 +56728,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -56793,7 +56805,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56839,7 +56851,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56900,7 +56912,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -56961,7 +56973,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -57022,7 +57034,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -57060,7 +57072,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -57121,7 +57133,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -57467,7 +57479,7 @@
             "description": "That receipt file was already used."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -57600,7 +57612,7 @@
             "description": "Not an agency user with an active agency."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "503": {
             "description": "Service Unavailable"
@@ -61309,7 +61321,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "429": {
             "description": "Too Many Requests"
@@ -61386,7 +61398,7 @@
             "description": "Not open for changes: paid, part paid, issued, closed or any other state."
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "429": {
             "description": "Too Many Requests"
@@ -61585,7 +61597,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "429": {
             "description": "Too Many Requests"
@@ -61659,7 +61671,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Content"
+            "description": "Unprocessable Entity"
           },
           "429": {
             "description": "Too Many Requests"

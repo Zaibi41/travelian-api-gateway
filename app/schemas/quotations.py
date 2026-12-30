@@ -359,6 +359,7 @@ class QuoteFlight(BaseModel):
     baggage: str | None = None
     meal: str | None = None
     status: str | None = None
+    refundable: bool | None = Field(None, description="Whether the fare is refundable, as the fare showed it when quoted; null: not known.")
     # Nothing here names a supplier: a manual flight carries only what is typed for the customer.
 
 
