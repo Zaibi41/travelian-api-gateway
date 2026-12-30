@@ -9882,6 +9882,17 @@
             ],
             "title": "Agency Id"
           },
+          "agency_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Name"
+          },
           "agency_status": {
             "anyOf": [
               {

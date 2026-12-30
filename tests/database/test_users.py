@@ -124,6 +124,9 @@ def test_registration_approval_and_suspension_use_database_role(database, monkey
         record.agency_id,
     )
     assert local_identity(applicant)["role"] == "agency_owner"
+    # travelian#568: the header shows the signed-in agency's own name.
+    assert local_identity(applicant)["agency_name"] == connection.scalar(
+        text("SELECT name FROM agencies WHERE id=:id"), {"id": record.agency_id})
     assert (
         connection.scalar(
             text("SELECT count(*) FROM user_role_events WHERE new_role_id=2")
