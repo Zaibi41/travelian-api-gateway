@@ -296,22 +296,31 @@ def render(doc: Itinerary, now: datetime) -> bytes:
 
 def render_png(doc: Itinerary, now: datetime) -> bytes:
     """The same PDF as one image, its pages one under another."""
-    return to_png(render(doc, now))
+    from app.documents import itinerary
+
+    # A flight booking print ends 18px (of the 794px page) below its last line, not at the foot of an A4 page (travelian#580).
+    return to_png(render(doc, now), end_margin=18 if itinerary.document(doc, now).flow_footer else None)
 
 
 # ---------- PNG ----------
 
-def to_png(pdf: bytes, dpi: int = 150) -> bytes:
+def to_png(pdf: bytes, dpi: int = 150, *, end_margin: int | None = None) -> bytes:
     """The finished PDF as one PNG (so the two never differ): each page rendered at `dpi` (about 2x) on white, pages
-    stacked top to bottom. PyMuPDF renders; Pillow stacks."""
+    stacked top to bottom. PyMuPDF renders; Pillow stacks. end_margin: the last page ends that many px (of a 794px-wide
+    page) below its last line."""
     import pymupdf
+
+    from app.documents.render import _used_height
     from PIL import Image as PILImage
 
     pages = []
     with pymupdf.open(stream=pdf, filetype="pdf") as document:
-        for page in document:
+        for number, page in enumerate(document, 1):
             pixmap = page.get_pixmap(dpi=dpi, alpha=False)
-            pages.append(PILImage.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples))
+            image = PILImage.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+            if end_margin is not None and number == document.page_count:
+                image = image.crop((0, 0, pixmap.width, min(_used_height(pixmap) + round(end_margin * dpi / 96), pixmap.height)))
+            pages.append(image)
     if not pages:
         raise ValueError("the PDF has no pages")
     width, height = max(page.width for page in pages), sum(page.height for page in pages)
