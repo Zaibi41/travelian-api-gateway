@@ -36,10 +36,11 @@ def text_of(content: bytes) -> str:
 
 
 def footer_of(content: bytes) -> str:
-    """The text of the bottom bar only."""
+    """The text of the footer only: the last 18 mm that have text (a flight quotation's footer follows its terms, travelian#569)."""
     with pymupdf.open(stream=content, filetype="pdf") as pdf:
         page = pdf[0]
-        bar = pymupdf.Rect(0, page.rect.height - 18 * 72 / 25.4, page.rect.width, page.rect.height)
+        bottom = max(word[3] for word in page.get_text("words"))
+        bar = pymupdf.Rect(0, bottom - 18 * 72 / 25.4, page.rect.width, page.rect.height)
         return page.get_text(clip=bar).strip()
 
 

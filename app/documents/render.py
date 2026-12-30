@@ -88,15 +88,30 @@ def pdf(document: Document) -> bytes:
         return HTML(string=source, url_fetcher=_no_fetching).write_pdf()
 
 
-def pages_png(data: bytes, page: int = 1, dpi: int = PNG_DPI) -> tuple[bytes, int]:
-    """(one page of the PDF as a PNG, how many pages it has). page counts from 1; past the end: IndexError."""
+def _used_height(pixmap) -> int:
+    """Rows of the image down to the last one with anything on it."""
+    samples, stride = pixmap.samples, pixmap.stride
+    row = pixmap.height
+    while row and min(samples[(row - 1) * stride:row * stride]) >= 250:  # white, or an invisible edge of a white box
+        row -= 1
+    return row
+
+
+def pages_png(data: bytes, page: int = 1, dpi: int = PNG_DPI, *, trim: bool = False) -> tuple[bytes, int]:
+    """(one page of the PDF as a PNG, how many pages it has). page counts from 1; past the end: IndexError.
+    trim: the last page ends just below its last line (travelian#569)."""
     import pymupdf
 
     with _RENDERING, pymupdf.open(stream=data, filetype="pdf") as document:
         count = document.page_count
         if not 1 <= page <= count:
             raise IndexError(page)
-        return document[page - 1].get_pixmap(dpi=dpi, alpha=False).tobytes("png"), count
+        sheet = document[page - 1]
+        image = sheet.get_pixmap(dpi=dpi, alpha=False)
+        if trim and page == count:
+            height = min(_used_height(image) + round(dpi / 25.4 * 8), image.height)  # 8 mm of margin, as at the sides
+            image = sheet.get_pixmap(dpi=dpi, alpha=False, clip=pymupdf.Rect(0, 0, sheet.rect.width, height * 72 / dpi))
+        return image.tobytes("png"), count
 
 
 __all__ = ["RendererUnavailable", "data_uri", "html", "pdf", "pages_png"]
