@@ -45,7 +45,7 @@ def test_void_and_the_old_delete_path_both_void_with_the_reason(monkeypatch, pat
         calls.append(args[1:])
 
     monkeypatch.setattr(routes, "_call", call)
-    monkeypatch.setattr(routes, "_sale_view", lambda sale: sale)
+    monkeypatch.setattr(routes, "_sale_view", lambda sale, viewer=None: sale)
     monkeypatch.setattr(routes, "actor", lambda viewer: viewer)
     endpoint = next(r for r in routes.router.routes if r.path.endswith("/{sale_id}/" + path)).endpoint
     asyncio.run(endpoint(viewer=None, body=routes.DeleteRequest(reason="Entered twice"), sale_id="s1"))
@@ -59,7 +59,7 @@ def test_voided_is_the_stored_deleted_state_and_staff_see_only_their_own(monkeyp
     asked = []
     mine, other = SimpleNamespace(submitted_by_user_id="u1"), SimpleNamespace(submitted_by_user_id="u2")
     monkeypatch.setattr(routes.ops, "list_sales", lambda state, limit, **_: asked.append(state) or [mine, other])
-    monkeypatch.setattr(routes, "_sale_view", lambda sale: sale)
+    monkeypatch.setattr(routes, "_sale_view", lambda sale, viewer=None: sale)
     monkeypatch.setattr(routes, "_is_finance", lambda viewer: False)
     monkeypatch.setattr(routes, "SaleList", lambda **kw: kw)
     answer = asyncio.run(routes.list_sales(viewer=SimpleNamespace(user_id="u1", role="staff"), state="voided"))

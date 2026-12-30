@@ -145,6 +145,8 @@ def record_fee_payment(actor: finance.Actor, sale_id: str, *, amount_minor: int,
         if not receipts_available(connection):
             raise Refused(503, "Recording this payment needs the latest Finance update on the server (migration 0078).", "not_migrated")
         row = _entry(connection, sale_id, lock=True, voided=True)
+        if row["old_sale"]:
+            raise Refused(409, "This is an old sale, recorded only: no payment into an account is recorded on it.", "old_sale")
         if row["state"] != "deleted":
             raise Refused(409, "Only a voided entry takes a fee payment here. Edit the entry to record money received.", "not_voided")
         owed = charged_to_customer(for_entries(connection, [sale_id]).get(sale_id, [])) - fee_receipts(connection, [sale_id]).get(sale_id, (0, None))[0]
@@ -320,7 +322,7 @@ class EntryServicing:
 
 def _entry(connection, sale_id: str, *, lock: bool = False, voided: bool = False):
     row = connection.execute(text(
-        "SELECT id, number, channel, agency_id, passenger_name, state, ticket_status, supplier_id, supplier_payment FROM ticket_sale_entries"
+        "SELECT id, number, channel, agency_id, passenger_name, state, ticket_status, supplier_id, supplier_payment, old_sale FROM ticket_sale_entries"
         " WHERE id = :id" + (" FOR UPDATE" if lock else "")), {"id": sale_id}).mappings().one_or_none()
     if row is None or (row["state"] == "deleted" and not voided):
         raise Refused(404, "Ticket sale not found.", "not_found")
@@ -328,7 +330,7 @@ def _entry(connection, sale_id: str, *, lock: bool = False, voided: bool = False
 
 
 def _takes_charges(row) -> bool:
-    return row["state"] == "confirmed" and row["ticket_status"] != "on_hold"
+    return row["state"] == "confirmed" and row["ticket_status"] != "on_hold" and not row["old_sale"]
 
 
 def _balance_supplier(connection, row) -> str | None:
@@ -382,7 +384,8 @@ def _transfer(connection, actor: finance.Actor, *, sale_id: str, supplier_id: st
 def mark_charges_paid(actor: finance.Actor, sale_id: str, *, supplier_id: str, account_id: str, reference: str) -> None:
     """Finance: everything still owed to this supplier for the entry's charges has been transferred from this account."""
     with agencies.application_engine().begin() as connection:
-        _entry(connection, sale_id, lock=True, voided=True)  # a voided entry's charges are still to be paid
+        if _entry(connection, sale_id, lock=True, voided=True)["old_sale"]:  # a voided entry's charges are still to be paid
+            raise Refused(409, "This is an old sale, recorded only: no supplier payment is recorded on it.", "old_sale")
         owed = next((r for r in owed_by_bank(connection, sale_id) if r["supplier_id"] == supplier_id), None)
         if owed is None:
             raise Refused(409, "Nothing is waiting to be paid to this supplier for this entry's charges.", "not_unpaid")
@@ -433,6 +436,8 @@ def add_entry_charge(sale_id: str, actor: finance.Actor, *, charge_type: str, am
         if not available(connection):
             raise Refused(503, "Charges on ticket sales need the latest Finance update on the server (migration 0074).", "not_migrated")
         row = _entry(connection, sale_id, lock=True, voided=True)
+        if row["old_sale"]:
+            raise Refused(409, "This is an old sale, recorded only: no airline charge can be recorded on it.", "old_sale")
         if not (_takes_charges(row) or (row["state"] == "deleted" and amount_minor < 0)):  # voided: a wrong fee can be reversed
             raise Refused(409, "Only a confirmed, ticketed entry can take a reissue, void or penalty charge.", "not_chargeable")
         charges = for_entries(connection, [sale_id]).get(sale_id, [])

@@ -247,6 +247,11 @@ class PassengerRequest(BaseModel):
     ticket_number: str | None = Field(None, max_length=30)
     cost_minor: int = Field(ge=0, le=100_000_000_000)
     sale_minor: int = Field(ge=0, le=100_000_000_000)
+    document_type: Literal["PSPT", "NATI"] | None = Field(None, description="Passport (PSPT) or CNIC (NATI), as in the person form.")
+    document_number: str | None = Field(None, max_length=40, description=(
+        "Only Super Admin and Admin ever read it back in full; others get the last 4 characters. A masked value (with *) is never saved."))
+    document_expiry: date | None = None
+    person_id: str | None = Field(None, max_length=36, description="The saved person this passenger is.")
 
 
 class SaleRequest(BaseModel):
@@ -290,6 +295,13 @@ class SaleRequest(BaseModel):
                                                                   "alerted 2 hours before it. Without a time zone: Pakistan time.")
     supplier_booking_ref: str | None = Field(None, max_length=40, description="The supplier's own booking reference, e.g. SPA-ZCP.")
     cash_note: str | None = Field(None, max_length=200, description="Paid in cash: a short note, for example who gave it. Ignored otherwise.")
+    sale_date: date | None = Field(None, description=(
+        "The day the sale counts on (Pakistan time): in All sales, reports, Customer Dues and the activity feed. Default: the day "
+        "Issued on / Booked on falls on, else today. Past days are allowed, future days refused. When sent, a Booked on (and an "
+        "Issued on, for an issued ticket) that isn't sent comes from it. A correction that omits it keeps the stored one."))
+    old_sale: bool | None = Field(None, description=(
+        "Old sale: record only, no balance changes (supplier, airline ID, wallet, payables, accounts). Super Admin and Admin only; "
+        "refused (403) for other roles. Default false; a correction that omits it keeps the stored value."))
 
     def to_input(self) -> ops.SaleInput:
         values = self.model_dump(exclude={"passengers", "amounts"})
@@ -298,9 +310,11 @@ class SaleRequest(BaseModel):
                 values[key] = values[key].replace(tzinfo=ops.PKT)
         if self.amounts == "total" and self.passengers:
             costs, sales = ops.split_total(self.cost_minor, len(self.passengers)), ops.split_total(self.sale_minor, len(self.passengers))
-            passengers = tuple(ops.Passenger(p.name, p.ticket_number, costs[i], sales[i]) for i, p in enumerate(self.passengers))
+            passengers = tuple(ops.Passenger(p.name, p.ticket_number, costs[i], sales[i], p.document_type, p.document_number, p.document_expiry,
+                                             p.person_id) for i, p in enumerate(self.passengers))
         else:
-            passengers = tuple(ops.Passenger(p.name, p.ticket_number, p.cost_minor, p.sale_minor) for p in self.passengers)
+            passengers = tuple(ops.Passenger(p.name, p.ticket_number, p.cost_minor, p.sale_minor, p.document_type, p.document_number,
+                                             p.document_expiry, p.person_id) for p in self.passengers)
         return ops.SaleInput(**values, passengers=passengers)
 
 
@@ -318,6 +332,7 @@ class SalePreviewView(BaseModel):
 async def preview_sale(viewer: Annotated[BackOfficeUser, Depends(require_back_office)], body: SaleRequest) -> SalePreviewView:
     """Worked out by the gateway as the form is filled: profit, what's due, and what saving will do. Saves nothing."""
     sale = body.to_input()
+    await _call(ops.check_old_sale_role, viewer.role, sale)
     p = await _call(ops.preview_sale, sale, confirmed=_is_finance(viewer))
     return SalePreviewView(cost=money(sale.cost_minor), sale=money(sale.sale_minor), profit=money(p.profit_minor), due=money(p.due_minor), effects=p.effects, problems=p.problems,  # type: ignore[arg-type]
                            confirmed_on_save=_is_finance(viewer))
@@ -327,6 +342,10 @@ class PassengerView(BaseModel):
     position: int
     name: str
     ticket_number: str | None = None
+    document_type: Literal["PSPT", "NATI"] | None = None
+    document_number: str | None = Field(None, description="Full for Super Admin and Admin; others get only the last 4 characters.")
+    document_expiry: date | None = None
+    person_id: str | None = None
     cost: BookingMoney
     sale: BookingMoney
 
@@ -385,9 +404,16 @@ class SaleView(BaseModel):
     ticketing_deadline: datetime | None = Field(None, description="On-hold tickets: the ticketing deadline.")
     supplier_booking_ref: str | None = None
     cash_note: str | None = None
+    sale_date: date | None = Field(None, description="The day the sale counts on (Pakistan time).")
+    old_sale: bool = Field(False, description="Recorded only: it changes no balance.")
 
 
-def _sale_view(s: ops.Sale) -> SaleView:
+def document_number_for(viewer: BackOfficeUser | None, number: str | None) -> str | None:
+    """The full number for Super Admin and Admin; everyone else (and no viewer) gets only the last 4 characters."""
+    return number if viewer is not None and viewer.role in ops.FULL_DOCUMENT_ROLES else ops.mask_document(number)
+
+
+def _sale_view(s: ops.Sale, viewer: BackOfficeUser | None = None) -> SaleView:
     return SaleView(id=s.id, number=s.number, channel=s.channel, agency_name=s.agency_name, passenger_name=s.passenger_name,  # type: ignore[arg-type]
                     agency_id=s.agency_id, customer_person_id=s.customer_person_id, payment_account_id=s.payment_account_id,
                     travel_date=s.travel_date, route=s.route, pnr=s.pnr, supplier_id=s.supplier_id, supplier_name=s.supplier_name,
@@ -402,16 +428,19 @@ def _sale_view(s: ops.Sale) -> SaleView:
                     has_ticket_pdf=s.has_ticket_pdf, booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline,
                     trip_type=s.trip_type, return_date=s.return_date, return_flight_number=s.return_flight_number,  # type: ignore[arg-type]
                     return_departure_at=s.return_departure_at,
-                    supplier_booking_ref=s.supplier_booking_ref, cash_note=s.cash_note, amounts="total" if ops.is_split_total(s.passengers) else "per_passenger",
+                    supplier_booking_ref=s.supplier_booking_ref, cash_note=s.cash_note, sale_date=s.sale_date, old_sale=s.old_sale,
+                    amounts="total" if ops.is_split_total(s.passengers) else "per_passenger",
                     passengers=[PassengerView(position=i, name=p.name, ticket_number=p.ticket_number, cost=money(p.cost_minor),  # type: ignore[arg-type]
-                                              sale=money(p.sale_minor)) for i, p in enumerate(s.passengers, start=1)])  # type: ignore[arg-type]
+                                              sale=money(p.sale_minor), document_type=p.document_type,  # type: ignore[arg-type]
+                                              document_number=document_number_for(viewer, p.document_number), document_expiry=p.document_expiry,
+                                              person_id=p.person_id) for i, p in enumerate(s.passengers, start=1)])  # type: ignore[arg-type]
 
 
 @router.post("/ticket-sales", response_model=SaleView, status_code=201, responses={409: {"description": "negative_balance (D52)."}, 422: {}})
 async def create_sale(viewer: Annotated[BackOfficeUser, Depends(require_back_office)], body: SaleRequest) -> SaleView:
     """D55: Finance saves it confirmed (and the supplier deduction, if any, is checked against D52 first); anyone else submits it
     for Finance to confirm."""
-    return _sale_view(await _call(ops.create_sale, actor(viewer), body.to_input(), finance_role=_is_finance(viewer)))
+    return _sale_view(await _call(ops.create_sale, actor(viewer), body.to_input(), finance_role=_is_finance(viewer)), viewer)
 
 
 class SaleList(BaseModel):
@@ -435,7 +464,7 @@ async def list_sales(viewer: Annotated[BackOfficeUser, Depends(require_back_offi
     items = await run_in_threadpool(lambda: ops.list_sales(state=stored, supplier=supplier, issued_from=start, issued_to=end, limit=200))
     if not _is_finance(viewer):
         items = [s for s in items if s.submitted_by_user_id == viewer.user_id]
-    return SaleList(items=[_sale_view(s) for s in items], can_confirm=_is_finance(viewer), can_edit=viewer.role in FULL_ACCESS_ROLES)
+    return SaleList(items=[_sale_view(s, viewer) for s in items], can_confirm=_is_finance(viewer), can_edit=viewer.role in FULL_ACCESS_ROLES)
 
 
 HISTORY_LABELS = {
@@ -460,6 +489,10 @@ class SaleEvent(BaseModel):
 class SaleDetailPassenger(BaseModel):
     name: str
     ticket_number: str | None = None
+    document_type: Literal["PSPT", "NATI"] | None = None
+    document_number: str | None = Field(None, description="Full for Super Admin and Admin; others get only the last 4 characters.")
+    document_expiry: date | None = None
+    person_id: str | None = None
     sale: BookingMoney
     cost: BookingMoney | None = Field(None, description="Only with the cost and margin permission.")
 
@@ -532,6 +565,8 @@ class SaleDetail(BaseModel):
     profit: BookingMoney | None = None
     payment_account: str | None = None
     cash_note: str | None = None
+    sale_date: date | None = None
+    old_sale: bool = False
     notes: str | None = None
     rejected_reason: str | None = None
     correction_reason: str | None = None
@@ -565,17 +600,19 @@ async def sale_detail(viewer: Annotated[BackOfficeUser, Depends(require_back_off
         return_departure_at=s.return_departure_at,
         booked_at=s.booked_at, issued_at=s.issued_at, ticketing_deadline=s.ticketing_deadline, submitted_at=s.submitted_at,
         passengers=[SaleDetailPassenger(name=p.name, ticket_number=p.ticket_number, sale=money(p.sale_minor),  # type: ignore[arg-type]
-                                        cost=money(p.cost_minor) if margin else None) for p in s.passengers],
+                                        cost=money(p.cost_minor) if margin else None, document_type=p.document_type,  # type: ignore[arg-type]
+                                        document_number=document_number_for(viewer, p.document_number), document_expiry=p.document_expiry,
+                                        person_id=p.person_id) for p in s.passengers],
         purchased_from=(s.supplier_name or "Travelian — Direct (no platform)") if names else None,
         supplier_type=s.supplier_type if names else None,  # type: ignore[arg-type]
         cost=money(s.cost_minor) if margin else None, sale=money(s.sale_minor), received=money(s.received_minor),  # type: ignore[arg-type]
         due=money(s.due_minor), profit=money(s.profit_minor) if margin else None, payment_account=s.payment_account,  # type: ignore[arg-type]
         cash_note=s.cash_note, notes=s.notes, rejected_reason=s.rejected_reason, correction_reason=s.correction_reason,
-        corrects_number=s.corrects_number, corrected_by_number=s.corrected_by_number,
+        sale_date=s.sale_date, old_sale=s.old_sale, corrects_number=s.corrects_number, corrected_by_number=s.corrected_by_number,
         history=[SaleEvent(at=e["at"], number=e["number"], label=HISTORY_LABELS.get(e["action"]) or e["action"].replace("_", " ").capitalize(),
                            by_name=e["actor_name"], by_role=e["actor_role"], reason=e["reason"]) for e in events
                  if names or e["action"] not in ("ticket_sale_supplier_paid", "ticket_sale_charge_supplier_paid")],
-        editable=_sale_view(s) if full and s.state in ("confirmed", "pending") else None,
+        editable=_sale_view(s, viewer) if full and s.state in ("confirmed", "pending") else None,
         can_void=full and s.state in ("confirmed", "pending", "rejected"),
         servicing_charged=money(s.customer_charges_minor) if s.customer_charges_minor else None,
         servicing=await _sale_servicing(viewer, s.id),
@@ -637,13 +674,13 @@ class RejectRequest(BaseModel):
 
 @router.post("/ticket-sales/{sale_id}/confirm", response_model=SaleView, responses={404: {}, 409: {}})
 async def confirm_sale(viewer: Annotated[BackOfficeUser, Depends(require_finance)], sale_id: str = PathParam(max_length=36)) -> SaleView:
-    return _sale_view(await _call(ops.confirm_sale, actor(viewer), sale_id))
+    return _sale_view(await _call(ops.confirm_sale, actor(viewer), sale_id), viewer)
 
 
 @router.post("/ticket-sales/{sale_id}/reject", response_model=SaleView, responses={404: {}, 409: {}, 422: {}})
 async def reject_sale(viewer: Annotated[BackOfficeUser, Depends(require_finance)], body: RejectRequest,
                       sale_id: str = PathParam(max_length=36)) -> SaleView:
-    return _sale_view(await _call(ops.reject_sale, actor(viewer), sale_id, body.reason))
+    return _sale_view(await _call(ops.reject_sale, actor(viewer), sale_id, body.reason), viewer)
 
 
 class CorrectionRequest(SaleRequest):
@@ -668,7 +705,7 @@ async def correct_sale(viewer: Annotated[BackOfficeUser, Depends(require_super_a
                        sale_id: str = PathParam(max_length=36)) -> SaleView:
     """Super Admin. Details only, or a pending entry: changed in place. A confirmed entry's money (cost, sale, received, airline
     ID, payment account, status): the original is reversed and the corrected entry returned (a new number). Logged with the reason."""
-    return _sale_view(await _call(ops.correct_sale, actor(viewer), sale_id, body.to_input(), body.reason))
+    return _sale_view(await _call(ops.correct_sale, actor(viewer), sale_id, body.to_input(), body.reason), viewer)
 
 
 class DeleteRequest(BaseModel):
@@ -680,14 +717,14 @@ async def void_sale(viewer: Annotated[BackOfficeUser, Depends(require_super_admi
                     sale_id: str = PathParam(max_length=36)) -> SaleView:
     """Super Admin. Voids the entry (a reason is required): it leaves every balance but is never deleted; it is listed
     under state=voided and the audit log keeps it as it was (ticket_sale_voided)."""
-    return _sale_view(await _call(ops.delete_sale, actor(viewer), sale_id, body.reason, "ticket_sale_voided"))
+    return _sale_view(await _call(ops.delete_sale, actor(viewer), sale_id, body.reason, "ticket_sale_voided"), viewer)
 
 
 @router.post("/ticket-sales/{sale_id}/delete", response_model=SaleView, responses={404: {}, 409: {}, 422: {}}, deprecated=True)
 async def delete_sale(viewer: Annotated[BackOfficeUser, Depends(require_super_admin)], body: DeleteRequest,
                       sale_id: str = PathParam(max_length=36)) -> SaleView:
     """Kept for older pages: the same as /void."""
-    return _sale_view(await _call(ops.delete_sale, actor(viewer), sale_id, body.reason, "ticket_sale_voided"))
+    return _sale_view(await _call(ops.delete_sale, actor(viewer), sale_id, body.reason, "ticket_sale_voided"), viewer)
 
 
 class Option(BaseModel):
@@ -753,7 +790,7 @@ async def record_final_pnr(viewer: Annotated[BackOfficeUser, Depends(require_bac
             raise HTTPException(error.status, error.message, headers={"X-Error-Code": error.code}) from None
     return _sale_view(await _call(ops.record_final_pnr, actor(viewer), sale_id, final_pnr=body.final_pnr,
                                   tickets={t.position: t.ticket_number for t in body.tickets}, ticket_pdf_key=body.ticket_pdf_key, own_user_id=_own(viewer),
-                                  issued_at=body.issued_at.replace(tzinfo=ops.PKT) if body.issued_at and body.issued_at.tzinfo is None else body.issued_at))
+                                  issued_at=body.issued_at.replace(tzinfo=ops.PKT) if body.issued_at and body.issued_at.tzinfo is None else body.issued_at), viewer)
 
 
 class TicketPdfUpload(BaseModel):
@@ -813,7 +850,7 @@ class SupplierPaidRequest(BaseModel):
 async def mark_supplier_paid(viewer: Annotated[BackOfficeUser, Depends(require_supplier_viewer)], body: SupplierPaidRequest,
                              sale_id: str = PathParam(max_length=36)) -> SaleView:
     """Finance: a "Not paid yet" supplier cost paid by bank transfer. It leaves Unpaid to supplier and comes out of the account."""
-    return _sale_view(await _call(ops.mark_supplier_paid, actor(viewer), sale_id, account_id=body.account_id, reference=body.reference))
+    return _sale_view(await _call(ops.mark_supplier_paid, actor(viewer), sale_id, account_id=body.account_id, reference=body.reference), viewer)
 
 
 class ChargesPaidRequest(SupplierPaidRequest):

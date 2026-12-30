@@ -8,8 +8,8 @@ the page.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 from uuid import uuid4
@@ -25,6 +25,25 @@ PKT = ZoneInfo("Asia/Karachi")
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _today() -> date:
+    return _now().astimezone(PKT).date()
+
+
+def _sale_moment(day: date) -> datetime:
+    """A time on a Sale date for a Booked on / Issued on that wasn't given: now when it is today, else midday (Pakistan time)."""
+    if day == _today():
+        return _now().astimezone(PKT).replace(microsecond=0)
+    return datetime.combine(day, time(12, 0), tzinfo=PKT)
+
+
+DOCUMENT_TYPES = ("PSPT", "NATI")
+#: The moment an entry counts on in sales, reports, Customer Dues and the activity feed: its Sale date, at the time of day
+#: Issued on / Booked on / entry has (for existing entries that is the very moment they were dated by before).
+SALE_MOMENT = ("((t.sale_date + (COALESCE(t.issued_at, t.booked_at, t.submitted_at) AT TIME ZONE 'Asia/Karachi')::time)"
+               " AT TIME ZONE 'Asia/Karachi')")
+SALE_MOMENT_BARE = SALE_MOMENT.replace("t.", "")
 
 
 def rupees(minor: int) -> str:
@@ -65,6 +84,22 @@ class Passenger(NamedTuple):
     ticket_number: str | None
     cost_minor: int
     sale_minor: int
+    #: Optional passenger document (Ticket Sale Entry step 1): "PSPT" (passport) or "NATI" (CNIC), as in the person form.
+    document_type: str | None = None
+    document_number: str | None = None
+    document_expiry: date | None = None
+    person_id: str | None = None
+
+
+def mask_document(number: str | None) -> str | None:
+    """Every role except Super Admin and Admin sees only the last 4 characters of a document number."""
+    if not number:
+        return None
+    return "*" * max(len(number) - 4, 0) + number[-4:] if len(number) > 4 else "*" * len(number)
+
+
+def is_masked(number: str | None) -> bool:
+    return bool(number) and "*" in number  # type: ignore[operator]
 
 
 @dataclass
@@ -104,11 +139,21 @@ class SaleInput:
     return_date: date | None = None
     return_flight_number: str | None = None
     return_departure_at: datetime | None = None
+    #: The day the sale counts on (Pakistan time). None: the day Issued on / Booked on falls on, else today.
+    sale_date: date | None = None
+    #: Old sale: recorded only, it changes no balance. None: false (a correction keeps the stored value).
+    old_sale: bool | None = None
+    sale_date_given: bool = field(init=False, default=False)
+    old_sale_given: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
         """The entry's cost and sale price are the passengers' totals (worked out here, never taken from the page)."""
         self.passengers = tuple(Passenger(" ".join((p.name or "").split())[:160], (p.ticket_number or "").strip().upper()[:30] or None,
-                                          p.cost_minor, p.sale_minor) for p in self.passengers)
+                                          p.cost_minor, p.sale_minor, p.document_type if p.document_type in DOCUMENT_TYPES else None,
+                                          " ".join((p.document_number or "").split())[:40] or None, p.document_expiry,
+                                          (p.person_id or "").strip()[:36] or None) for p in self.passengers)
+        self.sale_date_given, self.old_sale_given = self.sale_date is not None, self.old_sale is not None
+        self.old_sale = bool(self.old_sale)
         if self.passengers:
             self.cost_minor = sum(p.cost_minor for p in self.passengers)
             self.sale_minor = sum(p.sale_minor for p in self.passengers)
@@ -134,6 +179,20 @@ class SaleInput:
             back = self.return_departure_at
             self.return_date = (back.astimezone(PKT) if back.tzinfo else back).date()
         self.return_flight_number = (self.return_flight_number or "").replace(" ", "").upper()[:12] or None
+        self._settle_sale_date()
+
+    def _settle_sale_date(self) -> None:
+        """The Sale date: given, else the day Issued on / Booked on falls on (as sales were dated before), else today. A date given
+        also fills a Booked on (and Issued on, for an issued ticket) that wasn't."""
+        if self.sale_date is None:
+            when = self.issued_at or self.booked_at
+            self.sale_date = (when.astimezone(PKT) if when.tzinfo else when).date() if when else _today()
+        if self.sale_date_given:
+            at = _sale_moment(self.sale_date)
+            if self.booked_at is None:
+                self.booked_at = at
+            if self.ticket_status == "issued" and self.issued_at is None:
+                self.issued_at = max(at, self.booked_at)
 
     def passenger_rows(self, customer: str | None) -> tuple[Passenger, ...]:
         if self.passengers:
@@ -244,13 +303,18 @@ def _preview(connection, sale: SaleInput, confirmed: bool, charged: int = 0) -> 
     if sale.ticket_status not in TICKET_STATUSES:
         problems.append("Choose the ticket status.")
     problems += date_problems(sale.booked_at, sale.issued_at, sale.ticket_status, sale.ticketing_deadline)
+    if sale.sale_date and sale.sale_date > _today():
+        problems.append("The Sale date can't be in the future.")
+    for p in sale.passengers:
+        if p.person_id and not connection.scalar(text("SELECT 1 FROM saved_people WHERE id = :i"), {"i": p.person_id}):
+            problems.append(f"{p.name or 'A passenger'}'s saved person was not found.")
     paid_from = None
     if supplier and source:
         if sale.supplier_payment not in SUPPLIER_PAYMENTS:
             problems.append("Choose how the supplier was paid.")
         elif source == "own_airline_id" and sale.supplier_payment != "balance":
             problems.append("A ticket from your own airline ID is paid from that ID's balance.")
-        elif sale.supplier_payment == "bank_transfer":
+        elif sale.supplier_payment == "bank_transfer" and not sale.old_sale:
             paid_from = connection.scalar(text("SELECT label FROM payment_accounts WHERE id = :i AND method <> 'cash'"),
                                           {"i": sale.supplier_paid_account_id}) if sale.supplier_paid_account_id else None
             if not paid_from:
@@ -274,7 +338,10 @@ def _preview(connection, sale: SaleInput, confirmed: bool, charged: int = 0) -> 
     effects.append(f"Record a sale of {rupees(sale.sale_minor)} for {who}" + (f" ({count} passengers)" if count > 1 else "")
                    + (f", sold through {agency}" if agency else "") + ".")
     moves = sale.ticket_status in MOVES_MONEY
-    if supplier and source and not moves:
+    if sale.old_sale:
+        effects.append("Old sale, record only: no balance will change (supplier, airline ID, supplier wallet, unpaid to supplier, "
+                       "supplier payable or account balance).")
+    elif supplier and source and not moves:
         effects.append(f"Nothing is paid to {supplier} while the ticket is on hold.")
     elif supplier and source and sale.supplier_payment == "bank_transfer":
         effects.append(f"Record {rupees(sale.cost_minor)} paid to {supplier} by bank transfer" + (f" from {paid_from}" if paid_from else "")
@@ -307,7 +374,7 @@ def _preview(connection, sale: SaleInput, confirmed: bool, charged: int = 0) -> 
         effects.append("Travelian — Direct (no platform): no supplier balance changes.")
     if sale.ticket_status == "awaiting_final_pnr":
         effects.append("Show on the Dashboard under group bookings awaiting final PNR until the final PNR is recorded.")
-    if sale.received_minor > 0 and account:
+    if sale.received_minor > 0 and account and not sale.old_sale:
         effects.append(f"Add {rupees(sale.received_minor)} to {account} (sales received).")
     if due > 0:
         effects.append(f"Add {rupees(due)} to Customer Dues until it is received.")
@@ -374,6 +441,9 @@ class Sale:
     return_departure_at: datetime | None = None
     #: Paid by the customer against a voided entry's fees (migration 0078).
     fee_received_minor: int = 0
+    #: Migration 0085: the day the sale counts on, and whether it is recorded only (no balance changes).
+    sale_date: date | None = None
+    old_sale: bool = False
 
     @property
     def trip_type(self) -> str:
@@ -402,9 +472,10 @@ _SALE_SELECT = """SELECT t.*, a.name AS agency_name, s.name AS supplier_name, s.
 def _passengers(connection, sale_ids: list[str]) -> dict[str, tuple[Passenger, ...]]:
     found: dict[str, list[Passenger]] = {}
     if sale_ids:
-        for r in connection.execute(text("SELECT sale_id, name, ticket_number, cost_minor, sale_minor FROM ticket_sale_passengers"
+        for r in connection.execute(text("SELECT sale_id, name, ticket_number, cost_minor, sale_minor, document_type, document_number, document_expiry,"
+                                         " saved_person_id FROM ticket_sale_passengers"
                                          " WHERE sale_id = ANY(:ids) ORDER BY sale_id, position"), {"ids": sale_ids}).all():
-            found.setdefault(r[0], []).append(Passenger(r[1], r[2], r[3], r[4]))
+            found.setdefault(r[0], []).append(Passenger(r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]))
     return {k: tuple(v) for k, v in found.items()}
 
 
@@ -419,7 +490,8 @@ def _sale(row, passengers: tuple[Passenger, ...] = ()) -> Sale:
                 row["supplier_paid_at"], row["airline"], row["flight_number"], row["departure_at"], row["final_pnr"], bool(row["ticket_pdf_key"]),
                 passengers, booked_at=row["booked_at"], issued_at=row["issued_at"], ticketing_deadline=row["ticketing_deadline"],
                 supplier_booking_ref=row["supplier_booking_ref"], cash_note=row["cash_note"], return_date=row["return_date"],
-                return_flight_number=row["return_flight_number"], return_departure_at=row["return_departure_at"])
+                return_flight_number=row["return_flight_number"], return_departure_at=row["return_departure_at"],
+                sale_date=row["sale_date"], old_sale=row["old_sale"])
 
 
 def _with_charges(connection, sales: list[Sale]) -> list[Sale]:
@@ -441,9 +513,11 @@ def _read_sale(connection, sale_id: str) -> Sale:
 def _write_passengers(connection, sale_id: str, passengers: tuple[Passenger, ...]) -> None:
     connection.execute(text("DELETE FROM ticket_sale_passengers WHERE sale_id = :s"), {"s": sale_id})
     for position, p in enumerate(passengers, start=1):
-        connection.execute(text("INSERT INTO ticket_sale_passengers (id, sale_id, position, name, ticket_number, cost_minor, sale_minor)"
-                                " VALUES (:id, :s, :pos, :n, :tn, :c, :sl)"),
-                           {"id": str(uuid4()), "s": sale_id, "pos": position, "n": p.name, "tn": p.ticket_number, "c": p.cost_minor, "sl": p.sale_minor})
+        connection.execute(text("INSERT INTO ticket_sale_passengers (id, sale_id, position, name, ticket_number, cost_minor, sale_minor,"
+                                " document_type, document_number, document_expiry, saved_person_id)"
+                                " VALUES (:id, :s, :pos, :n, :tn, :c, :sl, :dt, :dn, :de, :sp)"),
+                           {"id": str(uuid4()), "s": sale_id, "pos": position, "n": p.name, "tn": p.ticket_number, "c": p.cost_minor, "sl": p.sale_minor,
+                            "dt": p.document_type, "dn": p.document_number, "de": p.document_expiry, "sp": p.person_id})
 
 
 def _insert_sale(connection, sale: SaleInput, *, state: str, submitted_by: str | None, submitted_at: datetime, confirmed_by: str | None,
@@ -456,10 +530,10 @@ def _insert_sale(connection, sale: SaleInput, *, state: str, submitted_by: str |
         " cost_minor, sale_minor, received_minor, payment_account_id, ticket_status, state, notes, submitted_by_user_id, submitted_at,"
         " confirmed_by_user_id, confirmed_at, corrects_sale_id, supplier_payment, supplier_paid_account_id, supplier_paid_reference,"
         " supplier_paid_at, supplier_paid_by_user_id, airline, flight_number, departure_at, final_pnr, ticket_pdf_key,"
-        " booked_at, issued_at, ticketing_deadline, supplier_booking_ref, cash_note, return_date, return_flight_number, return_departure_at)"
+        " booked_at, issued_at, ticketing_deadline, supplier_booking_ref, cash_note, return_date, return_flight_number, return_departure_at, sale_date, old_sale)"
         " VALUES (:id, :ch, :ag, :cp, :pn, :td, :rt, :pnr, :sup, :cost, :sale, :rec, :acc,"
         " :ts, :state, :notes, :u, :sat, :cu, :cat, :corr, :spay, :spacc, :spref, :spat, :spby, :al, :fn, :dep, :fpnr, :pdf,"
-        " :bat, :iat, :tdl, :sref, :cnote, :rd, :rfn, :rdep)"),
+        " :bat, :iat, :tdl, :sref, :cnote, :rd, :rfn, :rdep, :sd, :old)"),
         {"id": sale_id, **_detail_values(sale, customer), **_money_values(sale), "state": state, "u": submitted_by,
          "sat": submitted_at, "cu": confirmed_by, "cat": confirmed_at, "corr": corrects_sale_id,
          "spat": submitted_at if sale.supplier_payment == "bank_transfer" else None,
@@ -472,7 +546,7 @@ def _insert_sale(connection, sale: SaleInput, *, state: str, submitted_by: str |
 def _money_values(sale: SaleInput) -> dict:
     return {"sup": sale.supplier_id, "cost": sale.cost_minor, "sale": sale.sale_minor, "rec": sale.received_minor, "acc": sale.payment_account_id,
             "ts": sale.ticket_status, "spay": sale.supplier_payment if sale.supplier_id else None, "spacc": sale.supplier_paid_account_id,
-            "spref": sale.supplier_paid_reference}
+            "spref": sale.supplier_paid_reference, "old": bool(sale.old_sale)}
 
 
 def _detail_values(sale: SaleInput, customer: str | None) -> dict:
@@ -482,7 +556,8 @@ def _detail_values(sale: SaleInput, customer: str | None) -> dict:
             "pnr": (sale.pnr or "").strip().upper()[:20] or None, "notes": (sale.notes or "").strip() or None,
             "al": " ".join((sale.airline or "").split())[:80] or None, "fn": (sale.flight_number or "").replace(" ", "").upper()[:12] or None,
             "dep": sale.departure_at, "bat": sale.booked_at, "iat": sale.issued_at, "tdl": sale.ticketing_deadline, "sref": sale.supplier_booking_ref,
-            "cnote": sale.cash_note, "rd": sale.return_date, "rfn": sale.return_flight_number, "rdep": sale.return_departure_at}
+            "cnote": sale.cash_note, "rd": sale.return_date, "rfn": sale.return_flight_number, "rdep": sale.return_departure_at,
+            "sd": sale.sale_date}
 
 
 def _problem_code(problems: list[str]) -> tuple[int, str]:
@@ -496,14 +571,37 @@ def _ledger_at(sale: SaleInput) -> datetime | None:
 
 
 def _deducts(sale: SaleInput) -> bool:
-    return bool(sale.supplier_id) and sale.ticket_status in MOVES_MONEY and sale.supplier_payment == "balance"
+    return bool(sale.supplier_id) and sale.ticket_status in MOVES_MONEY and sale.supplier_payment == "balance" and not sale.old_sale
+
+
+FULL_DOCUMENT_ROLES = ("super_admin", "admin")
+
+
+def check_old_sale_role(role: str | None, sale: SaleInput) -> None:
+    """Only Super Admin and Admin may set or change Old sale."""
+    if sale.old_sale and role not in FULL_DOCUMENT_ROLES:
+        raise Refused(403, "Only a Super Admin or Admin can record an old sale.", "old_sale_not_allowed")
+
+
+def _drop_masked_documents(sale: SaleInput, stored: tuple[Passenger, ...], full: bool = True) -> None:
+    """A masked number is never saved over the real one: a masked value, or any value from a role that only sees the masked
+    number, keeps the number stored for that passenger (none stored: none)."""
+    rows = []
+    for index, p in enumerate(sale.passengers):
+        old = stored[index].document_number if index < len(stored) else None
+        if is_masked(p.document_number) or (not full and index < len(stored)):
+            p = p._replace(document_number=old)
+        rows.append(p)
+    sale.passengers = tuple(rows)
 
 
 def create_sale(actor: finance.Actor, sale: SaleInput, *, finance_role: bool) -> Sale:
     """Finance (D55): saved confirmed at once (the supplier deduction, if any, checked against D52 first). Other staff: saved
     pending, for Finance to confirm; nothing is deducted until then."""
+    check_old_sale_role(actor.role, sale)
+    _drop_masked_documents(sale, ())
     with agencies.application_engine().begin() as connection:
-        if sale.supplier_id:
+        if sale.supplier_id and not sale.old_sale:
             ledger.lock(connection, sale.supplier_id)
         _keep_cash_note(connection, sale)
         preview = _preview(connection, sale, finance_role)
@@ -518,7 +616,7 @@ def create_sale(actor: finance.Actor, sale: SaleInput, *, finance_role: bool) ->
         finance.audit(connection, actor, "ticket_sale_recorded" if finance_role else "ticket_sale_submitted", "ticket_sale", sale_id,
                       after={"cost_minor": sale.cost_minor, "sale_minor": sale.sale_minor, "received_minor": sale.received_minor,
                              "supplier_id": sale.supplier_id, "supplier_payment": sale.supplier_payment, "ticket_status": sale.ticket_status,
-                             "passengers": len(sale.passenger_rows(None))})
+                             "passengers": len(sale.passenger_rows(None)), "sale_date": sale.sale_date.isoformat(), "old_sale": bool(sale.old_sale)})
         return _read_sale(connection, sale_id)
 
 
@@ -529,7 +627,7 @@ def confirm_sale(actor: finance.Actor, sale_id: str) -> Sale:
             raise Refused(404, "Ticket sale not found.", "not_found")
         if row["state"] != "pending":
             raise Refused(409, "Only a sale waiting for Finance can be confirmed.", "not_pending")
-        if row["supplier_id"] and row["ticket_status"] in MOVES_MONEY and (row["supplier_payment"] or "balance") == "balance":
+        if row["supplier_id"] and row["ticket_status"] in MOVES_MONEY and (row["supplier_payment"] or "balance") == "balance" and not row["old_sale"]:
             ledger.lock(connection, row["supplier_id"])
             ledger.covers(connection, row["supplier_id"], row["cost_minor"], what="Confirming this sale")
         connection.execute(text("UPDATE ticket_sale_entries SET state = 'confirmed', confirmed_by_user_id = :u, confirmed_at = :n WHERE id = :id"),
@@ -556,10 +654,10 @@ def reject_sale(actor: finance.Actor, sale_id: str, reason: str) -> Sale:
 
 # Corrections (Super Admin only; the route decides who may call these). A confirmed entry is never deleted.
 MONEY_FIELDS = ("cost_minor", "sale_minor", "received_minor", "supplier_id", "payment_account_id", "ticket_status", "supplier_payment",
-                "supplier_paid_account_id", "supplier_paid_reference")
+                "supplier_paid_account_id", "supplier_paid_reference", "old_sale")
 DETAIL_FIELDS = ("channel", "agency_id", "customer_person_id", "passenger_name", "travel_date", "route", "pnr", "notes", "airline", "flight_number",
                  "departure_at", "return_date", "return_flight_number", "return_departure_at", "booked_at", "issued_at", "ticketing_deadline",
-                 "supplier_booking_ref", "cash_note", "passengers")
+                 "supplier_booking_ref", "cash_note", "sale_date", "passengers")
 FIELD_LABELS = {"cost_minor": "cost", "sale_minor": "sale price", "received_minor": "amount received", "supplier_id": "purchased from",
                 "payment_account_id": "customer paid into", "ticket_status": "status", "supplier_payment": "how the supplier was paid",
                 "supplier_paid_account_id": "how the supplier was paid", "supplier_paid_reference": "how the supplier was paid",
@@ -567,11 +665,12 @@ FIELD_LABELS = {"cost_minor": "cost", "sale_minor": "sale price", "received_mino
                 "travel_date": "travel date", "route": "route", "pnr": "PNR", "notes": "notes", "airline": "airline", "flight_number": "flight number",
                 "departure_at": "departure", "booked_at": "booked on", "issued_at": "issued on", "ticketing_deadline": "ticketing deadline",
                 "supplier_booking_ref": "supplier booking reference", "cash_note": "cash note", "passengers": "passengers",
-                "return_date": "return date", "return_flight_number": "return flight number", "return_departure_at": "return departure"}
+                "return_date": "return date", "return_flight_number": "return flight number", "return_departure_at": "return departure",
+                "sale_date": "sale date", "old_sale": "old sale"}
 _DETAIL_KEYS = {"channel": "ch", "agency_id": "ag", "customer_person_id": "cp", "passenger_name": "pn", "travel_date": "td", "route": "rt",
                 "pnr": "pnr", "notes": "notes", "airline": "al", "flight_number": "fn", "departure_at": "dep", "booked_at": "bat", "issued_at": "iat",
                 "ticketing_deadline": "tdl", "supplier_booking_ref": "sref", "cash_note": "cnote", "return_date": "rd",
-                "return_flight_number": "rfn", "return_departure_at": "rdep"}
+                "return_flight_number": "rfn", "return_departure_at": "rdep", "sale_date": "sd"}
 
 
 def _stored_as_input(connection, row) -> SaleInput:
@@ -584,7 +683,8 @@ def _stored_as_input(connection, row) -> SaleInput:
                      supplier_paid_reference=row["supplier_paid_reference"], airline=row["airline"], flight_number=row["flight_number"],
                      departure_at=row["departure_at"], passengers=passengers, booked_at=row["booked_at"], issued_at=row["issued_at"],
                      ticketing_deadline=row["ticketing_deadline"], supplier_booking_ref=row["supplier_booking_ref"], cash_note=row["cash_note"],
-                     return_date=row["return_date"], return_flight_number=row["return_flight_number"], return_departure_at=row["return_departure_at"])
+                     return_date=row["return_date"], return_flight_number=row["return_flight_number"], return_departure_at=row["return_departure_at"],
+                     sale_date=row["sale_date"], old_sale=row["old_sale"])
 
 
 def _changes(connection, before: SaleInput, after: SaleInput) -> tuple[list[str], list[str]]:
@@ -592,7 +692,7 @@ def _changes(connection, before: SaleInput, after: SaleInput) -> tuple[list[str]
     customer, *_ = _names(connection, after)
     stored, wanted = _detail_values(before, None), _detail_values(after, customer)
     details = [f for f in DETAIL_FIELDS if f != "passengers" and stored[_DETAIL_KEYS[f]] != wanted[_DETAIL_KEYS[f]]]
-    if [(p.name, p.ticket_number) for p in before.passenger_rows(None)] != [(p.name, p.ticket_number) for p in after.passenger_rows(customer)] \
+    if [p[:2] + p[4:] for p in before.passenger_rows(None)] != [p[:2] + p[4:] for p in after.passenger_rows(customer)] \
             or [(p.cost_minor, p.sale_minor) for p in before.passenger_rows(None)] != [(p.cost_minor, p.sale_minor) for p in after.passenger_rows(customer)]:
         details.append("passengers")
     money_changed = [f for f in MONEY_FIELDS if getattr(before, f) != getattr(after, f)]
@@ -623,6 +723,13 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
     for supplier_id in sorted({s for s in (row["supplier_id"], sale.supplier_id) if s}):
         ledger.lock(connection, supplier_id)
     before = _stored_as_input(connection, row)
+    if not sale.old_sale_given:  # an edit that doesn't mention Old sale keeps it as it is
+        sale.old_sale = before.old_sale
+    elif (sale.old_sale or before.old_sale) and actor.role not in FULL_DOCUMENT_ROLES:
+        raise Refused(403, "Only a Super Admin or Admin can set or change Old sale.", "old_sale_not_allowed")
+    if not sale.sale_date_given and (sale.issued_at, sale.booked_at) == (before.issued_at, before.booked_at):
+        sale.sale_date = before.sale_date  # an edit that doesn't mention the Sale date keeps it
+    _drop_masked_documents(sale, before.passengers, full=actor.role in FULL_DOCUMENT_ROLES)
     _keep_cash_note(connection, sale)
     money_changed, details = _changes(connection, before, sale)
     if not money_changed and not details:
@@ -669,7 +776,7 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
                                 " supplier_id = :sup, cost_minor = :cost, sale_minor = :sale, received_minor = :rec, payment_account_id = :acc,"
                                 " ticket_status = :ts, supplier_payment = :spay, supplier_paid_account_id = :spacc, supplier_paid_reference = :spref,"
                                 " booked_at = :bat, issued_at = :iat, supplier_booking_ref = :sref, cash_note = :cnote,"
-                                " return_date = :rd, return_flight_number = :rfn, return_departure_at = :rdep,"
+                                " return_date = :rd, return_flight_number = :rfn, return_departure_at = :rdep, sale_date = :sd, old_sale = :old,"
                                 " deadline_alerted_at = CASE WHEN ticketing_deadline IS DISTINCT FROM :tdl THEN NULL ELSE deadline_alerted_at END,"
                                 " ticketing_deadline = :tdl WHERE id = :id"),
                            {**_detail_values(sale, customer), **_money_values(sale), "id": sale_id})
@@ -698,6 +805,8 @@ def _correction(connection, actor: finance.Actor, sale_id: str, sale: SaleInput,
 
 
 def _jsonable(value):
+    if isinstance(value, Passenger):  # the audit log never holds a document number
+        return [value.name, value.ticket_number, value.cost_minor, value.sale_minor]
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, tuple):
@@ -761,9 +870,9 @@ def list_sales(*, state: str | None = None, supplier: str | None = None, issued_
     issued_from / issued_to: only entries issued in [from, to) (travelian#317)."""
     where = " WHERE t.state = :s" if state else " WHERE t.state <> 'deleted'"
     if issued_from is not None:
-        where += " AND t.issued_at >= :ifrom"
+        where += f" AND {SALE_MOMENT} >= :ifrom"
     if issued_to is not None:
-        where += " AND t.issued_at < :ito"
+        where += f" AND {SALE_MOMENT} < :ito"
     if supplier == NO_PLATFORM:
         where += " AND t.supplier_id IS NULL"
     elif supplier:
@@ -832,7 +941,7 @@ def record_final_pnr(actor: finance.Actor, sale_id: str, *, final_pnr: str, tick
                 raise Refused(422, " ".join(problems), "invalid_dates")
         before_at, after_at = row["issued_at"] or row["booked_at"], issued or row["booked_at"]
         if row["state"] == "confirmed" and row["supplier_id"] and row["ticket_status"] in MOVES_MONEY and (row["supplier_payment"] or "balance") == "balance" \
-                and after_at != before_at and ledger.counts_at(connection, row["supplier_id"], after_at) \
+                and not row["old_sale"] and after_at != before_at and ledger.counts_at(connection, row["supplier_id"], after_at) \
                 and not ledger.counts_at(connection, row["supplier_id"], before_at):
             ledger.lock(connection, row["supplier_id"])
             ledger.covers(connection, row["supplier_id"], row["cost_minor"], what="The issue date")
@@ -927,7 +1036,7 @@ def supplier_payables() -> list[Payable]:
         rows = connection.execute(text(
             "SELECT t.id, t.number, t.supplier_id, s.name, t.passenger_name, t.pnr, t.route, t.cost_minor, t.confirmed_at"
             " FROM ticket_sale_entries t JOIN suppliers s ON s.id = t.supplier_id"
-            " WHERE t.state = 'confirmed' AND t.supplier_payment = 'unpaid' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')"
+            " WHERE t.state = 'confirmed' AND t.supplier_payment = 'unpaid' AND t.ticket_status IN ('issued', 'awaiting_final_pnr') AND NOT t.old_sale"
             " ORDER BY t.confirmed_at, t.number")).all()
         charges = servicing.owed_by_bank(connection)
     return sorted([Payable(*r) for r in rows] + [Payable(**r, charges=True) for r in charges], key=lambda p: (p.since, p.number))
@@ -940,6 +1049,8 @@ def mark_supplier_paid(actor: finance.Actor, sale_id: str, *, account_id: str, r
         raise Refused(422, "Enter the bank transfer's transaction reference.", "reference_required")
     with agencies.application_engine().begin() as connection:
         row = _visible(connection, sale_id, None, ("confirmed",))
+        if row["old_sale"]:
+            raise Refused(409, "This is an old sale, recorded only: no supplier payment is recorded on it.", "old_sale")
         if row["supplier_payment"] != "unpaid":
             raise Refused(409, "This entry's supplier isn't waiting to be paid.", "not_unpaid")
         if not connection.scalar(text("SELECT 1 FROM payment_accounts WHERE id = :a AND method <> 'cash'"), {"a": account_id}):
@@ -1316,9 +1427,9 @@ def customer_dues() -> list[Due]:
               WHERE COALESCE(b.currency, 'PKR') = 'PKR' AND {not_test_sql()}
             ) h WHERE (open AND NOT imported) OR charged > 0"""), {"open": list(OPEN_BOOKING_STATUSES)}).mappings().all()
         sales = connection.execute(text("""
-            SELECT t.id, t.number, t.state, t.passenger_name, a.name AS agency, t.sale_minor, t.received_minor, t.submitted_at, p.label AS account
+            SELECT t.id, t.number, t.state, t.passenger_name, a.name AS agency, t.sale_minor, t.received_minor, {moment} AS submitted_at, p.label AS account
             FROM ticket_sale_entries t LEFT JOIN agencies a ON a.id = t.agency_id LEFT JOIN payment_accounts p ON p.id = t.payment_account_id
-            WHERE t.state IN ('confirmed', 'deleted')""")).mappings().all()
+            WHERE t.state IN ('confirmed', 'deleted')""".replace("{moment}", SALE_MOMENT))).mappings().all()
         charges = servicing.for_entries(connection, [t["id"] for t in sales])
         receipts = servicing.fee_receipts(connection, [t["id"] for t in sales if t["state"] == "deleted"])
     dues: list[Due] = []
@@ -1449,11 +1560,11 @@ def account_balances(connection=None) -> list[AccountBalance]:
     query = ("""
         SELECT a.id, a.label, a.method, a.bank_name, a.account_title, a.account_number, a.iban, a.ownership, a.active, a.opening_balance_minor,
           COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.account_id = a.id), 0)::bigint AS bookings,
-          COALESCE((SELECT SUM(t.received_minor) FROM ticket_sale_entries t WHERE t.payment_account_id = a.id AND t.state = 'confirmed'), 0)::bigint
+          COALESCE((SELECT SUM(t.received_minor) FROM ticket_sale_entries t WHERE t.payment_account_id = a.id AND t.state = 'confirmed' AND NOT t.old_sale), 0)::bigint
           + {fee_receipts} AS sales,
           COALESCE((SELECT SUM(e.amount_minor) FROM supplier_wallet_entries e WHERE e.paid_from_account_id = a.id AND e.kind = 'top_up'), 0)::bigint AS top_ups,
           COALESCE((SELECT SUM(t.cost_minor) FROM ticket_sale_entries t WHERE t.supplier_paid_account_id = a.id AND t.state = 'confirmed'
-                    AND t.supplier_payment = 'bank_transfer' AND t.ticket_status IN ('issued', 'awaiting_final_pnr')), 0)::bigint
+                    AND t.supplier_payment = 'bank_transfer' AND t.ticket_status IN ('issued', 'awaiting_final_pnr') AND NOT t.old_sale), 0)::bigint
           + {charge_transfers} AS supplier_payments,
           COALESCE((SELECT SUM(x.amount_minor) FROM expenses x WHERE x.payment_account_id = a.id AND x.state = 'active'), 0)::bigint AS expenses,
           COALESCE((SELECT SUM(d.amount_minor) FROM agency_deposits d WHERE d.account_id = a.id AND d.status = 'approved'), 0)::bigint AS agency_deposits
@@ -1490,9 +1601,9 @@ def cash_receipts(limit: int = 500) -> list[CashReceipt]:
     A voided or reversed entry is not listed, as it is in no balance."""
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(
-            "SELECT t.number, COALESCE(t.issued_at, t.booked_at, t.submitted_at) AS at,"
+            f"SELECT t.number, {SALE_MOMENT} AS at,"
             " t.passenger_name, t.received_minor, t.cash_note FROM ticket_sale_entries t JOIN payment_accounts a ON a.id = t.payment_account_id"
-            " WHERE a.method = 'cash' AND t.state = 'confirmed' AND t.received_minor > 0 ORDER BY at DESC, t.number DESC LIMIT :l"),
+            " WHERE a.method = 'cash' AND t.state = 'confirmed' AND t.received_minor > 0 AND NOT t.old_sale ORDER BY at DESC, t.number DESC LIMIT :l"),
             {"l": limit}).all()
     return [CashReceipt(*r) for r in rows]
 
@@ -1531,11 +1642,11 @@ def activity(*, start: datetime | None, end: datetime | None, supplier_id: str |
                      e.recorded_by_user_id AS by_user, e.reference AS ref, NULL::bigint AS number, NULL::text AS state
               FROM supplier_wallet_entries e LEFT JOIN suppliers s ON s.id = e.provider_id WHERE e.kind = 'top_up'
               UNION ALL
-              SELECT COALESCE(t.issued_at, t.booked_at, t.submitted_at), 'ticket_sale', t.sale_minor, s.name, t.supplier_id, t.submitted_by_user_id, t.pnr, t.number, t.state
+              SELECT {moment}, 'ticket_sale', t.sale_minor, s.name, t.supplier_id, t.submitted_by_user_id, t.pnr, t.number, t.state
               FROM ticket_sale_entries t LEFT JOIN suppliers s ON s.id = t.supplier_id WHERE t.state NOT IN ('rejected', 'reversed', 'deleted')
             ) h WHERE (CAST(:start AS timestamptz) IS NULL OR at >= :start) AND (CAST(:end AS timestamptz) IS NULL OR at < :end)
                   AND (CAST(:sup AS text) IS NULL OR supplier_id = :sup)
-            ORDER BY at DESC LIMIT :l"""), {"start": start, "end": end, "sup": supplier_id, "l": limit}).mappings().all()
+            ORDER BY at DESC LIMIT :l""".replace("{moment}", SALE_MOMENT)), {"start": start, "end": end, "sup": supplier_id, "l": limit}).mappings().all()
         roles = ledger._roles(connection, {r["by_user"] for r in rows if r["by_user"]})
     out = []
     for r in rows:
@@ -1552,16 +1663,16 @@ def activity(*, start: datetime | None, end: datetime | None, supplier_id: str |
 def sales_profit(start: datetime | None, end: datetime | None) -> tuple[int, int]:
     """(Ticket Sale Entry profit, count) of confirmed entries issued in the range (travelian#317: Issued on, else Booked on)."""
     with agencies.application_engine().begin() as connection:
-        row = connection.execute(text("SELECT COALESCE(SUM(sale_minor - cost_minor), 0)::bigint, COUNT(*), array_agg(id) FROM ticket_sale_entries"
+        row = connection.execute(text(("SELECT COALESCE(SUM(sale_minor - cost_minor), 0)::bigint, COUNT(*), array_agg(id) FROM ticket_sale_entries"
                                       " WHERE state = 'confirmed'"
-                                      " AND (CAST(:s AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) >= :s)"
-                                      " AND (CAST(:e AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) < :e)"),
+                                      " AND (CAST(:s AS timestamptz) IS NULL OR {m} >= :s)"
+                                      " AND (CAST(:e AS timestamptz) IS NULL OR {m} < :e)").replace("{m}", SALE_MOMENT_BARE)),
                                  {"s": start, "e": end}).one()
         # travelian#495: less the reissue, void and penalty charges on those entries that nobody else pays.
         # A voided entry's sale is gone but its charges stay.
-        voided = connection.scalars(text("SELECT id FROM ticket_sale_entries WHERE state = 'deleted'"
-                                         " AND (CAST(:s AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) >= :s)"
-                                         " AND (CAST(:e AS timestamptz) IS NULL OR COALESCE(issued_at, booked_at, submitted_at) < :e)"),
+        voided = connection.scalars(text(("SELECT id FROM ticket_sale_entries WHERE state = 'deleted'"
+                                         " AND (CAST(:s AS timestamptz) IS NULL OR {m} >= :s)"
+                                         " AND (CAST(:e AS timestamptz) IS NULL OR {m} < :e)").replace("{m}", SALE_MOMENT_BARE)),
                                     {"s": start, "e": end}).all()
         borne = sum(servicing.borne_by_travelian(found)
                     for found in servicing.for_entries(connection, list(row[2] or []) + list(voided)).values())
@@ -1654,7 +1765,7 @@ def dashboard_rows(submitted_by: str | None = None):
         rows = connection.execute(text(
             "SELECT t.number, t.pnr, s.section, t.ticket_status, t.sale_minor, t.cost_minor, t.received_minor, t.agency_id,"
             " a.name AS agency_name, t.passenger_name, t.ticketing_deadline, t.submitted_at,"
-            " COALESCE(t.issued_at, t.booked_at, t.submitted_at) AS at"
+            f" {SALE_MOMENT} AS at"
             " FROM ticket_sale_entries t LEFT JOIN suppliers s ON s.id = t.supplier_id LEFT JOIN agencies a ON a.id = t.agency_id"
             " WHERE t.state IN ('pending', 'confirmed') AND (CAST(:u AS text) IS NULL OR t.submitted_by_user_id::text = :u)"),
             {"u": submitted_by}).mappings().all()
