@@ -45,7 +45,7 @@
     {% if doc.band or doc.warning %}
     <div class="pnrbox">
       {% if doc.warning %}<p class="strip"><b>{{ doc.warning[0] }}</b> {{ doc.warning[1] }}</p>{% endif %}
-      {% if doc.band %}<table class="cols"><tr>{% for label, value, warn in doc.band %}<td{% if warn %} class="warn"{% endif %}><span class="lbl">{{ label }}</span><b>{{ value }}</b></td>{% endfor %}</tr></table>{% endif %}
+      {% if doc.band %}<table class="cols"><tr>{% for label, value, warn in doc.band %}<td{% if warn %} class="warn"{% endif %}><span class="lbl">{{ label }}</span><b>{% if label == "PNR" %}<span class="pnr">{{ value }}</span>{% else %}{{ value }}{% endif %}</b></td>{% endfor %}</tr></table>{% endif %}
     </div>
     {% endif %}
 

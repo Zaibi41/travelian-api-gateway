@@ -174,9 +174,11 @@ body.q{font-size:10.5pt;color:#1A1D24}
 .fq .pnrbox{margin-top:4mm;border:1px solid var(--line);border-top:1.2mm solid #E0A526;border-radius:2mm}
 .fq .pnrbox .strip{padding:1.6mm 4mm;background:#FCF3E0;color:#6B4300;font-size:9.5pt;border-radius:1mm 1mm 0 0}
 .fq .pnrbox .cols{width:100%;table-layout:fixed;border-collapse:collapse}
-.fq .pnrbox .cols td{padding:1.8mm 4mm;text-align:center;overflow-wrap:anywhere}
-.fq .pnrbox .cols .lbl{display:block;margin-bottom:.5mm}
-.fq .pnrbox .cols b{font-size:12pt}
+.fq .pnrbox .cols td{padding:2.6mm 5.3mm;text-align:left;overflow-wrap:anywhere}
+.fq .pnrbox .cols td + td{border-left:1px solid var(--line)}
+.fq .pnrbox .cols .lbl{display:block;margin-bottom:1mm;font-size:8.25pt;font-weight:700;letter-spacing:.08em;color:#4B5563}
+.fq .pnrbox .cols b{font-size:12.75pt}
+.fq .pnrbox .cols .pnr{font-size:16.5pt;letter-spacing:.1em}
 .fq .pnrbox .cols td.warn b{color:#8A4B00}
 .fq .pnrbox + .prepared{margin-top:3.5mm}
 .fq .paid{text-align:right;margin-top:1.5mm;font-size:9.5pt}

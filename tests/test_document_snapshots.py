@@ -116,3 +116,37 @@ def test_the_document_looks_like_its_snapshot(name):
         assert image.size == expected.size
         difference = ImageStat.Stat(ImageChops.difference(image, expected)).mean[0]
         assert difference < 1.5, f"{path.name} changed (mean difference {difference:.2f})"
+
+
+def _booking_png(**changes):
+    from app.services import itinerary_pdf as ip
+
+    booking = replace(trip, product="flight", booking_print=True, customer="Ali Raza", **changes)
+    return Image.open(io.BytesIO(ip.render_png(booking, now)))
+
+
+def _blank_tail(image) -> int:
+    """Rows of white under the last mark."""
+    grey, row = image.convert("L"), image.height
+    while row and grey.crop((0, row - 1, image.width, row)).getextrema()[0] >= 250:
+        row -= 1
+    return image.height - row
+
+
+def test_a_short_booking_png_ends_below_the_footer_not_at_the_page_foot():
+    for fare in (True, False):
+        short = _booking_png(segments=trip.segments[:1], show_fare=fare)
+        assert short.height < 1700
+        assert 20 <= _blank_tail(short) <= 36  # 18px of a 794px page = 28px at 150 dpi
+
+
+def test_a_booking_png_with_many_passengers_is_cut_off_nowhere():
+    people = [itinerary_pdf.Traveler("ADT", "mr", f"Person{n}", "Raza") for n in range(9)]
+    image = _booking_png(travelers=people)
+    assert image.width == 1241 and 20 <= _blank_tail(image) <= 36
+
+
+def test_the_booking_pnr_band_has_equal_columns_and_dividers():
+    html = render.html(itin.document(replace(trip, product="flight", booking_print=True), now))
+    assert html.count('class="pnr"') == 1
+    assert "border-left:1px solid" in html
