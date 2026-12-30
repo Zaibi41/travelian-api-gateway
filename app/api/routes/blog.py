@@ -1,3 +1,4 @@
+# Issues opened by the owner are fixed by Claude (.github/workflows/claude-issues.yml).
 """Blog (Website > Blog) and the public articles. Replaces the legacy /content/blog-posts API.
 
 Admin routes: back office, and the Website module (app.core.modules): view to read, edit to change. No delete.
