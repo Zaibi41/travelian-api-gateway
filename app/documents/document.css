@@ -183,3 +183,29 @@ body.q{font-size:10.5pt;color:#1A1D24}
 .fq .paid span{white-space:nowrap}
 .fq .totals .paid b{font-weight:700}
 @media print{.fq .content > .band{margin-top:0}}
+
+/* The flight booking print (travelian#572): one PNR and dates box, a slim TO line, the footer straight after the terms. */
+.fb .pnrbox{margin-top:4mm;border:1px solid var(--line);border-top:3px solid #D98A00;border-radius:2mm;overflow:hidden}
+.fb .pnrbox .strip{padding:2.2mm 4mm;background:#FCF3E0;color:#6B4300;font-size:9.5pt}
+.fb .pnrbox .cols{table-layout:fixed}
+.fb .pnrbox .cols td{padding:2.6mm 4mm;text-align:center}
+.fb .pnrbox .cols td:first-child{text-align:left}
+.fb .pnrbox .cols td:last-child{text-align:right}
+.fb .pnrbox .cols td:only-child{text-align:center}
+.fb .pnrbox .lbl{display:block;margin-bottom:.5mm}
+.fb .pnrbox .cols b{font-size:12pt;overflow-wrap:anywhere}
+.fb .pnrbox .cols td.warn b{color:#8A4B00}
+.fb .pnrbox + .prepared{margin-top:3.5mm}
+.fb .prepared{padding:2.2mm 4mm;border-radius:2mm}
+.fb .prepared b{margin-right:4mm;font-size:11pt}
+.fb .prepared span:not(.lbl){white-space:normal}
+.fb .ftr{margin-top:3mm}
+.fb .ftr .contacts{padding:2mm 0 1.5mm}
+.fb .ftr .by{padding-bottom:1mm;font-size:9pt;color:var(--navy);overflow-wrap:anywhere}
+@media print{
+  .fb .ftr{position:static;break-inside:avoid}
+  .fb .content > .pnrbox{margin-top:0}
+  @page fb{margin:42mm 12mm 5mm}
+  .fb .ftr .rule{margin-bottom:2.5mm}
+  body.q.fq.fb{page:fb}
+}

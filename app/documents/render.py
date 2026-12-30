@@ -85,7 +85,25 @@ def pdf(document: Document) -> bytes:
         raise RendererUnavailable("Documents can't be made on this server: Pango is not installed.") from error
     source = html(document, embedded=False)
     with _RENDERING:
-        return HTML(string=source, url_fetcher=_no_fetching).write_pdf()
+        data = HTML(string=source, url_fetcher=_no_fetching).write_pdf()
+    return _end_under_footer(data) if document.fit_page else data
+
+
+def _end_under_footer(data: bytes, margin_mm: float = 4) -> bytes:
+    """The last page ends just under what is printed on it (the footer), so no empty space follows."""
+    import pymupdf
+    from PIL import Image
+
+    with pymupdf.open(stream=data, filetype="pdf") as pdf:
+        page = pdf[pdf.page_count - 1]
+        scale = 0.5  # 36 dpi is plenty to find where the ink ends
+        pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+        picture = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+        box = picture.point(lambda value: 255 if value < 250 else 0).convert("L").getbbox()
+        if box:
+            bottom = min(page.rect.height, box[3] / scale + margin_mm * 72 / 25.4)
+            page.set_cropbox(pymupdf.Rect(page.rect.x0, page.rect.y0, page.rect.x1, page.rect.y0 + bottom))
+        return pdf.tobytes()
 
 
 def pages_png(data: bytes, page: int = 1, dpi: int = PNG_DPI) -> tuple[bytes, int]:

@@ -90,6 +90,19 @@ def read_booking(reference: str) -> BookingRow | None:
     return _row(row) if row is not None else None
 
 
+def booker_of(reference: str) -> tuple[str | None, str | None]:
+    """(name, role) of the user who made the booking: the display name, else the email. (None, None) when not recorded."""
+    try:
+        with agencies.application_engine().begin() as connection:
+            row = connection.execute(
+                text("SELECT coalesce(nullif(u.display_name, ''), u.email) AS name, r.name AS role FROM bookings b"
+                     " JOIN users u ON u.id = b.created_by_user_id LEFT JOIN roles r ON r.id = u.role_id WHERE b.reference = :ref"),
+                {"ref": reference}).mappings().first()
+    except (HTTPException, SQLAlchemyError):
+        return None, None
+    return (row["name"], row["role"]) if row else (None, None)
+
+
 def _row(row) -> BookingRow:
     return BookingRow(
         booking_id=row["reference"], pnr=row["pnr"], product=row["product"], provider=row["provider_id"],

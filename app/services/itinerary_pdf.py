@@ -203,6 +203,17 @@ def _agency_logo(data: bytes, height: float, max_width: float = 60 * mm):
     return image
 
 
+def set_booker(document: "Itinerary", booking, agency_name: str | None = None) -> None:
+    """Who made the booking, for the booking print's footer: an admin's booking says Travelian Private Limited, an agency's the
+    agency's name, a customer's own website booking the company only."""
+    from app.db import bookings
+
+    name, role = bookings.booker_of(booking.booking_id)
+    agency = booking.agency_name or agency_name
+    document.booked_company = agency or "Travelian Private Limited"
+    document.booked_by = None if role == "customer" and not agency else name
+
+
 def brand_for_agency(document: "Itinerary", agency_id: str) -> None:
     """Make this the agency's own document: its letterhead, with only the details it has filled in."""
     from app.documents import common
@@ -259,6 +270,8 @@ class Itinerary:
     agency_name: str | None = None  # an agency's own document: the name beside its logo, and "Booked by"
     #: (base fare, taxes and fees) in minor units, only when the booking kept the airline's split and it adds up to the total.
     fare_split: tuple[int, int] | None = None
+    booked_by: str | None = None  # the booking print's footer: who made the booking
+    booked_company: str | None = None  # ... and the company it was made for (Travelian, or the agency)
     show_passport: bool = True  # False: no Passport column (the customer link page)
 
     @property

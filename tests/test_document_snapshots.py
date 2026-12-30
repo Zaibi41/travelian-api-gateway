@@ -79,7 +79,8 @@ def documents():
     return {"umrah-quotation": qd.document(umrah, now), "flight-quotation": qd.document(flight, now),
             "invoice": inv.from_pnr(body, conv(), [], common.brand(None), [A()], now, "6XK2LP"),
             "itinerary": itin.document(trip, now),
-            "flight-booking": itin.document(replace(trip, product="flight", booking_print=True, customer="Ali Raza", customer_phone="+92 300 1234567"), now)}
+            "flight-booking": itin.document(replace(trip, product="flight", booking_print=True, customer="Ali Raza", customer_phone="+92 300 1234567",
+                                           booked_by="Sara Khan", booked_company="Travelian Private Limited"), now)}
 
 
 def pages(document) -> list[Image.Image]:

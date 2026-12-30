@@ -101,4 +101,6 @@ class Document:
     band: list[tuple[str, str, bool]] = field(default_factory=list)  # the highlighted band: label, value, warning
     warning: tuple[str, str] | None = None  # under the band: bold words, then the rest
     paid_line: list[tuple[str, str]] = field(default_factory=list)  # under the bar: "Paid PKR 0 · Due PKR 5"
+    footer_note: str = ""  # under the footer's blue line: "user name · company name"
+    fit_page: bool = False  # the footer follows the content and the last page ends under it (the booking print)
     standard_terms: list[str] = field(default_factory=list)  # printed when the sender has none
