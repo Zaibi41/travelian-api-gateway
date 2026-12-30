@@ -47,6 +47,14 @@ flight = Quotation(id="2", number=10031, customer_name="Ayesha Malik", customer_
     extra_lines=[{"kind": "visa", "country": "United Arab Emirates", "visa_type": "Tourist", "entries": "30 days · single entry", "processing_time": "4 working days", "passengers": 3, "fee_minor": 3200000},
                  {"kind": "service", "name": "Dubai airport transfers", "quantity": 2, "rate_minor": 900000}],
     quote_terms="Fares are not held and may change until the ticket is issued.\nPlease check passport validity and visa rules before travel.", **base)
+group = Quotation(id="3", number=10040, customer_name="Bilal Ahmed", customer_phone="+92 333 1112223", show_contact=True,
+    search_request={"product": "group", "origin": "LHE", "destination": "JED", "departure_date": "2027-03-10", "return_date": "2027-03-24",
+                    "adults": 2, "children": 1, "infants": 1, "cabin": "economy", "group": {"ticket_id": "x"},
+                    "passenger_prices": [{"type": "ADT", "count": 2, "each_minor": 15000000}, {"type": "CHD", "count": 1, "each_minor": 12000000},
+                                         {"type": "INF", "count": 1, "each_minor": 2000000}]},
+    itinerary=[fl("outbound", "LHE", "JED", "2027-03-10T03:15", "2027-03-10T06:25", 310, baggage="7+20 kg", meal="Yes"),
+               fl("return", "JED", "LHE", "2027-03-24T19:40", "2027-03-25T02:15", 275, num="SV738", baggage="7+20 kg", meal="Yes")],
+    fare_minor=44000000, markup_minor=200000, product="group", **{**base, "source": "group"})
 body = PnrInvoice(text="x", invoice_number="INV-000045", bill_to_name="Ayesha Malik", bill_to_details="+92 321 7654321\nayesha@example.com\nHouse 12, Street 4, Lahore",
     lines=[{"description": "Air ticket · Adult", "amount_minor": 16500000, "quantity": 2}, {"description": "Air ticket · Child", "amount_minor": 13200000}], discount_minor=600000, amount_due_minor=15600000)
 class A: bank_name, account_title, account_number, iban = "Bank name", "Account title", "0000000000", "PK00XXXX0000000000000000"
@@ -76,7 +84,7 @@ trip = itinerary_pdf.Itinerary(
 
 
 def documents():
-    return {"umrah-quotation": qd.document(umrah, now), "flight-quotation": qd.document(flight, now),
+    return {"umrah-quotation": qd.document(umrah, now), "flight-quotation": qd.document(flight, now), "group-quotation": qd.document(group, now),
             "invoice": inv.from_pnr(body, conv(), [], common.brand(None), [A()], now, "6XK2LP"),
             "itinerary": itin.document(trip, now),
             "flight-booking": itin.document(replace(trip, product="flight", booking_print=True, customer="Ali Raza", customer_phone="+92 300 1234567"), now)}
@@ -93,7 +101,7 @@ def pages(document) -> list[Image.Image]:
     return found
 
 
-@pytest.mark.parametrize("name", ["umrah-quotation", "flight-quotation", "invoice", "itinerary", "flight-booking"])
+@pytest.mark.parametrize("name", ["umrah-quotation", "flight-quotation", "group-quotation", "invoice", "itinerary", "flight-booking"])
 def test_the_document_looks_like_its_snapshot(name):
     made = pages(documents()[name])
     if os.environ.get("UPDATE_SNAPSHOTS"):

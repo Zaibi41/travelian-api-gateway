@@ -156,6 +156,10 @@ async def _create_group(viewer: BackOfficeUser, body: QuotationCreate) -> Quotat
     request = {"product": "group", "origin": outbound["origin"], "destination": outbound["destination"], "departure_date": day(outbound),
                "return_date": day(back) if back else None, "cabin": "economy", "adults": body.adults, "children": body.children,
                "infants": body.infants, "group": {"ticket_id": body.group_ticket_id}}
+    # Each traveler type's selling price, so the print has one fare row for each (travelian#576).
+    prices = (("ADT", body.adults, view.selling_price), ("CHD", body.children, view.child_selling_price),
+              ("INF", body.infants, view.infant_selling_price))
+    request["passenger_prices"] = [{"type": kind, "count": count, "each_minor": money.amount_minor} for kind, count, money in prices if count and money]
     if not request["departure_date"]:
         raise QuotationError(422, "This group fare can't be quoted: its departure date is missing.", "not_quotable")
     return await run_in_threadpool(
