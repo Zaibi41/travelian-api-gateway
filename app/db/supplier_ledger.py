@@ -31,11 +31,12 @@ STATUSES = ("ok", "low", "negative", "not_set_up")
 #: A confirmed Ticket Sale Entry's cost comes off its supplier's balance only when the supplier was paid from that balance
 #: (the airline ID's balance or the supplier wallet; NULL before migration 0053) and the ticket isn't on hold. Paid by bank
 #: transfer, or not paid yet, the balance doesn't change.
-DEDUCTS_SQL = "ticket_status IN ('issued', 'awaiting_final_pnr') AND COALESCE(supplier_payment, 'balance') = 'balance'"
+#: An old sale (migration 0085) is recorded only: it never deducts.
+DEDUCTS_SQL = "ticket_status IN ('issued', 'awaiting_final_pnr') AND COALESCE(supplier_payment, 'balance') = 'balance' AND NOT old_sale"
 #: When a Ticket Sale Entry's deduction happens on the ledger (travelian#317): Issued on, else Booked on.
 SALE_AT = "COALESCE(issued_at, booked_at, confirmed_at)"
 SALE_AT_T = "COALESCE(t.issued_at, t.booked_at, t.confirmed_at)"
-DEDUCTS_SQL_T = DEDUCTS_SQL.replace("ticket_status", "t.ticket_status").replace("COALESCE(supplier_payment", "COALESCE(t.supplier_payment")
+DEDUCTS_SQL_T = DEDUCTS_SQL.replace("ticket_status", "t.ticket_status").replace("COALESCE(supplier_payment", "COALESCE(t.supplier_payment").replace("NOT old_sale", "NOT t.old_sale")
 
 
 @dataclass(frozen=True)
