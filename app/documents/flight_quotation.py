@@ -31,10 +31,15 @@ def _allowance(text: str | None, searched: bool) -> baggage.Baggage:
 
 def _baggage(text: str | None, searched: bool) -> Cell:
     bags = _allowance(text, searched)
+    typed = (text or "").strip()
+    keep = typed and not searched and not re.search(r"supplier|subject to|null|undefined|check with", typed, re.I)
+    return Cell(typed) if keep and not bags.known else bags_cell(bags)
+
+
+def bags_cell(bags: baggage.Baggage) -> Cell:
+    """'Hand Bag: 7 KG' over 'Checked Bag: 20 KG'."""
     if not bags.known:
-        typed = (text or "").strip()
-        keep = typed and not searched and not re.search(r"supplier|subject to|null|undefined|check with", typed, re.I)
-        return Cell(typed if keep else _UNKNOWN)
+        return Cell(_UNKNOWN)
     checked = ""
     if bags.no_checked:
         checked = "Not included"
@@ -53,8 +58,14 @@ def _flights_of(stored: dict) -> list[dict]:
     parts = stored.get("segments") or []
     if len(parts) < 2:
         return [stored]
-    return [{**stored, **part, "airline_name": part.get("airline_name") or stored.get("airline_name"),
-             "stops": 0, "stop_cities": [], "layovers": []} for part in parts]
+    flights = []
+    for part in parts:
+        flight = {**stored, **part, "stops": 0, "stop_cities": [], "layovers": []}
+        other = part.get("airline_code") and part["airline_code"] != stored.get("airline_code")
+        if other and not part.get("airline_name"):  # never another airline's name (and so its logo) on this flight
+            flight["airline_name"] = None
+        flights.append(flight)
+    return flights
 
 
 def _place(code: str | None) -> str:
@@ -85,16 +96,15 @@ def _journey_minutes(flights: list[dict]) -> int | None:
     return pnr_converter.flight_minutes(first.get("origin"), last.get("destination"), first.get("departure_local"), last.get("arrival_local"))
 
 
-def _sections(quotation: Quotation) -> list[Section]:
-    searched = not service.is_manual(quotation)
-    cabin = service.trip_of(quotation)[0].cabin or ""
+def sections(itinerary: list[dict], cabin: str, bags) -> list[Section]:
+    """A table per journey: a row per flight (bags(flight) makes its baggage cell) with the layovers between."""
     journeys: list[tuple[tuple, list[dict]]] = []
-    for stored in quotation.itinerary:
+    for stored in itinerary:
         key = (stored.get("leg") or 0, stored.get("direction") or "outbound")
         if not journeys or journeys[-1][0] != key:
             journeys.append((key, []))
         journeys[-1][1].extend(_flights_of(stored))
-    sections = []
+    found = []
     for (leg, direction), flights in journeys:
         rows, banners, stops = [], {}, len(flights) - 1
         for index, flight in enumerate(flights):
@@ -107,7 +117,7 @@ def _sections(quotation: Quotation) -> list[Section]:
                 airline.sub = [*airline.sub, shown]
             rows.append([airline, common.airport_cell(flight.get("origin"), flight.get("departure_local"), split=True),
                          common.airport_cell(flight.get("destination"), flight.get("arrival_local"), split=True),
-                         _baggage(flight.get("baggage"), searched)])
+                         bags(flight)])
             # A stop inside one flight number (or typed as "stops / via"): said under that flight.
             inside = service.stops_line(flight, False)
             if inside:
@@ -117,11 +127,11 @@ def _sections(quotation: Quotation) -> list[Section]:
         route = f"{common.city_name(flights[0].get('origin'))} → {common.city_name(flights[-1].get('destination'))}"
         count = "Direct" if not stops else f"{stops} stop{'' if stops == 1 else 's'}"
         heading = " · ".join(part for part in (label, route, common.span(_journey_minutes(flights)), count) if part)
-        sections.append(Section([Column("Flight"), Column("Departure"), Column("Arrival"), Column("Baggage")], rows, heading, banners))
-    return sections
+        found.append(Section([Column("Flight"), Column("Departure"), Column("Arrival"), Column("Baggage")], rows, heading, banners))
+    return found
 
 
-def _fare_rows(quotation: Quotation) -> list[tuple[str, int, int]]:
+def fare_rows(quotation: Quotation) -> list[tuple[str, int, int]]:
     """(description, passengers, amount). The amounts add up to the price before discount and tax, markup included."""
     if service.is_manual(quotation):
         return [(line["label"], line["count"], line["price_minor"] * line["count"]) for line in quotation.price_lines if line["count"]]
@@ -145,7 +155,7 @@ def _fare_rows(quotation: Quotation) -> list[tuple[str, int, int]]:
 
 def _fares(quotation: Quotation) -> Section | None:
     rows = [[Cell(label), Cell(str(count)), Cell(money(round(amount / count), quotation.currency) if " " not in label else ""),
-             Cell(money(amount, quotation.currency))] for label, count, amount in _fare_rows(quotation) if count]
+             Cell(money(amount, quotation.currency))] for label, count, amount in fare_rows(quotation) if count]
     if not rows:
         return None
     return Section([Column("Description"), Column("Pax", "r"), Column("Fare / pax", "r"), Column("Amount", "r")], rows, "Air fares")
@@ -170,6 +180,8 @@ def apply(quotation: Quotation, result: Document) -> None:
     if quotation.customer_name or phone:
         result.prepared = (quotation.customer_name or "", phone or "")
     fares = _fares(quotation)
-    result.sections = [*_sections(quotation), *([fares] if fares else [])]
+    searched = not service.is_manual(quotation)
+    flights = sections(quotation.itinerary, service.trip_of(quotation)[0].cabin or "", lambda flight: _baggage(flight.get("baggage"), searched))
+    result.sections = [*flights, *([fares] if fares else [])]
     result.standard_terms = list(_TERMS)
     result.total_label = "Total price"

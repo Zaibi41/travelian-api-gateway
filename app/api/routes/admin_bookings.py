@@ -281,6 +281,7 @@ async def itinerary_pdf(viewer: Viewer, booking_id: Annotated[str, Path(max_leng
             raise HTTPException(409, ITINERARY_NOT_YET)
         pnr = booking.final_pnr
     document = itinerary_pdf_service.document_for(booking, people, pnr=pnr, show_fare=fare)
+    document.booking_print = True
     content = await run_in_threadpool(itinerary_pdf_service.render_png if format == "png" else itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     suffix = "" if fare else "-no-fare"

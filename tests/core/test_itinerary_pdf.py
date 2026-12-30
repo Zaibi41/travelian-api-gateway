@@ -74,13 +74,13 @@ def test_hold_pdf_status_banner_pkt_expiry_and_one_flight(monkeypatch, tmp_path)
     assert response.headers["content-disposition"] == 'attachment; filename="TRV-41.pdf"'
     assert response.content.startswith(b"%PDF-") and len(response.content) > 10_000
     text = pdf_text(response.content, tmp_path)
-    assert "On hold" in text and "Pay before" in text and re.search(r"\d\d \w{3} 2026, 3:00 PM PKT", text)
-    assert "TRV-41" in text and "63B55C" in text and "FLIGHT ITINERARY" in text
+    assert "This is not a ticket." in text and "BOOKING EXPIRES" in text and re.search(r"\d{1,2} \w{3} 2026, 15:00", text)
+    assert "TRV-41" in text and "63B55C" in text and "FLIGHT BOOKING" in text  # travelian#560: an unticketed flight
     assert "OUTBOUND" in text and "RETURN" not in text and "Islamabad (ISB)" in text and "Jeddah (JED)" in text
     cells = cell_text(response.content)
-    assert "06:40" in cells and "10:05" in cells and "Fly Jinnah" in cells and "10+20 kg" in cells
-    assert "IMPORTANT" in text and "Arrive at the airport at least 3 hours before departure." in text
-    assert "Mr Ali Raza" in text and "PKR 88,000" in text and "Travelian" in text and "+92 324 4440014" in text
+    assert "06:40" in cells and "10:05" in cells and "Fly Jinnah" in cells and "Hand Bag: 10 KG" in cells and "Checked Bag: 20 KG" in cells
+    assert "Passenger names must match the passport." in text
+    assert "Mr. Ali Raza" in text and "PKR 88,000" in text and "Travelian" in text and "+92 324 4440014" in text
 
 
 def test_ticketed_group_return_shows_both_flights_the_final_pnr_and_the_selling_price_only(monkeypatch, tmp_path):
@@ -123,7 +123,7 @@ def test_passport_numbers_are_masked_on_the_print_for_every_viewer(monkeypatch, 
 def test_three_travelers_and_names_beyond_latin(monkeypatch, tmp_path):
     who = people(traveler(0, "Naziran", "Bibi"), traveler(1, "Aysha", "Qamar"), traveler(2, "Ölüm", "Øresund Ñandú"))
     text = pdf_text(get(monkeypatch, "TRV-41", who=who).content, tmp_path)
-    assert "Mr Naziran Bibi" in text and "Mr Aysha Qamar" in text and "Mr Ölüm Øresund Ñandú" in text and "?" not in text
+    assert "Mr. Naziran Bibi" in text and "Mr. Aysha Qamar" in text and "Mr. Ölüm Øresund Ñandú" in text and "?" not in text
 
 
 def test_unknown_booking_is_404_and_other_roles_are_refused(monkeypatch):
@@ -260,7 +260,7 @@ def test_website_itinerary_needs_the_private_token(monkeypatch):
 
 def test_base_fare_and_taxes_print_only_when_the_booking_kept_them_and_they_add_up(monkeypatch, tmp_path):
     for total, shown in ((8_800_000, True), (9_000_000, False)):      # the second: staff changed the selling price since
-        kept = booking(46, status="held", payment_status="unpaid", ticket_status="not_issued", total_minor=total,
+        kept = booking(46, status="ticket_issued", payment_status="paid", ticket_status="issued", total_minor=total,
                        itinerary=[{**OUT, "fare_split": {"base_minor": 7_000_000, "total_minor": 8_800_000}}])
         api = client(monkeypatch, rows=[kept], viewer=SUPER_ADMIN)
         monkeypatch.setattr(booking_people, "read", lambda ref: people(traveler(0, "Ali")))
@@ -270,7 +270,7 @@ def test_base_fare_and_taxes_print_only_when_the_booking_kept_them_and_they_add_
 
 
 def test_unknown_meal_prints_nothing_and_stops_and_duration_print_when_stored(monkeypatch, tmp_path):
-    flight = booking(47, status="held", payment_status="unpaid", ticket_status="not_issued",
+    flight = booking(47, status="ticket_issued", payment_status="paid", ticket_status="issued",
                      itinerary=[{**OUT, "meal": None, "duration_minutes": 205, "stops": 1, "stop_cities": ["DXB"]}])
     api = client(monkeypatch, rows=[flight], viewer=SUPER_ADMIN)
     monkeypatch.setattr(booking_people, "read", lambda ref: people(traveler(0, "Ali")))
@@ -283,7 +283,7 @@ def test_an_expired_booking_prints_no_banner(monkeypatch, tmp_path):
     api = client(monkeypatch, rows=[gone], viewer=SUPER_ADMIN)
     monkeypatch.setattr(booking_people, "read", lambda ref: people(traveler(0, "Ali")))
     text = pdf_text(api.get("/v1/admin/bookings/TRV-48/itinerary.pdf").content, tmp_path)
-    assert "has expired" not in text and "Pay before" not in text and "Expired" in text   # the status box only
+    assert "has expired" not in text and "Please pay" not in text and "cancelled." not in text  # no banner
 
 
 def test_the_email_link_downloads_the_itinerary_and_an_unknown_link_is_refused(monkeypatch, tmp_path):

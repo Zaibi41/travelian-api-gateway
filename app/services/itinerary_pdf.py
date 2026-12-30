@@ -222,6 +222,7 @@ class Traveler:
     passport: str | None = None
     fare_minor: int | None = None
     ticket_number: str | None = None
+    id_card: str | None = None  # printed masked, on the booking print only
 
 
 @dataclass
@@ -251,6 +252,10 @@ class Itinerary:
     #: in the footer and the contact card. None: a Travelian document, printed with Travelian's details exactly as before.
     agency_contact: list[str] | None = None
     mark_not_ticketed: bool = False  # the website's and email's download of an unissued flight (travelian#540)
+    booking_print: bool = False  # the admin's or an agency's download: an unticketed flight is a "Flight booking" (travelian#560)
+    customer_phone: str = ""
+    #: An agency's booking: (currency, [(description, passengers, amount)], total) its customer was quoted; None: not known.
+    customer_fare: tuple | None = None
     agency_name: str | None = None  # an agency's own document: the name beside its logo, and "Booked by"
     #: (base fare, taxes and fees) in minor units, only when the booking kept the airline's split and it adds up to the total.
     fare_split: tuple[int, int] | None = None
@@ -318,6 +323,14 @@ def to_png(pdf: bytes, dpi: int = 150) -> bytes:
     return out.getvalue()
 
 
+def _phone(customer) -> str:
+    number = (getattr(customer, "phone", None) or "").strip()
+    if not number:
+        return ""
+    code = (getattr(customer, "phone_code", None) or "").strip().lstrip("+")
+    return f"+{code} {number}" if code else number
+
+
 def document_for(booking, people, *, pnr: str | None, show_fare: bool = True, ticket_numbers: bool = True) -> Itinerary:
     """The itinerary of a booking (app.db.bookings.BookingRow) and its people (app.db.booking_people), as the admin prints
     it. pnr: what the caller may show. ticket_numbers=False leaves them out (the website before the booking is issued)."""
@@ -327,7 +340,8 @@ def document_for(booking, people, *, pnr: str | None, show_fare: bool = True, ti
     for traveler in (people.travelers if people else []):
         passport = traveler.document_number if traveler.id_type == "PSPT" else None
         travelers.append(Traveler(traveler.passenger_type, traveler.title, traveler.first_name, traveler.last_name,
-                                  passport, traveler.selling_minor, traveler.ticket_number if ticket_numbers else None))
+                                  passport, traveler.selling_minor, traveler.ticket_number if ticket_numbers else None,
+                                  None if traveler.id_type == "PSPT" else traveler.document_number))
     customer = f"{people.customer.first_name} {people.customer.last_name}".strip() if people and people.customer else booking.customer_name
     paid = sum(payment.amount_minor for payment in people.payments) if people else 0
     document = Itinerary(
@@ -335,7 +349,7 @@ def document_for(booking, people, *, pnr: str | None, show_fare: bool = True, ti
         booking_status=booking.status, issuance_status=booking.ticket_status, payment_status=booking.payment_status,
         created_at=booking.created_at, hold_expires_at=booking.hold_expires_at, currency=booking.currency, total_minor=booking.total_minor,
         paid_minor=paid, travelers=travelers, segments=[segment for segment in (booking.itinerary or []) if isinstance(segment, dict)],
-        customer=customer, show_fare=show_fare, card_fee_minor=sum(getattr(payment, "card_fee_minor", 0) for payment in people.payments) if people else 0,
+        customer=customer, customer_phone=_phone(people.customer if people else None), show_fare=show_fare, card_fee_minor=sum(getattr(payment, "card_fee_minor", 0) for payment in people.payments) if people else 0,
     )
     split = (booking.itinerary or [{}])[0]
     split = split.get("fare_split") if isinstance(split, dict) else None

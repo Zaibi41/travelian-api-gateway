@@ -4,6 +4,7 @@ and look at the new images before committing them. All data is made up."""
 
 import io
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,7 +78,8 @@ trip = itinerary_pdf.Itinerary(
 def documents():
     return {"umrah-quotation": qd.document(umrah, now), "flight-quotation": qd.document(flight, now),
             "invoice": inv.from_pnr(body, conv(), [], common.brand(None), [A()], now, "6XK2LP"),
-            "itinerary": itin.document(trip, now)}
+            "itinerary": itin.document(trip, now),
+            "flight-booking": itin.document(replace(trip, product="flight", booking_print=True, customer="Ali Raza", customer_phone="+92 300 1234567"), now)}
 
 
 def pages(document) -> list[Image.Image]:
@@ -91,7 +93,7 @@ def pages(document) -> list[Image.Image]:
     return found
 
 
-@pytest.mark.parametrize("name", ["umrah-quotation", "flight-quotation", "invoice", "itinerary"])
+@pytest.mark.parametrize("name", ["umrah-quotation", "flight-quotation", "invoice", "itinerary", "flight-booking"])
 def test_the_document_looks_like_its_snapshot(name):
     made = pages(documents()[name])
     if os.environ.get("UPDATE_SNAPSHOTS"):

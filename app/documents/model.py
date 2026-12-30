@@ -96,4 +96,9 @@ class Document:
     logo_only: bool = False  # the letterhead is the logo alone (the name only when there is no logo)
     prepared: tuple[str, str] | None = None  # "Prepared for" on one line: name, contact number
     total_label: str = ""
+    prepared_label: str = "Prepared for"
+    prepared_right: tuple[str, str] | None = None  # at the end of that line: "Booked by", name
+    band: list[tuple[str, str, bool]] = field(default_factory=list)  # the highlighted band: label, value, warning
+    warning: tuple[str, str] | None = None  # under the band: bold words, then the rest
+    paid_line: list[tuple[str, str]] = field(default_factory=list)  # under the bar: "Paid PKR 0 · Due PKR 5"
     standard_terms: list[str] = field(default_factory=list)  # printed when the sender has none

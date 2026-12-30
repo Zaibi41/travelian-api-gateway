@@ -25,6 +25,7 @@ from app.schemas.admin_dashboard import Period
 from app.documents import common as document_common, invoice as invoice_document, respond
 from app.services import admin_bookings as service
 from app.services import itinerary_pdf as itinerary_pdf_service
+from app.documents import flight_booking
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,9 @@ async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_l
             raise HTTPException(409, ITINERARY_NOT_YET)
         pnr = booking.final_pnr
     document = itinerary_pdf_service.document_for(booking, people, pnr=pnr, show_fare=fare)
+    document.booking_print = True
+    if fare and booking.product == "flight":
+        document.customer_fare = await run_in_threadpool(flight_booking.quoted_fare, booking.booking_id, viewer.agency_id)
     await run_in_threadpool(itinerary_pdf_service.brand_for_agency, document, viewer.agency_id)
     content = await run_in_threadpool(itinerary_pdf_service.render_png if format == "png" else itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)

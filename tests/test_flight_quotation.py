@@ -30,7 +30,7 @@ def test_each_type_has_a_row_and_the_rows_add_up_to_the_price(markup):
     prices = [{"type": "ADT", "count": 2, "each_minor": 10_000_000}, {"type": "CHD", "count": 1, "each_minor": 5_000_000},
               {"type": "INF", "count": 1, "each_minor": 1_000_000}]
     saved = replace(saved, search_request={**saved.search_request, "adults": 2, "children": 1, "infants": 1, "passenger_prices": prices})
-    rows = flight_quotation._fare_rows(saved)
+    rows = flight_quotation.fare_rows(saved)
     assert [(label, count) for label, count, _ in rows] == [("Adult", 2), ("Child", 1), ("Infant", 1)]
     assert sum(amount for _, _, amount in rows) == 26_000_000 + markup
     assert rows[2][2] == 1_000_000  # an infant's fare carries no markup
@@ -50,3 +50,8 @@ def test_a_connection_is_a_row_per_flight_with_the_layover_between_and_no_status
     assert flights.heading.endswith("1 stop") and "Business" in flights.rows[0][0].sub
     page = render.html(made)
     assert "Confirmed" not in page and "Trip summary" not in page and "FLIGHT QUOTATION" in page
+
+
+def test_a_connection_on_another_airline_never_borrows_the_first_airlines_name():
+    stored = {"airline_code": "PK", "airline_name": "PIA", "segments": [{"airline_code": "PK"}, {"airline_code": "QR"}]}
+    assert [flight["airline_name"] for flight in flight_quotation._flights_of(stored)] == ["PIA", None]
