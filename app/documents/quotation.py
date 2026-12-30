@@ -207,7 +207,8 @@ def document(quotation: Quotation, at: datetime) -> Document:
         result.included = [name.capitalize() for name in ("visa", "transport", "ziyarat", "ticket") if ticks.get(name)]
         missing = "Ticket not included" if not quotation.itinerary and not ticks.get("ticket") else None
         result.included_notes = [note for note in (quotation.package.get("transport_note"), missing) if note]
-    if service.product_of(quotation) == "flight" and not quotation.package:  # searched and typed flights (travelian#558)
+    # searched and typed flights (travelian#558) and group fares (travelian#576): one template
+    if (service.product_of(quotation) == "flight" or service.is_group(quotation)) and not quotation.package:
         flight_quotation.apply(quotation, result)
         if manual:
             result.sections += _passenger_table(quotation) + _extras(quotation)

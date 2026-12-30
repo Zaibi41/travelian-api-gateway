@@ -86,3 +86,46 @@ def test_the_image_ends_below_the_footer_and_the_pdf_stays_a4():
     trimmed, _ = render.pages_png(data, trim=True)
     height = lambda png: int.from_bytes(png[20:24], "big")
     assert pages == 1 and height(full) == 2339 and height(trimmed) < 2000
+
+
+# ---------- the group quotation uses the same print (travelian#576) ----------
+
+def _group(**changes):
+    saved = quotation()
+    request = {"product": "group", "origin": "KHI", "destination": "DXB", "departure_date": "2027-01-05", "adults": 2, "children": 1, "infants": 1,
+               "cabin": "economy", "group": {"ticket_id": "x"},
+               "passenger_prices": [{"type": "ADT", "count": 2, "each_minor": 10_000_000}, {"type": "CHD", "count": 1, "each_minor": 8_000_000},
+                                    {"type": "INF", "count": 1, "each_minor": 1_000_000}]}
+    flight = {**saved.itinerary[0], "direction": "outbound", "leg": None, "baggage": "7+20 kg"}
+    return replace(saved, search_request=request, itinerary=[flight], product="group", fare_minor=29_000_000, markup_minor=100_000,
+                   customer_name="Ayesha", **changes)
+
+
+def test_a_group_quotation_is_the_flight_quotation_with_the_group_terms():
+    from app.services import group_terms
+
+    made = quotation_document.document(_group(prepared_by="Ali Raza"), NOW)
+    assert made.kind == "FLIGHT QUOTATION" and made.logo_only and made.prepared_label == "TO" and made.boxes == []
+    assert made.signature == "Ali Raza · Travelian Private Limited" and made.total_label == "Total price" and made.bar[0] == "Total price"
+    assert [column.label for column in made.sections[0].columns][-1] == "Baggage"
+    assert not made.sections[0].heading.startswith("Outbound")
+    fares = made.sections[-1]
+    assert fares.heading == "Air fares" and [row[0].main for row in fares.rows] == ["Adult", "Child", "Infant"]
+    assert made.terms == [group_terms.TERM]
+    html = render.html(made)
+    assert "Total package price" not in html and "Prepared for" not in html and "Trip summary" not in html
+
+
+def test_a_group_quotation_rows_add_up_and_an_older_one_still_opens():
+    saved = _group()
+    assert sum(amount for _, _, amount in flight_quotation.fare_rows(saved)) == 29_100_000
+    older = replace(saved, search_request={k: v for k, v in saved.search_request.items() if k != "passenger_prices"}, customer_name=None, prepared_by=None)
+    made = quotation_document.document(older, NOW)
+    assert made.prepared is None and made.sections[-1].heading == "Air fares" and render.pdf(made).startswith(b"%PDF")
+
+
+def test_a_group_quotation_without_baggage_prints_no_blank_or_null():
+    saved = _group()
+    bare = replace(saved, itinerary=[{k: v for k, v in saved.itinerary[0].items() if k != "baggage"}])
+    html = render.html(quotation_document.document(bare, NOW))
+    assert "Baggage info not available" in html and "null" not in html.lower().split("</style>")[1]
