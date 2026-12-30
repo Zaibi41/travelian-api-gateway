@@ -12,8 +12,12 @@
     <table class="hdr-in"><tr>
       <td class="brand">
         <table><tr>
+          {% if doc.logo_only %}
+          <td class="logo">{% if doc.brand.logo %}<img src="{{ doc.brand.logo }}" alt="{{ doc.brand.name }}">{% else %}<h1>{{ doc.brand.name }}</h1>{% endif %}</td>
+          {% else %}
           <td class="logo">{% if doc.brand.logo %}<img src="{{ doc.brand.logo }}" alt="">{% else %}<span class="initial">{{ doc.brand.name[:1]|upper }}</span>{% endif %}</td>
           <td><h1>{{ doc.brand.name }}</h1>{% if doc.brand.tagline %}<p>{{ doc.brand.tagline }}</p>{% endif %}</td>
+          {% endif %}
         </tr></table>
       </td>
       <td class="doc">
@@ -32,6 +36,10 @@
 
   <div class="content">
     {% if doc.alert %}<p class="alert">{{ doc.alert }}</p>{% endif %}
+
+    {% if doc.prepared %}
+    <div class="prepared"><span class="lbl">Prepared for</span>{% if doc.prepared[0] %}<b>{{ doc.prepared[0] }}</b>{% endif %}{% if doc.prepared[1] %}<span>{{ doc.prepared[1] }}</span>{% endif %}</div>
+    {% endif %}
 
     {% if doc.boxes or doc.side_boxes %}
     <table class="boxes{% if doc.side_boxes %} three{% endif %}"><tr>
@@ -65,14 +73,17 @@
       <thead><tr>{% for column in section.columns %}<th class="{{ column.align }} {{ column.width }}">{{ column.label }}</th>{% endfor %}</tr></thead>
       <tbody>
       {% for row in section.rows %}
+      {% if loop.index0 in section.banners %}<tr class="banner"><td colspan="{{ section.columns|length }}">{{ section.banners[loop.index0] }}</td></tr>{% endif %}
       <tr>{% for cell in row %}<td class="{{ section.columns[loop.index0].align }}">
         {% if cell.logo or cell.badge %}<table class="air"><tr><td class="mark">{% if cell.logo %}<img src="{{ cell.logo }}" alt="">{% else %}<span class="badge">{{ cell.badge }}</span>{% endif %}</td><td>{% endif %}
         {% if cell.lead %}<span class="when"><b>{{ cell.lead }}</b>{% if cell.main %} · {% endif %}{% endif %}{% if cell.strong %}<b>{{ cell.main }}</b>{% else %}{{ cell.main }}{% endif %}{% if cell.lead %}</span>{% endif %}
         {% if cell.mid %}<span class="mid">{{ cell.mid }}</span>{% endif %}
         {% for line in cell.sub %}<span class="sub">{{ line }}</span>{% endfor %}
+        {% for label, value in cell.pairs %}<span class="pair">{{ label }}{% if value == "Not included" %}{{ value }}{% else %}<b>{{ value }}</b>{% endif %}</span>{% endfor %}
         {% if cell.logo or cell.badge %}</td></tr></table>{% endif %}
       </td>{% endfor %}</tr>
       {% endfor %}
+      {% if section.rows|length in section.banners %}<tr class="banner"><td colspan="{{ section.columns|length }}">{{ section.banners[section.rows|length] }}</td></tr>{% endif %}
       </tbody>
     </table>
     {% endfor %}

@@ -24152,6 +24152,19 @@
             ],
             "title": "Customer Name"
           },
+          "customer_phone": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flight search fares: the customer's contact number, printed beside the name.",
+            "title": "Customer Phone"
+          },
           "expected_total_minor": {
             "anyOf": [
               {
@@ -24307,6 +24320,19 @@
               }
             ],
             "title": "Customer Name"
+          },
+          "customer_phone": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flight search fares: the customer's contact number, printed beside the name.",
+            "title": "Customer Phone"
           },
           "expected_total_minor": {
             "anyOf": [

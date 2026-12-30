@@ -29,6 +29,8 @@ class QuotationCreate(BaseModel):
     children: int = Field(0, ge=0, le=8, description="Group fares only.")
     infants: int = Field(0, ge=0, le=9, description="Group fares only; at most one per adult.")
     customer_name: str | None = Field(None, max_length=120)
+    customer_phone: str | None = Field(None, max_length=30, description="Flight search fares: the customer's contact number, printed "
+                                       "beside the name.")
     markup_minor: int = Field(0, ge=0, le=100_000_000, description="The sender's own markup on the fare, for the whole quotation, in minor units.")
     valid_until: datetime | None = Field(None, description="Default: 24 hours from now. At most 30 days ahead.")
     markup_percent: float | None = Field(None, ge=0, le=100, description="The markup as a percentage of the fare, instead of markup_minor.")

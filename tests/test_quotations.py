@@ -75,7 +75,7 @@ def fake_session(multi=False):
 
 
 def priced(total=9_000_000):
-    return SimpleNamespace(selling_total=FlightMoney(amount_minor=total, currency="PKR"))
+    return SimpleNamespace(selling_total=FlightMoney(amount_minor=total, currency="PKR"), passengers=[])
 
 
 @async_test
@@ -499,7 +499,9 @@ def test_the_airline_is_left_out_when_it_does_not_fit_on_one_line():
 def test_the_wait_at_each_stop_is_kept_with_the_flight():
     legs = [{"origin": "LHE", "destination": "SHJ", "departure_local": "2027-01-05T08:00", "arrival_local": "2027-01-05T10:30"},
             {"origin": "SHJ", "destination": "KHI", "departure_local": "2027-01-05T19:10", "arrival_local": "2027-01-05T22:00"}]
-    assert live_flights._layovers(legs) == {"layovers": [520]} and live_flights._layovers(legs[:1]) == {}
+    kept = live_flights._layovers(legs)
+    assert kept["layovers"] == [520] and live_flights._layovers(legs[:1]) == {}
+    assert [(part["origin"], part["destination"]) for part in kept["segments"]] == [("LHE", "SHJ"), ("SHJ", "KHI")]
 
 
 def test_a_database_problem_is_a_503_in_words(api):
@@ -796,7 +798,7 @@ def test_the_image_is_an_a4_png_and_an_agencys_carries_only_its_own_details():
     assert data.startswith(b"\x89PNG") and pages == 1
     assert (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")) == (1654, 2339)
     printed = " ".join(words(quotation_pdf(mine, NOW)).split())
-    assert "+92 300 1234567" in printed and "Total package price" in printed and "PKR 95,000" in printed and "Al Noor" in printed
+    assert "+92 300 1234567" in printed and "Total price" in printed and "PKR 95,000" in printed and "Al Noor" in printed
     assert "Travelian" not in printed
     page = render.html(quotation_document.document(mine, NOW))
     for leaked in (itinerary_pdf.TRAVELIAN["phone"], itinerary_pdf.TRAVELIAN["email"], "AIRSIALAPI", "southair", "PKR 5,000", "PKR 90,000"):

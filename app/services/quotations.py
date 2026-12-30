@@ -45,7 +45,7 @@ MAX_VALIDITY = timedelta(days=30)
 DEFAULT_VALIDITY = timedelta(hours=24)
 #: What of a flight is kept: what the customer is shown. No provider, supplier name, cost or internal reference.
 _FLIGHT_KEYS = ("direction", "leg", "origin", "destination", "airline_code", "airline_name", "flight_number", "departure_local",
-                "arrival_local", "duration_minutes", "stops", "stop_cities", "layovers", "fare_name", "baggage", "meal", "refundable", "status")
+                "arrival_local", "duration_minutes", "stops", "stop_cities", "layovers", "fare_name", "baggage", "meal", "refundable", "status", "segments")
 
 
 class QuotationError(Exception):
@@ -167,11 +167,11 @@ async def _create_group(viewer: BackOfficeUser, body: QuotationCreate) -> Quotat
 #: The fare priced for a preview is kept this long, so the quotation saved from it costs what was previewed and a change of
 #: markup doesn't ask the supplier again. (user id, search id, fare ids) -> (until, fare minor units, currency).
 PREVIEW_SECONDS = 180
-_PREVIEWED: dict[tuple, tuple[float, int, str]] = {}
+_PREVIEWED: dict[tuple, tuple[float, int, str, list]] = {}
 
 
 async def _fare(viewer: BackOfficeUser, body: QuotationCreate) -> tuple[object, list[dict], int, str]:
-    """(search session, flights, fare in minor units, currency) of the chosen search fares, priced for the caller."""
+    """(search session, flights, fare in minor units, currency, fare per passenger type) of the chosen fares, priced for the caller."""
     session = live_flights.get_session(body.search_id, viewer.user_id)
     if session is None:
         raise QuotationError(404, "This search has expired. Search again.", "search_expired")
@@ -182,11 +182,13 @@ async def _fare(viewer: BackOfficeUser, body: QuotationCreate) -> tuple[object, 
             raise QuotationError(422, "A test fare can't be quoted.", "test_fare")
         known = _PREVIEWED.get(key)
         if known and known[0] > time.monotonic():
-            return session, _flights(refs), known[1], known[2]
+            return session, _flights(refs), known[1], known[2], known[3]
         priced = await live_flights.reprice(body.search_id, body.fare_ids, viewer)
     except live_flights.RepriceError as error:
         raise QuotationError(error.status, error.message, error.code) from None
-    return session, _flights(refs), priced.selling_total.amount_minor, priced.selling_total.currency
+    # Each passenger type's fare, so the quotation can print one row for each (travelian#558).
+    each = [{"type": p.type, "count": p.count, "each_minor": p.selling_each.amount_minor} for p in priced.passengers]
+    return session, _flights(refs), priced.selling_total.amount_minor, priced.selling_total.currency, each
 
 
 def _markup(fare_minor: int, markup_minor: int | None, percent: float | None) -> int:
@@ -196,7 +198,7 @@ def _markup(fare_minor: int, markup_minor: int | None, percent: float | None) ->
 async def create(viewer: BackOfficeUser, body: QuotationCreate) -> Quotation:
     if body.group_ticket_id:
         return await _create_group(viewer, body)
-    session, flights, fare_minor, currency = await _fare(viewer, body)
+    session, flights, fare_minor, currency, each = await _fare(viewer, body)
     markup_minor = _markup(fare_minor, body.markup_minor, body.markup_percent)
     if body.expected_total_minor is not None and body.expected_total_minor != fare_minor + markup_minor:
         _PREVIEWED.pop((viewer.user_id, body.search_id, *body.fare_ids), None)
@@ -205,21 +207,23 @@ async def create(viewer: BackOfficeUser, body: QuotationCreate) -> Quotation:
     request = session.request.model_dump(mode="json")
     if body.markup_percent is not None:
         request["markup_percent"] = body.markup_percent
+    request["passenger_prices"] = each
+    phone = (body.customer_phone or "").strip() or None
     return await run_in_threadpool(
         store.insert, agency_id=agency_id_of(viewer), user_id=viewer.user_id, customer_name=(body.customer_name or "").strip() or None,
         search_request=request, itinerary=flights, currency=currency, fare_minor=fare_minor, markup_minor=markup_minor,
-        valid_until=valid_until)
+        valid_until=valid_until, customer_phone=phone, show_contact=bool(phone))
 
 
 async def preview(viewer: BackOfficeUser, body: QuotationPreview) -> tuple[Quotation, float | None]:
     """The quotation as it would be saved, without saving it, and the percentage its markup is (if it is one)."""
     if body.group_ticket_id:
         raise QuotationError(422, "A preview is for flight search fares.", "not_quotable")
-    session, flights, fare_minor, currency = await _fare(viewer, body)
+    session, flights, fare_minor, currency, each = await _fare(viewer, body)
     at = time.monotonic()
     for key in [key for key, value in _PREVIEWED.items() if value[0] <= at]:
         del _PREVIEWED[key]
-    _PREVIEWED.setdefault((viewer.user_id, body.search_id, *body.fare_ids), (at + PREVIEW_SECONDS, fare_minor, currency))
+    _PREVIEWED.setdefault((viewer.user_id, body.search_id, *body.fare_ids), (at + PREVIEW_SECONDS, fare_minor, currency, each))
     agency = agency_id_of(viewer)
     markup_minor, percent = body.markup_minor, body.markup_percent
     if markup_minor is None and percent is None:
@@ -233,7 +237,9 @@ async def preview(viewer: BackOfficeUser, body: QuotationPreview) -> tuple[Quota
     sender = await run_in_threadpool(store.sender, agency) if agency else {}
     quotation = Quotation(
         id="", share_token="", agency_id=agency, agency_name=sender.get("agency_name"), created_by_user_id=viewer.user_id,
-        customer_name=(body.customer_name or "").strip() or None, search_request=session.request.model_dump(mode="json"),
+        customer_name=(body.customer_name or "").strip() or None,
+        search_request={**session.request.model_dump(mode="json"), "passenger_prices": each},
+        customer_phone=(body.customer_phone or "").strip() or None, show_contact=bool((body.customer_phone or "").strip()),
         itinerary=flights, currency=currency, fare_minor=fare_minor, markup_minor=_markup(fare_minor, markup_minor, percent),
         valid_until=_valid_until(body.valid_until), stored_status="draft", sent_at=None, accepted_at=None, revision=1, created_at=now(),
         has_logo=bool(sender.get("has_logo")), contact_phone=sender.get("contact_phone"), contact_email=sender.get("contact_email"),
