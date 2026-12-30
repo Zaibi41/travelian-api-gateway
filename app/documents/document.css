@@ -171,21 +171,18 @@ body.q{font-size:10.5pt;color:#1A1D24}
   body.q.fq{page:fq}
   .fq .ftr .rule{margin-bottom:5mm}
 }
-.fq .band{margin-top:4mm;background:#FCF3E0;border:1px solid #EFD59A;border-radius:2mm;border-collapse:separate;border-spacing:0}
-.fq .band td{padding:2.6mm 4mm;text-align:center}
-.fq .band td:first-child{text-align:left}
-.fq .band td:last-child{text-align:right}
-.fq .band .lbl{display:block;margin-bottom:.5mm}
-.fq .band b{font-size:12pt}
-.fq .band td.warn b{color:#8A4B00}
-.fq .notice{margin-top:1.5mm;color:#6B4300;font-size:9.5pt}
-.fq .band + .notice + .prepared{margin-top:3.5mm}
-.fq .prepared .right{float:right;white-space:nowrap}
-.fq .prepared .right b{margin:0;font-size:10.5pt}
+.fq .pnrbox{margin-top:4mm;border:1px solid var(--line);border-top:1.2mm solid #E0A526;border-radius:2mm}
+.fq .pnrbox .strip{padding:1.6mm 4mm;background:#FCF3E0;color:#6B4300;font-size:9.5pt;border-radius:1mm 1mm 0 0}
+.fq .pnrbox .cols{width:100%;table-layout:fixed;border-collapse:collapse}
+.fq .pnrbox .cols td{padding:1.8mm 4mm;text-align:center;overflow-wrap:anywhere}
+.fq .pnrbox .cols .lbl{display:block;margin-bottom:.5mm}
+.fq .pnrbox .cols b{font-size:12pt}
+.fq .pnrbox .cols td.warn b{color:#8A4B00}
+.fq .pnrbox + .prepared{margin-top:3.5mm}
 .fq .paid{text-align:right;margin-top:1.5mm;font-size:9.5pt}
 .fq .paid span{white-space:nowrap}
 .fq .totals .paid b{font-weight:700}
-@media print{.fq .content > .band{margin-top:0}}
+@media print{.fq .content > .pnrbox{margin-top:0}}
 
 /* The flight quotation only (travelian#569): a slim TO line, and the footer straight after the terms with who made it. */
 .fquote .prepared{border:0;border-left:1.2mm solid var(--accent);border-radius:0 2mm 2mm 0;background:#F6F7FB;padding:2.4mm 4mm}
@@ -204,3 +201,10 @@ body.q{font-size:10.5pt;color:#1A1D24}
   body.q.fq.fquote{page:fquote}
   .fquote .ftr{position:static;margin-top:6mm}
 }
+
+/* The flight booking print only: a little tighter, so a full booking still ends with its footer on the page. */
+.fbook .ftr .contacts{padding:2mm 0 1.5mm}
+.fbook .ftr .sign{margin-top:2mm}
+.fbook .totals{margin-top:2mm}
+.fbook h3{margin-top:2.5mm}
+@media print{.fbook .ftr{margin-top:3mm}}

@@ -110,7 +110,9 @@ def quoted_fare(reference: str, agency_id: str) -> tuple | None:
 def document(doc: base.Itinerary, now: datetime) -> Document:
     brand = doc.brand or common.brand(None)
     result = Document("FLIGHT BOOKING", brand, [[("Booking ref", doc.reference)]], title=f"{brand.name} {doc.reference}".strip(),
-                      style="q fq", logo_only=True)
+                      style="q fq fquote fbook", logo_only=True, flow_footer=True, prepared_label="TO")
+    # Who made the booking, under the footer's blue line: the user and the company (the agency, or Travelian for staff and website).
+    result.signature = " · ".join(part for part in (doc.booked_by, doc.agency_name or doc.booked_company or "Travelian Private Limited") if part)
     state = doc.state
     band = [("PNR", doc.pnr or "", False), ("Booked on", _when(doc.created_at), False),
             ("Booking expires", _when(doc.hold_expires_at) if state == "hold" or doc.booking_status == "expired" else "", True)]
@@ -126,13 +128,13 @@ def document(doc: base.Itinerary, now: datetime) -> Document:
     elif state == "hold" and doc.hold_expires_at and doc.hold_expires_at > now:
         pay = "Please pay before the booking expires (Pakistan time)."
     result.warning = ("This is not a ticket.", pay)
-    phone = doc.customer_phone or ""
-    result.prepared_label = "Customer"
-    result.prepared = (doc.customer or "", phone)
-    result.prepared_right = ("Booked by", doc.agency_name or "Travelian")
+    if doc.customer or doc.customer_phone:
+        result.prepared = (doc.customer or "", doc.customer_phone or "")
     cabin = str(next((s.get("cabin") for s in doc.segments if s.get("cabin")), "") or "")
     result.sections = flight_quotation.sections(common.with_durations(doc.segments), cabin,
                                                 lambda flight: flight_quotation.bags_cell(baggage.of_segment(flight)))
+    if len(result.sections) == 1:  # one journey: nothing to tell apart
+        result.sections[0].heading = result.sections[0].heading.removeprefix("Outbound · ")
     if not doc.segments:
         result.notes.append(("Flights", ["Flight details were not recorded for this booking."]))
     result.sections.append(_passengers(doc))

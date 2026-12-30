@@ -260,6 +260,8 @@ class Itinerary:
     #: (base fare, taxes and fees) in minor units, only when the booking kept the airline's split and it adds up to the total.
     fare_split: tuple[int, int] | None = None
     show_passport: bool = True  # False: no Passport column (the customer link page)
+    booked_by: str | None = None  # the user who made the booking (the booking print's footer)
+    booked_company: str | None = None  # the agency the booking belongs to; None: Travelian's own or the website's
 
     @property
     def state(self) -> str:
@@ -349,7 +351,8 @@ def document_for(booking, people, *, pnr: str | None, show_fare: bool = True, ti
         booking_status=booking.status, issuance_status=booking.ticket_status, payment_status=booking.payment_status,
         created_at=booking.created_at, hold_expires_at=booking.hold_expires_at, currency=booking.currency, total_minor=booking.total_minor,
         paid_minor=paid, travelers=travelers, segments=[segment for segment in (booking.itinerary or []) if isinstance(segment, dict)],
-        customer=customer, customer_phone=_phone(people.customer if people else None), show_fare=show_fare, card_fee_minor=sum(getattr(payment, "card_fee_minor", 0) for payment in people.payments) if people else 0,
+        customer=customer, customer_phone=_phone(people.customer if people else None), show_fare=show_fare,
+        booked_by=getattr(booking, "created_by_name", None), booked_company=booking.agency_name, card_fee_minor=sum(getattr(payment, "card_fee_minor", 0) for payment in people.payments) if people else 0,
     )
     split = (booking.itinerary or [{}])[0]
     split = split.get("fare_split") if isinstance(split, dict) else None
