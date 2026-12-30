@@ -110,7 +110,8 @@ def quoted_fare(reference: str, agency_id: str) -> tuple | None:
 def document(doc: base.Itinerary, now: datetime) -> Document:
     brand = doc.brand or common.brand(None)
     result = Document("FLIGHT BOOKING", brand, [[("Booking ref", doc.reference)]], title=f"{brand.name} {doc.reference}".strip(),
-                      style="q fq", logo_only=True)
+                      style="q fq fb", logo_only=True, fit_page=True)
+    result.footer_note = " · ".join(part for part in (doc.booked_by, doc.booked_company) if part)
     state = doc.state
     band = [("PNR", doc.pnr or "", False), ("Booked on", _when(doc.created_at), False),
             ("Booking expires", _when(doc.hold_expires_at) if state == "hold" or doc.booking_status == "expired" else "", True)]
@@ -127,12 +128,12 @@ def document(doc: base.Itinerary, now: datetime) -> Document:
         pay = "Please pay before the booking expires (Pakistan time)."
     result.warning = ("This is not a ticket.", pay)
     phone = doc.customer_phone or ""
-    result.prepared_label = "Customer"
-    result.prepared = (doc.customer or "", phone)
-    result.prepared_right = ("Booked by", doc.agency_name or "Travelian")
+    result.prepared_label = "To"
+    if doc.customer or phone:
+        result.prepared = (doc.customer or "", phone)
     cabin = str(next((s.get("cabin") for s in doc.segments if s.get("cabin")), "") or "")
     result.sections = flight_quotation.sections(common.with_durations(doc.segments), cabin,
-                                                lambda flight: flight_quotation.bags_cell(baggage.of_segment(flight)))
+                                                lambda flight: flight_quotation.bags_cell(baggage.of_segment(flight)), plain_one_way=True)
     if not doc.segments:
         result.notes.append(("Flights", ["Flight details were not recorded for this booking."]))
     result.sections.append(_passengers(doc))

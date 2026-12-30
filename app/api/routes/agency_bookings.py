@@ -135,6 +135,7 @@ async def agency_itinerary(viewer: Viewer, booking_id: Annotated[str, Path(max_l
     if fare and booking.product == "flight":
         document.customer_fare = await run_in_threadpool(flight_booking.quoted_fare, booking.booking_id, viewer.agency_id)
     await run_in_threadpool(itinerary_pdf_service.brand_for_agency, document, viewer.agency_id)
+    await run_in_threadpool(itinerary_pdf_service.set_booker, document, booking, document.agency_name)
     content = await run_in_threadpool(itinerary_pdf_service.render_png if format == "png" else itinerary_pdf_service.render, document, _now())
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", booking.booking_id)
     media, filename = "application/pdf", f"{safe}{'' if fare else '-no-fare'}.pdf"

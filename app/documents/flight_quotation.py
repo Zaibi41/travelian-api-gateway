@@ -96,7 +96,7 @@ def _journey_minutes(flights: list[dict]) -> int | None:
     return pnr_converter.flight_minutes(first.get("origin"), last.get("destination"), first.get("departure_local"), last.get("arrival_local"))
 
 
-def sections(itinerary: list[dict], cabin: str, bags) -> list[Section]:
+def sections(itinerary: list[dict], cabin: str, bags, plain_one_way: bool = False) -> list[Section]:
     """A table per journey: a row per flight (bags(flight) makes its baggage cell) with the layovers between."""
     journeys: list[tuple[tuple, list[dict]]] = []
     for stored in itinerary:
@@ -124,6 +124,8 @@ def sections(itinerary: list[dict], cabin: str, bags) -> list[Section]:
                 stops += flight.get("stops") or len(flight.get("stop_cities") or [])
                 banners[index + 1] = inside
         label = f"Flight {leg}" if leg else "Return" if direction == "return" else "Outbound"
+        if plain_one_way and len(journeys) == 1 and label == "Outbound":
+            label = ""
         route = f"{common.city_name(flights[0].get('origin'))} → {common.city_name(flights[-1].get('destination'))}"
         count = "Direct" if not stops else f"{stops} stop{'' if stops == 1 else 's'}"
         heading = " · ".join(part for part in (label, route, common.span(_journey_minutes(flights)), count) if part)
