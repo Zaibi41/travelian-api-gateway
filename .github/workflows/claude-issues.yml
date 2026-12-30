@@ -17,7 +17,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      issues: read
+      issues: write
       id-token: write
       actions: read
     # The same throwaway database and settings as ci.yml, so the database tests run.
@@ -39,6 +39,10 @@ jobs:
       # CI-only throwaway database (the service above); not a real credential.
       TRAVELIAN_TEST_DATABASE_URL: postgresql+psycopg://travelian_test:travelian_test@localhost:5432/travelian_test
     steps:
+      - name: Say that work has started
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue comment ${{ github.event.issue.number }} -R ${{ github.repository }} --body "Claude has started on this - ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -56,18 +60,81 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          track_progress: true
           additional_permissions: |
             actions: read
           prompt: |
             Work on issue #${{ github.event.issue.number }} of ${{ github.repository }}. Read it with `gh issue view`.
             Follow the repository's instructions, and change only what the issue asks for.
             Run `python -m pytest -q` before you finish.
-            Commit on a new branch and open a pull request with `gh pr create`. In its description, write
+            Commit on a new branch named exactly claude/issue-${{ github.event.issue.number }}, push it and open a pull request with `gh pr create`.
+            In its description, write
             "Refs #${{ github.event.issue.number }}", what changed, how to test it, and what you did not check.
+            A script merges and deploys that pull request if the full tests pass, so never weaken, skip or delete a test to make it pass.
+            If you cannot finish the whole issue safely, open no pull request and explain in a comment on the issue.
             Do not merge, deploy, run migrations, push to main or close the issue.
             If the issue is unclear, or needs a change in the travelian website repository (which you cannot write to),
             do not guess: say so in a comment on the issue.
           claude_args: |
-            --allowedTools "Bash(python -m pytest:*),Bash(gh issue view:*)"
+            --allowedTools "Bash(python -m pytest:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push -u origin claude/:*)"
             --disallowedTools "Bash(gh pr merge:*),Bash(gh workflow run:*)"
+      - name: Report a failed run
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue comment ${{ github.event.issue.number }} -R ${{ github.repository }} --body "Claude's run failed, so nothing was shipped - ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+  ship:
+    # A fixed script, not Claude, merges: the full test suite must pass on Claude's branch first.
+    needs: fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: claude-ship
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+      BRANCH: claude/issue-${{ github.event.issue.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Test, merge, deploy and close
+        run: |
+          set -Eeuo pipefail
+          say() { gh issue comment "$ISSUE" --body "$1"; }
+          trap 'say "Not finished automatically: a step failed, see $RUN_URL. The issue stays open."' ERR
+
+          # Only a pull request from a branch in this repository; a fork can use the same branch name.
+          pr=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository -q '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          if [ -z "$pr" ]; then say "No pull request was opened, so nothing was shipped. See $RUN_URL."; exit 0; fi
+          sha=$(gh pr view "$pr" --json headRefOid -q .headRefOid)
+          # A database change needs the manual "Migrate Production" run before the code goes live.
+          files=$(gh pr diff "$pr" --name-only)
+          if grep -qE '^(migrations/|alembic\.ini|deploy/)' <<< "$files"; then
+            say "Pull request #$pr changes the database or server deploy files, so it was not merged automatically. Ask for it to be shipped by hand."; exit 0
+          fi
+
+          # Start a workflow on a branch, wait for that run and fail if it fails.
+          run_and_wait() {
+            since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            gh workflow run "$1" --ref "$2"
+            id=""
+            for _ in $(seq 30); do
+              sleep 10
+              id=$(gh run list --workflow "$1" --branch "$2" --event workflow_dispatch --json databaseId,createdAt -q "[.[] | select(.createdAt >= \"$since\")][0].databaseId // empty")
+              [ -n "$id" ] && break
+            done
+            [ -n "$id" ]
+            gh run watch "$id" --interval 30 --exit-status > /dev/null
+          }
+
+          run_and_wait ci.yml "$BRANCH"
+          gh pr merge "$pr" --merge --match-head-commit "$sha" --delete-branch
+          # A merge made with this token starts no workflow by itself, so start the deploy here.
+          run_and_wait deploy-production.yml main
+          gh issue close "$ISSUE" --comment "Fixed in #$pr: full tests passed, merged and deployed. Not checked by eye on the live site; see the pull request for how to test, and reopen this issue if something is wrong."
