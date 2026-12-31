@@ -102,7 +102,7 @@ def test_cards_follow_the_filters_and_a_card_filters_the_list(monkeypatch):
     cards = api.get("/v1/admin/bookings").json()["cards"]
     assert cards == {
         "all_bookings": 8, "confirmed": 2, "on_hold": 2, "cancelled": 2, "unpaid": 3,
-        "expiring_soon": 1, "expiring_window_hours": 2, "payment_pending": 1,
+        "expiring_soon": 1, "expiring_window_hours": 2, "payment_pending": 1, "awaiting_issuance": 1,
     }
     # Cards count the rows in the current filters (spec 7).
     held = api.get("/v1/admin/bookings", params={"booking_status": "held"}).json()["cards"]

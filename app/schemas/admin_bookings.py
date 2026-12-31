@@ -47,7 +47,7 @@ class BookingListCards(BaseModel):
     expiring_soon: int
     expiring_window_hours: int
     test_bookings: int | None = Field(None, description="Test bookings in the current filters: listed, but in no count. Omitted when there are none.")
-    awaiting_issuance: int | None = Field(None, description="Flights tab, and the back office's Group Ticketing tab (gateway#96).")
+    awaiting_issuance: int | None = Field(None, description="All Bookings, Flights and Group Ticketing (gateway#96).")
     paid_not_issued: int | None = Field(None, description="Flights tab only: paid and no ticket, needing staff (Paid, issuance pending "
                                                           "or Paid, not ticketed).")
     hold_deadlines: int | None = Field(None, description="Flights and Group Ticketing tabs: open holds not yet expired.")

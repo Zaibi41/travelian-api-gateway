@@ -5959,7 +5959,7 @@
                 "type": "null"
               }
             ],
-            "description": "Flights tab, and the back office's Group Ticketing tab (gateway#96).",
+            "description": "All Bookings, Flights and Group Ticketing (gateway#96).",
             "title": "Awaiting Issuance"
           },
           "cancelled": {

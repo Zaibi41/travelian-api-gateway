@@ -297,8 +297,7 @@ def card_rules(now: datetime, window_hours: int):
     }
 
 
-def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int,
-                back_office: bool = False) -> BookingListCards:
+def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int) -> BookingListCards:
     """Counts over the rows in the current filters (spec 7: "total records in the filter")."""
     rules = card_rules(now, window_hours)
     count = lambda name: sum(rules[name](b) for b in rows)  # noqa: E731
@@ -309,7 +308,8 @@ def build_cards(rows: list[BookingRow], product: str | None, now: datetime, wind
     )
     if product in ("flight", "group"):
         cards.hold_deadlines = count("hold_deadlines")
-    if product == "flight" or (product == "group" and back_office):
+    # All Bookings and Group Ticketing too: the dashboard's Pending issuance opens them (gateway#96).
+    if product in (None, "flight", "group"):
         cards.awaiting_issuance = count("awaiting_issuance")
     if product == "flight":
         cards.paid_not_issued = count("paid_not_issued")
@@ -356,7 +356,7 @@ def build_list(
         names = {(b.provider or "").strip() for b in tab} - {""}
         options.providers = [FilterOption(value=n.lower(), label=n) for n in sorted(names, key=str.lower)]
 
-    cards = build_cards(counted, query.product, now, window_hours, back_office)
+    cards = build_cards(counted, query.product, now, window_hours)
     cards.test_bookings = (len(in_filters) - len(counted)) or None  # travelian#469: the page says they aren't counted
     items = []
     for b in page:
