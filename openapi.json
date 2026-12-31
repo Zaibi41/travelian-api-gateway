@@ -5959,7 +5959,7 @@
                 "type": "null"
               }
             ],
-            "description": "Flights tab only.",
+            "description": "Flights tab, and the back office's Group Ticketing tab (gateway#96).",
             "title": "Awaiting Issuance"
           },
           "cancelled": {
@@ -6168,6 +6168,30 @@
             "title": "Booking Id",
             "type": "string"
           },
+          "can_confirm": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group only: paid in full and no final PNR yet, and the viewer may issue tickets: confirm with POST /v1/group-ticketing/holds/{booking_id}/tickets.",
+            "title": "Can Confirm"
+          },
+          "can_release": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group only: POST /v1/group-ticketing/holds/{booking_id}/release can be used (the endpoint still checks).",
+            "title": "Can Release"
+          },
           "channel": {
             "anyOf": [
               {
@@ -6245,6 +6269,18 @@
             "description": "\"Imported\" for rows from a one-time import.",
             "title": "Data Label"
           },
+          "departure_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group only: the first flight's departure, local at the origin.",
+            "title": "Departure Local"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -6318,6 +6354,18 @@
             "description": "True for rows from a one-time import.",
             "title": "Sample",
             "type": "boolean"
+          },
+          "seats": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group only: seats taken (travelers other than infants). Omitted when no traveler is recorded.",
+            "title": "Seats"
           },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"

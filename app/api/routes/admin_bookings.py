@@ -93,7 +93,8 @@ async def list_bookings(
     )
     # issue 368: with the viewer, so the list holds the Ticket Sale Entries the dashboard counts (same rows, same viewers).
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
-    return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility, back_office=True)
+    return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility, back_office=True,
+                              can_issue_tickets=viewer.can(ISSUE_TICKETS))
 
 
 @router.get(

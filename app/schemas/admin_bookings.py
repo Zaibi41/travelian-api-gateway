@@ -47,7 +47,7 @@ class BookingListCards(BaseModel):
     expiring_soon: int
     expiring_window_hours: int
     test_bookings: int | None = Field(None, description="Test bookings in the current filters: listed, but in no count. Omitted when there are none.")
-    awaiting_issuance: int | None = Field(None, description="Flights tab only.")
+    awaiting_issuance: int | None = Field(None, description="Flights tab, and the back office's Group Ticketing tab (gateway#96).")
     paid_not_issued: int | None = Field(None, description="Flights tab only: paid and no ticket, needing staff (Paid, issuance pending "
                                                           "or Paid, not ticketed).")
     hold_deadlines: int | None = Field(None, description="Flights and Group Ticketing tabs: open holds not yet expired.")
@@ -86,6 +86,13 @@ class BookingListItem(BaseModel):
     travel_date: date | None = Field(None, description="The first flight's date (local at the origin).")
     trip_type: TripType | None = None
     ttl: TtlBucket | None = Field(None, description="Time left on the hold. Omitted when there is no hold (ticketed, confirmed, cancelled).")
+    # gateway#96: group rows of the back office list only.
+    departure_local: str | None = Field(None, description="Group only: the first flight's departure, local at the origin.")
+    seats: int | None = Field(None, description="Group only: seats taken (travelers other than infants). Omitted when no traveler is recorded.")
+    can_release: bool | None = Field(None, description="Group only: POST /v1/group-ticketing/holds/{booking_id}/release can be used "
+                                                       "(the endpoint still checks).")
+    can_confirm: bool | None = Field(None, description="Group only: paid in full and no final PNR yet, and the viewer may issue tickets: "
+                                                       "confirm with POST /v1/group-ticketing/holds/{booking_id}/tickets.")
 
 
 class BookingListFilterOptions(BaseModel):

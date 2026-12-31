@@ -124,7 +124,7 @@ def test_cards_follow_the_filters_and_a_card_filters_the_list(monkeypatch):
     assert flights["all_bookings"] == 7 and flights["awaiting_issuance"] == 1 and flights["hold_deadlines"] == 2
     assert ids("awaiting_issuance", product="flight") == ["TRV-4"]
     group = api.get("/v1/admin/bookings", params={"product": "group"}).json()["cards"]
-    assert group["hold_deadlines"] is not None and "awaiting_issuance" not in group
+    assert group["hold_deadlines"] is not None and group["awaiting_issuance"] == 0
     hotels = api.get("/v1/admin/bookings", params={"product": "hotel"}).json()["cards"]
     assert hotels["all_bookings"] == 1 and "awaiting_issuance" not in hotels
 

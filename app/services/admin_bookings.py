@@ -297,7 +297,8 @@ def card_rules(now: datetime, window_hours: int):
     }
 
 
-def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int) -> BookingListCards:
+def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int,
+                back_office: bool = False) -> BookingListCards:
     """Counts over the rows in the current filters (spec 7: "total records in the filter")."""
     rules = card_rules(now, window_hours)
     count = lambda name: sum(rules[name](b) for b in rows)  # noqa: E731
@@ -308,9 +309,9 @@ def build_cards(rows: list[BookingRow], product: str | None, now: datetime, wind
     )
     if product in ("flight", "group"):
         cards.hold_deadlines = count("hold_deadlines")
-    if product == "flight":
-        # The dashboard's issuance rules cover flights only; a group tab would show a false 0.
+    if product == "flight" or (product == "group" and back_office):
         cards.awaiting_issuance = count("awaiting_issuance")
+    if product == "flight":
         cards.paid_not_issued = count("paid_not_issued")
         cards.unknown_issuance = count("unknown_issuance")
     return cards
@@ -330,9 +331,10 @@ def _text_options(values: Iterable[str | None]) -> list[FilterOption]:
 
 def build_list(
     bookings: Iterable[BookingRow], query: BookingListQuery, now: datetime, window_hours: int, visibility: FieldVisibility,
-    back_office: bool = False,
+    back_office: bool = False, can_issue_tickets: bool = False,
 ) -> BookingList:
-    """back_office: also the channel, creator, flight and TTL columns and filter options (never on the agency portal)."""
+    """back_office: also the channel, creator, flight, TTL and group columns, actions and filter options (never on the
+    agency portal). can_issue_tickets: the viewer has that permission (a group booking's Confirm)."""
     bookings = list(bookings)
     tab = _in_tab(bookings, query.product, visibility)
     # Cards follow every filter except the card itself, so picking a card doesn't zero the others.
@@ -354,7 +356,7 @@ def build_list(
         names = {(b.provider or "").strip() for b in tab} - {""}
         options.providers = [FilterOption(value=n.lower(), label=n) for n in sorted(names, key=str.lower)]
 
-    cards = build_cards(counted, query.product, now, window_hours)
+    cards = build_cards(counted, query.product, now, window_hours, back_office)
     cards.test_bookings = (len(in_filters) - len(counted)) or None  # travelian#469: the page says they aren't counted
     items = []
     for b in page:
@@ -371,6 +373,8 @@ def build_list(
             item.channel, item.created_by_user_id, item.created_by_name = channel_of(b), b.created_by_user_id, _creator(b)
             item.airline_name = item.airline_name or trip.airline_name
             item.route, item.travel_date, item.trip_type, item.ttl = trip.route, trip.travel_date, trip.trip_type, ttl_bucket(b, now)
+            if b.product == "group":
+                _add_group(item, b, can_issue_tickets)
         items.append(item)
 
     return BookingList(
@@ -378,6 +382,20 @@ def build_list(
         cards=cards,
         filter_options=options, total=len(rows), limit=query.limit, offset=query.offset, items=items,
     )
+
+
+def _add_group(item: BookingListItem, booking: BookingRow, can_issue_tickets: bool) -> None:
+    """The Group Ticketing columns and actions (gateway#96)."""
+    from app.services import group_holds  # late: group_holds imports this module's helpers
+
+    first = next((leg for leg in booking.itinerary or [] if isinstance(leg, dict)), {})
+    item.departure_local = first.get("departure_local") or None
+    item.seats = booking.seats
+    item.can_release = group_holds.releasable_from_list(booking)
+    # Confirm = record the airline's final PNR (POST .../tickets), which makes a paid hold "confirmed".
+    item.can_confirm = (can_issue_tickets and not booking.is_ticket_sale and booking.status == "held"
+                        and payment_status(booking) == "paid" and not booking.final_pnr
+                        and issuance_status(booking) == "not_issued")
 
 
 def route_of(itinerary: list[dict] | None) -> str | None:
