@@ -76,8 +76,19 @@ def test_each_filter(api):
 def test_date_type_travel_filters_on_the_first_flight(api):
     assert ids(api, date_type="travel") == [1, 2, 3, 4, 5, 6, 7]  # All: no date filter
     assert ids(api, date_type="travel", period="today") == [1]
-    assert ids(api, date_type="travel", period="this-month") == [1, 3]  # up to today, as the period says
+    assert ids(api, date_type="travel", period="this-month") == [1, 3]
+    assert ids(api, date_type="travel", period="this-year") == [1, 2, 3, 7]  # a trip still to come counts
     assert ids(api, date_type="travel", period="last-month") == [7]
+
+
+def test_travel_period_covers_the_whole_month_and_year():
+    def flies(day, period):
+        query = service.BookingListQuery(period=period, date_type="travel")
+        return service._in_dates(held(9, 1, itinerary=[leg("LHE", "DXB", day)]), query, NOW)
+
+    assert flies("2026-11-30", "this-month") and not flies("2026-12-01", "this-month")
+    assert flies("2026-12-31", "this-year") and not flies("2027-01-01", "this-year")
+    assert not flies("2026-11-06", "today") and not flies("2026-11-06", "last-week")
 
 
 def test_columns_options_and_cards(api):
