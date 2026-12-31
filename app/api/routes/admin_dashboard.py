@@ -17,9 +17,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
-from app.core.field_visibility import BackOfficeUser, require_back_office
+from app.core.field_visibility import BackOfficeUser, require_back_office, require_finance
 from app.schemas.admin_dashboard import (
-    ActivityItem, AttentionQueue, BookingReport, Channel, DashboardFilterOptions, DashboardSummary, Period, Product, RecentActivity,
+    ActivityItem, AttentionQueue, BookingReport, Channel, DashboardFilterOptions, DashboardSummary, MoneyAndBalances, Period,
+    Product, RecentActivity,
 )
 from app.services import admin_dashboard as figures
 from app.db import bookings as booking_store
@@ -106,6 +107,30 @@ def _finance_profits(sales):
     except Exception:  # noqa: BLE001
         logger.warning("Finance profit couldn't be loaded for the dashboard", exc_info=True)
         return None
+
+
+@router.get("/dashboard/money-and-balances", response_model=MoneyAndBalances, response_model_exclude_none=True)
+async def money_and_balances(viewer: Annotated[BackOfficeUser, Depends(require_finance)]) -> MoneyAndBalances:
+    """gateway#86: Finance only. Supplier balance figures also need the cost and margin permission, as on Supplier Balances."""
+    return await run_in_threadpool(_money_and_balances, viewer.visibility.cost_and_margin)
+
+
+def _money_and_balances(can_see_balances: bool) -> MoneyAndBalances:
+    from app.db import finance_ops, supplier_ledger
+
+    low = None
+    if can_see_balances:
+        # Accounts that can be judged: a known balance with a low-balance level, or one already below zero.
+        watched = [b for b in supplier_ledger.balances()
+                   if b.current_minor is not None and (b.supplier.low_threshold_minor is not None or b.current_minor < 0)]
+        if watched:
+            low = sum(b.status in ("low", "negative") for b in watched)
+    refunds = finance_ops.list_refunds()
+    return MoneyAndBalances(
+        low_balance_accounts=low,
+        supplier_payments_awaiting_confirmation=finance_ops.supplier_payments_awaiting_issue(),
+        refunds_awaiting_airline=sum(r.status in finance_ops.REFUND_OPEN for r in refunds) if refunds else None,
+    )
 
 
 @router.get("/dashboard/booking-report", response_model=BookingReport)

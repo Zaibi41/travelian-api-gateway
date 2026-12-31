@@ -1064,6 +1064,23 @@ def mark_supplier_paid(actor: finance.Actor, sale_id: str, *, account_id: str, r
         return _read_sale(connection, sale_id)
 
 
+def supplier_payments_awaiting_issue() -> int | None:
+    """gateway#86: supplier payments made whose ticket isn't issued yet: Ticket Sale Entries awaiting the final PNR (supplier paid
+    from its balance or by bank transfer), and settled bookings not ticketed (cancelled, expired and test bookings left out).
+    None when no supplier payment has ever been recorded."""
+    with agencies.application_engine().begin() as connection:
+        row = connection.execute(text(
+            "WITH paid AS ("
+            " SELECT ticket_status = 'awaiting_final_pnr' AS waiting FROM ticket_sale_entries"
+            "  WHERE state = 'confirmed' AND supplier_id IS NOT NULL AND COALESCE(supplier_payment, 'balance') <> 'unpaid'"
+            "   AND ticket_status IN ('issued', 'awaiting_final_pnr') AND NOT old_sale"
+            " UNION ALL"
+            " SELECT b.issuance_status IS DISTINCT FROM 'issued' AND b.booking_status NOT IN ('ticket_issued', 'cancelled', 'expired')"
+            "  FROM booking_supplier_billing g JOIN bookings b ON b.id = g.booking_id WHERE g.settled_at IS NOT NULL AND NOT b.is_test"
+            ") SELECT count(*), count(*) FILTER (WHERE waiting) FROM paid")).one()
+    return row[1] if row[0] else None
+
+
 @dataclass
 class AwaitingFinalPnr:
     number: int

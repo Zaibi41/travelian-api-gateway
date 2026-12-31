@@ -20133,6 +20133,49 @@
         "title": "ModuleAccess",
         "type": "object"
       },
+      "MoneyAndBalances": {
+        "description": "gateway#86: the Dashboard's Money and balances cards. Counts only. A card with no data behind it is omitted (never 0);\na 0 means there is data and nothing needs attention. Not affected by any dashboard filter.",
+        "properties": {
+          "low_balance_accounts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Active supplier accounts (Finance > Supplier Balances) that are negative or below their low-balance level. Needs the cost and margin permission too.",
+            "title": "Low Balance Accounts"
+          },
+          "refunds_awaiting_airline": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Supplier Refunds requested or chased, not yet received.",
+            "title": "Refunds Awaiting Airline"
+          },
+          "supplier_payments_awaiting_confirmation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Supplier paid, ticket not issued yet: Ticket Sale Entries awaiting the final PNR, and bookings whose supplier payment is settled but that aren't ticketed.",
+            "title": "Supplier Payments Awaiting Confirmation"
+          }
+        },
+        "title": "MoneyAndBalances",
+        "type": "object"
+      },
       "NeedsAction": {
         "description": "Not affected by the date filter.",
         "properties": {
@@ -41887,6 +41930,39 @@
           }
         ],
         "summary": "Dashboard Filter Options",
+        "tags": [
+          "admin dashboard"
+        ]
+      }
+    },
+    "/v1/admin/dashboard/money-and-balances": {
+      "get": {
+        "description": "gateway#86: Finance only. Supplier balance figures also need the cost and margin permission, as on Supplier Balances.",
+        "operationId": "money_and_balances_v1_admin_dashboard_money_and_balances_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoneyAndBalances"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "503": {
+            "description": "Dashboard booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Money And Balances",
         "tags": [
           "admin dashboard"
         ]

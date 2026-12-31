@@ -98,6 +98,18 @@ class AttentionQueue(BaseModel):
     items: list[AttentionItem]
 
 
+class MoneyAndBalances(BaseModel):
+    """gateway#86: the Dashboard's Money and balances cards. Counts only. A card with no data behind it is omitted (never 0);
+    a 0 means there is data and nothing needs attention. Not affected by any dashboard filter."""
+
+    low_balance_accounts: int | None = Field(None, description="Active supplier accounts (Finance > Supplier Balances) that are negative or below "
+                                                              "their low-balance level. Needs the cost and margin permission too.")
+    supplier_payments_awaiting_confirmation: int | None = Field(
+        None, description="Supplier paid, ticket not issued yet: Ticket Sale Entries awaiting the final PNR, and bookings whose supplier "
+                          "payment is settled but that aren't ticketed.")
+    refunds_awaiting_airline: int | None = Field(None, description="Supplier Refunds requested or chased, not yet received.")
+
+
 class FilterOption(BaseModel):
     value: str
     label: str
