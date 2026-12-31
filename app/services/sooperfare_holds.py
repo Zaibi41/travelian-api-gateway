@@ -241,6 +241,7 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, quote: live_flights
             travelers=[replace(t, selling_minor=selling_by_kind.get(t.passenger_type), cost_minor=costs_each.get(t.passenger_type))
                        for t in flight_holds._travelers(request, links)],
             itinerary=_itinerary(fresh, quote.base_total_minor, selling_total), source=None,
+            fare_breakdown=quote.fare_breakdown(new_context),
             audit={"provider": sooperfare.NAME, "pnr": pnr, "time_limit": data.get("expiry_at"), "selling_total_minor": selling_total,
                    "currency": currency, "total_source": "booking_list", "fare_info": total_check},
         ))

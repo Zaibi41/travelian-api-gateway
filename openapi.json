@@ -5686,8 +5686,30 @@
       },
       "BookingFare": {
         "properties": {
+          "base_fare": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The airline's base fare for every traveler, when the supplier sent it."
+          },
           "billable_price": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "booked_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "gateway#102: the total when the booking was made. This and the fields below are as recorded then; omitted for older bookings, and each one when not known."
           },
           "cost_unknown": {
             "anyOf": [
@@ -5700,6 +5722,28 @@
             ],
             "description": "True when no real supplier cost exists (none recorded, or an imported booking whose cost was filled in as its total): show cost and profit as n/a. Only with the cost and margin permission.",
             "title": "Cost Unknown"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the pricing rules took off the total."
+          },
+          "fees": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's fees and surcharge (SooperFare). Cost and margin permission only."
           },
           "margin": {
             "anyOf": [
@@ -5727,6 +5771,17 @@
             "description": "Selling price (and cost, with access) per passenger type. Omitted when no travelers were saved.",
             "title": "Per Passenger"
           },
+          "price_difference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "booked_price less searched_price."
+          },
           "profit": {
             "anyOf": [
               {
@@ -5738,6 +5793,28 @@
             ],
             "description": "travelian#70: selling + fees charged - supplier actual charge - payment fees - refunds paid. Cost and margin permission only."
           },
+          "searched_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The total at the search prices (flights for adults only)."
+          },
+          "service_charge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's service charges (SooperFare). Cost and margin permission only."
+          },
           "supplier_cost": {
             "anyOf": [
               {
@@ -5748,6 +5825,28 @@
               }
             ],
             "description": "Omitted without the cost and margin permission, or when unknown."
+          },
+          "taxes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's taxes (SooperFare). Cost and margin permission only."
+          },
+          "taxes_and_fees": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "booked_price less base_fare. Sent with base_fare."
           }
         },
         "required": [
@@ -6820,6 +6919,18 @@
             ],
             "description": "In full words, e.g. '7 kg hand carry + 20 kg checked'.",
             "title": "Baggage Detail"
+          },
+          "cabin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As the supplier gave it (e.g. economy, premium_economy, business). Omitted when it didn't.",
+            "title": "Cabin"
           },
           "departure_local": {
             "anyOf": [
@@ -9450,6 +9561,18 @@
             ],
             "title": "Notes"
           },
+          "old_sale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Old sale: record only, no balance changes (supplier, airline ID, wallet, payables, accounts). Super Admin and Admin only; refused (403) for other roles. Default false; a correction that omits it keeps the stored value.",
+            "title": "Old Sale"
+          },
           "passenger_name": {
             "anyOf": [
               {
@@ -9556,6 +9679,19 @@
               }
             ],
             "title": "Route"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the sale counts on (Pakistan time): in All sales, reports, Customer Dues and the activity feed. Default: the day Issued on / Booked on falls on, else today. Past days are allowed, future days refused. When sent, a Booked on (and an Issued on, for an issued ticket) that isn't sent comes from it. A correction that omits it keeps the stored one.",
+            "title": "Sale Date"
           },
           "sale_minor": {
             "default": 0,
@@ -21611,11 +21747,65 @@
             "title": "Cost Minor",
             "type": "integer"
           },
+          "document_expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Expiry"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only Super Admin and Admin ever read it back in full; others get the last 4 characters. A masked value (with *) is never saved.",
+            "title": "Document Number"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PSPT",
+                  "NATI"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Passport (PSPT) or CNIC (NATI), as in the person form.",
+            "title": "Document Type"
+          },
           "name": {
             "maxLength": 160,
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved person this passenger is.",
+            "title": "Person Id"
           },
           "sale_minor": {
             "maximum": 100000000000.0,
@@ -21709,9 +21899,59 @@
           "cost": {
             "$ref": "#/components/schemas/BookingMoney"
           },
+          "document_expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Expiry"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Full for Super Admin and Admin; others get only the last 4 characters.",
+            "title": "Document Number"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PSPT",
+                  "NATI"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Type"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
           },
           "position": {
             "title": "Position",
@@ -27245,6 +27485,11 @@
             "title": "Number",
             "type": "integer"
           },
+          "old_sale": {
+            "default": false,
+            "title": "Old Sale",
+            "type": "boolean"
+          },
           "passengers": {
             "items": {
               "$ref": "#/components/schemas/SaleDetailPassenger"
@@ -27357,6 +27602,18 @@
           },
           "sale": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Date"
           },
           "servicing": {
             "anyOf": [
@@ -27496,9 +27753,59 @@
             ],
             "description": "Only with the cost and margin permission."
           },
+          "document_expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Expiry"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Full for Super Admin and Admin; others get only the last 4 characters.",
+            "title": "Document Number"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PSPT",
+                  "NATI"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Type"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
           },
           "sale": {
             "$ref": "#/components/schemas/BookingMoney"
@@ -27859,6 +28166,18 @@
             ],
             "title": "Notes"
           },
+          "old_sale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Old sale: record only, no balance changes (supplier, airline ID, wallet, payables, accounts). Super Admin and Admin only; refused (403) for other roles. Default false; a correction that omits it keeps the stored value.",
+            "title": "Old Sale"
+          },
           "passenger_name": {
             "anyOf": [
               {
@@ -27958,6 +28277,19 @@
               }
             ],
             "title": "Route"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the sale counts on (Pakistan time): in All sales, reports, Customer Dues and the activity feed. Default: the day Issued on / Booked on falls on, else today. Past days are allowed, future days refused. When sent, a Booked on (and an Issued on, for an issued ticket) that isn't sent comes from it. A correction that omits it keeps the stored one.",
+            "title": "Sale Date"
           },
           "sale_minor": {
             "default": 0,
@@ -28357,6 +28689,12 @@
             "title": "Number",
             "type": "integer"
           },
+          "old_sale": {
+            "default": false,
+            "description": "Recorded only: it changes no balance.",
+            "title": "Old Sale",
+            "type": "boolean"
+          },
           "passenger_name": {
             "title": "Passenger Name",
             "type": "string"
@@ -28479,6 +28817,19 @@
           },
           "sale": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the sale counts on (Pakistan time).",
+            "title": "Sale Date"
           },
           "state": {
             "enum": [

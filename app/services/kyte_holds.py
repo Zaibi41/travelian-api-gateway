@@ -174,7 +174,7 @@ async def hold(request: HoldRequest, viewer: BackOfficeUser, quote: live_flights
             actor_user_id=flight_holds.actor(viewer), customer=flight_holds._customer(request),
             travelers=[replace(t, selling_minor=confirmed.get(t.passenger_type), cost_minor=costs.get(t.passenger_type))
                        for t in flight_holds._travelers(request, links)],
-            itinerary=[ref.segment for ref in refs if ref.segment], source=None,
+            itinerary=[ref.segment for ref in refs if ref.segment], source=None, fare_breakdown=quote.fare_breakdown(),
             audit={"provider": kyte.NAME, "sandbox": sandbox, "time_limit": answer.get("ticketTimeLimit"), "selling_total_minor": selling_total,
                    "currency": currency, "total_source": "book_flights"},
         ))

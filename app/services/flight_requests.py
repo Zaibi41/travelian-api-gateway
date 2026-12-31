@@ -73,6 +73,7 @@ async def _save(request: HoldRequest, viewer: BackOfficeUser, quote, links, chan
         supplier_total_minor=quote.supplier_total_minor, actor_user_id=viewer.user_id if channel == "staff" else None,
         customer=flight_holds._customer(request), travelers=travelers, itinerary=[ref.segment for ref in quote.refs if ref.segment],
         details={"restricted_airline": restricted, "quoted_at_selling_total_minor": quote.selling_total_minor}, channel=channel,
+        fare_breakdown=quote.fare_breakdown(),
     ))
     # B23: the customer and travelers are saved to (or matched with) Customers & Travelers like every other booking,
     # whether staff or the website made the request. Never blocks the request.

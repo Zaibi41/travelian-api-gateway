@@ -103,6 +103,16 @@ class FarePerPassenger(BaseModel):
 
 class BookingFare(BaseModel):
     billable_price: BookingMoney
+    booked_price: BookingMoney | None = Field(None, description="gateway#102: the total when the booking was made. This and the fields "
+                                                                "below are as recorded then; omitted for older bookings, and each one when not known.")
+    searched_price: BookingMoney | None = Field(None, description="The total at the search prices (flights for adults only).")
+    price_difference: BookingMoney | None = Field(None, description="booked_price less searched_price.")
+    base_fare: BookingMoney | None = Field(None, description="The airline's base fare for every traveler, when the supplier sent it.")
+    taxes_and_fees: BookingMoney | None = Field(None, description="booked_price less base_fare. Sent with base_fare.")
+    discount: BookingMoney | None = Field(None, description="What the pricing rules took off the total.")
+    taxes: BookingMoney | None = Field(None, description="The supplier's taxes (SooperFare). Cost and margin permission only.")
+    fees: BookingMoney | None = Field(None, description="The supplier's fees and surcharge (SooperFare). Cost and margin permission only.")
+    service_charge: BookingMoney | None = Field(None, description="The supplier's service charges (SooperFare). Cost and margin permission only.")
     per_passenger: list[FarePerPassenger] | None = Field(None, description="Selling price (and cost, with access) per passenger type. Omitted when no travelers were saved.")
     supplier_cost: BookingMoney | None = Field(None, description="Omitted without the cost and margin permission, or when unknown.")
     margin: BookingMoney | None = Field(None, description="Omitted without the cost and margin permission, or when unknown.")
@@ -449,6 +459,7 @@ class BookingSegment(BaseModel):
     stops: int | None = None
     stop_cities: list[str] = Field(default_factory=list)
     fare_name: str | None = None
+    cabin: str | None = Field(None, description="As the supplier gave it (e.g. economy, premium_economy, business). Omitted when it didn't.")
     baggage: str | None = Field(None, description="Short, hand carry first: '7 kg', '7+20 kg', or 'Baggage: check with airline'.")
     baggage_detail: str | None = Field(None, description="In full words, e.g. '7 kg hand carry + 20 kg checked'.")
     meal: str | None = None

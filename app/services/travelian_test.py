@@ -188,7 +188,7 @@ async def hold(request, viewer, quote, warnings) -> HoldView:
         actor_user_id=flight_holds.actor(viewer), customer=flight_holds._customer(request),
         travelers=[replace(t, selling_minor=selling_each.get(t.passenger_type), cost_minor=cost_each.get(t.passenger_type))
                    for t in flight_holds._travelers(request)],
-        itinerary=[ref.segment for ref in quote.refs if ref.segment], reference_prefix="TRV-TEST-",
+        itinerary=[ref.segment for ref in quote.refs if ref.segment], reference_prefix="TRV-TEST-", fare_breakdown=quote.fare_breakdown(),
         audit={"provider": TEST_PROVIDER, "pnr": pnr, "selling_total_minor": quote.selling_total_minor, "currency": quote.currency}))
     view = HoldView(booking_id=reference, pnr=pnr, time_limit=expires,
                     selling_total=_money(quote.selling_total_minor), warnings=warnings, saved_people=[])

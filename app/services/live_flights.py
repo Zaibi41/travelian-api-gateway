@@ -436,6 +436,16 @@ def _layovers(segments) -> dict:
             "segments": [view.model_dump(exclude_none=True, exclude={"layover_minutes"}) for view in views]}
 
 
+def _cabin(segments, fare_cabin: str | None = None) -> dict:
+    """{"cabin_class": the supplier's cabin} for a stored itinerary entry (gateway#104), from the fare or else from each of
+    its flights (different ones joined: "economy / business"); nothing when the supplier didn't give it for all of them.
+    Not the "cabin" key: the customer documents read that one."""
+    if fare_cabin:
+        return {"cabin_class": fare_cabin}
+    cabins = [str(row.get("cabin") or "").strip() for row in segments or []]
+    return {"cabin_class": " / ".join(dict.fromkeys(cabins))} if cabins and all(cabins) else {}
+
+
 def segment(direction: str, leg: normalize.Leg, flight: normalize.Flight, fare: normalize.Fare) -> dict:
     """One flight of a booking's itinerary, as the supplier described it. No passenger data."""
     return {
@@ -560,6 +570,7 @@ def _sf_segment(direction: str, flight: sf_normalize.Flight, fare: sf_normalize.
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_cabin(flight.segments),
         **_layovers(flight.segments),
     }
 
@@ -835,6 +846,7 @@ def _ky_segment(flight: ky_normalize.Flight, fare: ky_normalize.Fare) -> dict:
         "duration_minutes": flight.duration_minutes, "stops": flight.stops, "stop_cities": list(flight.stop_cities),
         "fare_name": fare.name, "baggage": fare.baggage.short(), "baggage_parts": baggage.to_dict(fare.baggage), "meal": None,
         "operating_codes": sorted({s["operating"] for s in flight.segments if s.get("operating")}),
+        **_cabin(flight.segments, fare.cabin),
         **_layovers(flight.segments),
     }
 
@@ -1241,6 +1253,18 @@ class Quote:
     supplier_context: dict | None = None
     #: The airline's base fare for all travelers, when the supplier sent it (travelian#422: kept on the booking for the print).
     base_total_minor: int | None = None
+    #: What the pricing rules took off the selling total (a negative rule), when they did.
+    discount_minor: int | None = None
+
+    def fare_breakdown(self, context: dict | None = None) -> dict[str, int]:
+        """What the booking keeps (bookings.fare_breakdown, gateway#102): only what the pricing and the supplier gave.
+        searched_minor is the selling total at the search prices (unknown with children or infants). The supplier_* parts
+        are the supplier's own, for all travelers, from `context` (the price check at the hold) or this quote's."""
+        parts = (context if context is not None else self.supplier_context or {}).get("parts") or {}
+        values = {"booked_minor": self.selling_total_minor, "searched_minor": self.old_total_minor,
+                  "base_fare_minor": self.base_total_minor, "discount_minor": self.discount_minor,
+                  **{f"supplier_{name}_minor": amount for name, amount in parts.items()}}
+        return {key: value for key, value in values.items() if value is not None}
 
 
 def get_quote(quote_id: str, user_id: str) -> Quote | None:
@@ -1327,7 +1351,8 @@ async def sf_price_selection(request: FlightSearchRequest, wanted: list[FareRef]
                    "passengers": [{"ref_id": p.ref_id, "type": p.kind, "required_fields": list(p.required_fields)} for p in quote.passengers],
                    "passport_required": quote.passport_required, "platform_fee_minor": quote.platform_fee_minor,
                    # The base fare per passenger of each type, for a pricing rule on the base fare (none sent: the total).
-                   "base_each": sooperfare_base_each(quote, [(kind, number) for kind, number, _ in priced])}
+                   "base_each": sooperfare_base_each(quote, [(kind, number) for kind, number, _ in priced]),
+                   "parts": quote.parts}
         return fresh, quote.currency, priced, context
     raise RepriceError(409, "This fare is no longer available. Search again and choose another fare.", code="fare_gone")
 
@@ -1622,6 +1647,12 @@ async def reprice(search_id: str, fare_ids: list[str], viewer: BackOfficeUser, c
         expires_at=_now() + QUOTE_TTL_SECONDS, price_changed=price_changed, old_total_minor=old_total,
         provider=provider, supplier_context=context,
     )
+    if provider != TEST_PROVIDER and sum(number * rule_minor(adjust, cost, base_each.get(kind)) for kind, number, cost, _ in passengers) < 0:
+        # As on the search results (_set_saving): the total without the global rule, less the total with it.
+        without = pricing_rules.Adjust(agency=adjust.agency)
+        saving = sum(number * (sell(cost, without, base_each.get(kind)) + (fee_share(fee, number) if kind == "ADT" else 0) - selling)
+                     for kind, number, cost, selling in passengers)
+        quote.discount_minor = saving if saving > 0 else None
     split = base_split([(kind, number, selling) for kind, number, _, selling in passengers], base_each, currency)
     quote.base_total_minor = split[0].amount_minor if split else None
     _store_quote(quote)
