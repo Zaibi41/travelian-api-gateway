@@ -25,6 +25,14 @@ class SavedDocument(BaseModel):
     document_validity: Literal["valid", "expiring", "expired"] | None = None
 
 
+class SavedPersonFlag(BaseModel):
+    """A restricted flag. A person without one is normal."""
+
+    reason: str
+    flagged_at: datetime
+    flagged_by_user_id: str
+
+
 class SavedPersonSummary(BaseModel):
     id: str
     title: Title | None = None
@@ -40,6 +48,10 @@ class SavedPersonSummary(BaseModel):
     email: str | None = None
     documents: list[SavedDocument] = []
     last_booking_at: datetime | None = None
+    bookings_count: int = Field(0, description="Bookings this person is on, as customer or traveler.")
+    flag: SavedPersonFlag | None = Field(None, description="The restricted flag; omitted for a normal person. Back office only.")
+    latest_note: str | None = Field(None, description="Back office only.")
+    notes_count: int | None = Field(None, description="Back office only; omitted until flags and notes are available.")
     match: Literal["document", "contact", "name"] | None = Field(None, description="Search only: what matched.")
 
 
@@ -202,3 +214,40 @@ class SaveOutcomeView(BaseModel):
     possible_duplicate: SavedPersonSummary | None = Field(None, description="needs_choice: the saved person this may be.")
     reason: str | None = None
     code: str | None = None
+
+
+class SavedPeopleCounts(BaseModel):
+    """Summary cards over the caller's own saved people (merged records excluded)."""
+
+    total: int
+    new: int = Field(description="Saved in the period; with period=all, the same as total.")
+    possible_duplicates: int = Field(description="Profiles with the same name as another and the same date of birth (or, where one "
+                                                 "date of birth is missing, the same email or phone), not kept separate by staff.")
+    documents_expiring: int = Field(description="People with an ID card or passport expiring within 6 months (not yet expired).")
+    missing_details: int = Field(description="People missing a name, date of birth or nationality.")
+    flagged: int | None = Field(None, description="Restricted people. Back office only; omitted until flags are available.")
+
+
+class FlagInput(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def trimmed(cls, data):
+        return {k: v.strip() if isinstance(v, str) else v for k, v in data.items()} if isinstance(data, dict) else data
+
+
+class NoteInput(BaseModel):
+    note: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def trimmed(cls, data):
+        return {k: v.strip() if isinstance(v, str) else v for k, v in data.items()} if isinstance(data, dict) else data
+
+
+class SavedPersonNote(BaseModel):
+    id: str
+    note: str
+    created_by_user_id: str
+    created_at: datetime

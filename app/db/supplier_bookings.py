@@ -9,6 +9,7 @@ Sandbox phase: date of birth and document number are stored as plain text and ma
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import string
 from contextvars import ContextVar
@@ -18,8 +19,11 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
 
 from app.db import agencies
+
+logger = logging.getLogger(__name__)
 
 _REF_ALPHABET = string.ascii_uppercase + string.digits
 
@@ -35,6 +39,19 @@ def _event(connection, booking_id: str, actor: str | None, action: str, details:
              " VALUES (:id, :b, :a, :action, CAST(:d AS jsonb), clock_timestamp())"),
         {"id": str(uuid4()), "b": booking_id, "a": actor, "action": action, "d": json.dumps(details)},
     )
+
+
+def save_breakdown(connection, booking_id: str, breakdown: dict[str, int] | None) -> None:
+    """The price as booked (bookings.fare_breakdown, gateway#102). Its own step: before migration 0088 is applied the
+    booking is still saved, without it."""
+    if not breakdown:
+        return
+    try:
+        with connection.begin_nested():
+            connection.execute(text("UPDATE bookings SET fare_breakdown = CAST(:f AS jsonb) WHERE id = :b"),
+                               {"f": json.dumps(breakdown), "b": booking_id})
+    except ProgrammingError:
+        logger.warning("Fare breakdown not saved: migration 0088 is not applied")
 
 
 @dataclass(frozen=True)
@@ -99,7 +116,8 @@ def _save_people(connection, booking_id: str, customer: CustomerRecord, traveler
 
 def save_request(*, provider: str, currency: str, selling_total_minor: int, supplier_total_minor: int | None,
                  actor_user_id: str | None, customer: CustomerRecord, travelers: list[TravelerRecord], itinerary: list[dict[str, Any]],
-                 details: dict[str, Any], channel: str = "staff", product: str = "flight") -> str:
+                 details: dict[str, Any], channel: str = "staff", product: str = "flight",
+                 fare_breakdown: dict[str, int] | None = None) -> str:
     """A booking request (no supplier hold, no PNR): status 'requested'. Staff confirm the fare and payment with the
     customer and book it themselves (restricted airlines, D32). Returns the reference."""
     with agencies.application_engine().begin() as connection:
@@ -113,6 +131,7 @@ def save_request(*, provider: str, currency: str, selling_total_minor: int, supp
              "total": selling_total_minor, "cost": supplier_total_minor, "response": json.dumps({"request": details}),
              "itinerary": json.dumps(itinerary) if itinerary else None, "channel": channel},
         )
+        save_breakdown(connection, booking_id, fare_breakdown)
         _save_people(connection, booking_id, customer, travelers, selling_total_minor, supplier_total_minor)
         _event(connection, booking_id, actor_user_id, "booking_requested", {**details, "travelers": len(travelers), "channel": channel})
     return reference
@@ -200,7 +219,7 @@ def save_hold(*, provider: str, pnr: str | None, supplier_ref: str, hold_expires
               actor_user_id: str, audit: dict[str, Any],
               customer: CustomerRecord | None = None, travelers: list[TravelerRecord] | None = None,
               itinerary: list[dict[str, Any]] | None = None, product: str = "flight", source: str | None = None,
-              reference_prefix: str = "TRV-", is_test: bool = False) -> str:
+              reference_prefix: str = "TRV-", is_test: bool = False, fare_breakdown: dict[str, int] | None = None) -> str:
     """Insert a held, unpaid, not-issued booking (Southair and SooperFare flights; Group Ticketing: product
     'group', no import source), its customer and travelers, and the audit entry, in one
     transaction. Returns the reference."""
@@ -218,6 +237,7 @@ def save_hold(*, provider: str, pnr: str | None, supplier_ref: str, hold_expires
              "supplier_ref": supplier_ref, "is_test": is_test, "response": json.dumps(supplier_response),
              "itinerary": json.dumps(itinerary) if itinerary else None},
         )
+        save_breakdown(connection, booking_id, fare_breakdown)
         if customer is not None:
             _save_people(connection, booking_id, customer, travelers or [], selling_total_minor, supplier_total_minor)
         _event(connection, booking_id, actor_user_id, "hold_created",

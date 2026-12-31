@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from app.core.test_provider import is_test_reference
 from app.db import agencies, booking_payments, test_ledger
@@ -18,7 +18,8 @@ AUDIT_DETAIL_KEYS = ("label", "pnr", "time_limit", "fare_info", "pax_count", "tr
                      "amount_minor", "currency", "method", "received_into", "payer_reference", "payment_status",
                      "note", "previous_status", "reason_code", "supplier_answer", "supplier_error", "pnr_status", "tickets", "outcome",
                      "total_source", "pnr_info_error", "fare_info_error", "previous_amount_minor",
-                     "terms_version", "terms_text", "acknowledged_by", "final_pnr", "previous_final_pnr")
+                     "terms_version", "terms_text", "acknowledged_by", "final_pnr", "previous_final_pnr",
+                     "owner", "previous_owner")
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,19 @@ def _booking_id(connection, reference: str) -> str | None:
     return connection.scalar(text("SELECT id FROM bookings WHERE reference = :r"), {"r": reference})
 
 
+def _with_owner_names(connection, events) -> list:
+    """gateway#88: "booking_assigned" stores user ids; the audit trail shows the names, never the ids."""
+    ids = {v for e in events if e["action"] == "booking_assigned" for v in (e["details"] or {}).values()}
+    if not ids:
+        return events
+    names = dict(connection.execute(
+        text("SELECT id, coalesce(nullif(display_name, ''), email) FROM users WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),
+        {"ids": sorted(ids)}).all())
+    keys = {"owner_user_id": "owner", "previous_owner_user_id": "previous_owner"}
+    return [{**e, "details": {keys[k]: names[v] for k, v in (e["details"] or {}).items() if k in keys and names.get(v)}}
+            if e["action"] == "booking_assigned" else e for e in events]
+
+
 def read(reference: str) -> People | None:
     with agencies.application_engine().begin() as connection:
         booking_id = _booking_id(connection, reference)
@@ -95,6 +109,7 @@ def read(reference: str) -> People | None:
                  " WHERE e.booking_id = :b ORDER BY e.created_at, e.id"),
             {"b": booking_id},
         ).mappings().all()
+        events = _with_owner_names(connection, events)
     return People(
         customer=Customer(**row) if row else None,
         travelers=[Traveler(**t) for t in travelers],

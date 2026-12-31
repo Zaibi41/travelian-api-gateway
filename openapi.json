@@ -3843,6 +3843,22 @@
         "title": "ApplyCreditRequest",
         "type": "object"
       },
+      "AssignBooking": {
+        "properties": {
+          "user_id": {
+            "description": "An active back-office user, from GET /admin/bookings/assignees.",
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "AssignBooking",
+        "type": "object"
+      },
       "AttentionItem": {
         "properties": {
           "booking_id": {
@@ -3860,6 +3876,17 @@
               }
             ],
             "title": "Due At"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingOwnerView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88). Omitted when unassigned."
           },
           "reference": {
             "description": "PNR when present, otherwise the booking ID.",
@@ -5028,6 +5055,64 @@
         "title": "BoardQuotation",
         "type": "object"
       },
+      "BookingAssigned": {
+        "properties": {
+          "owner": {
+            "$ref": "#/components/schemas/BookingOwnerView"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "title": "BookingAssigned",
+        "type": "object"
+      },
+      "BookingAssignee": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "title": "BookingAssignee",
+        "type": "object"
+      },
+      "BookingAssignees": {
+        "properties": {
+          "users": {
+            "description": "By name.",
+            "items": {
+              "$ref": "#/components/schemas/BookingAssignee"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "users"
+        ],
+        "title": "BookingAssignees",
+        "type": "object"
+      },
       "BookingAuditEntry": {
         "properties": {
           "action": {
@@ -5366,6 +5451,17 @@
             "description": "Group bookings Travelian cannot cancel at the supplier: what to do. Never names the supplier.",
             "title": "Manual Release Notice"
           },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingOwnerView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88). Omitted when unassigned."
+          },
           "passengers": {
             "anyOf": [
               {
@@ -5516,6 +5612,22 @@
             "title": "Source",
             "type": "string"
           },
+          "source_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Own airline ID or supplier. Only with the supplier names permission. Omitted when not known.",
+            "title": "Source Type"
+          },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
           },
@@ -5540,6 +5652,25 @@
               }
             ],
             "description": "Omitted without the cost and margin permission."
+          },
+          "supplier_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pnr_created",
+                  "pnr_active",
+                  "time_limit_near",
+                  "supplier_cancelled",
+                  "schedule_changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the airline or supplier says (flights and group). Back office only. Omitted when nothing is known.",
+            "title": "Supplier Status"
           },
           "test": {
             "anyOf": [
@@ -5686,8 +5817,30 @@
       },
       "BookingFare": {
         "properties": {
+          "base_fare": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The airline's base fare for every traveler, when the supplier sent it."
+          },
           "billable_price": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "booked_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "gateway#102: the total when the booking was made. This and the fields below are as recorded then; omitted for older bookings, and each one when not known."
           },
           "cost_unknown": {
             "anyOf": [
@@ -5700,6 +5853,28 @@
             ],
             "description": "True when no real supplier cost exists (none recorded, or an imported booking whose cost was filled in as its total): show cost and profit as n/a. Only with the cost and margin permission.",
             "title": "Cost Unknown"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the pricing rules took off the total."
+          },
+          "fees": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's fees and surcharge (SooperFare). Cost and margin permission only."
           },
           "margin": {
             "anyOf": [
@@ -5727,6 +5902,17 @@
             "description": "Selling price (and cost, with access) per passenger type. Omitted when no travelers were saved.",
             "title": "Per Passenger"
           },
+          "price_difference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "booked_price less searched_price."
+          },
           "profit": {
             "anyOf": [
               {
@@ -5738,6 +5924,28 @@
             ],
             "description": "travelian#70: selling + fees charged - supplier actual charge - payment fees - refunds paid. Cost and margin permission only."
           },
+          "searched_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The total at the search prices (flights for adults only)."
+          },
+          "service_charge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's service charges (SooperFare). Cost and margin permission only."
+          },
           "supplier_cost": {
             "anyOf": [
               {
@@ -5748,6 +5956,28 @@
               }
             ],
             "description": "Omitted without the cost and margin permission, or when unknown."
+          },
+          "taxes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's taxes (SooperFare). Cost and margin permission only."
+          },
+          "taxes_and_fees": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "booked_price less base_fare. Sent with base_fare."
           }
         },
         "required": [
@@ -5990,6 +6220,18 @@
             "description": "Flights and Group Ticketing tabs: open holds not yet expired.",
             "title": "Hold Deadlines"
           },
+          "issued_today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bookings and Ticket Sale Entries with a ticket issued today, Pakistan time (gateway#94). Omitted on the agency list.",
+            "title": "Issued Today"
+          },
           "on_hold": {
             "title": "On Hold",
             "type": "integer"
@@ -6029,6 +6271,18 @@
             ],
             "description": "Test bookings in the current filters: listed, but in no count. Omitted when there are none.",
             "title": "Test Bookings"
+          },
+          "unassigned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88): bookings with no owner. Ticket Sale Entries have no owner and aren't counted.",
+            "title": "Unassigned"
           },
           "unknown_issuance": {
             "anyOf": [
@@ -6097,6 +6351,21 @@
             ],
             "description": "Users who made a booking in this tab. Back office only.",
             "title": "Created By"
+          },
+          "issuers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FilterOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who issued tickets in this tab, for the issued_by filter (gateway#94). Ticket Sale Entries record no issuer. Omitted on the agency list.",
+            "title": "Issuers"
           },
           "providers": {
             "anyOf": [
@@ -6305,6 +6574,17 @@
             "description": "Flight number(s) in travel order, e.g. 'PA401 / PA402'.",
             "title": "Flight Number"
           },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingOwnerView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88). Omitted when unassigned."
+          },
           "pnr": {
             "anyOf": [
               {
@@ -6367,8 +6647,43 @@
             "description": "Group only: seats taken (travelers other than infants). Omitted when no traveler is recorded.",
             "title": "Seats"
           },
+          "source_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Own airline ID or supplier. Back office with the supplier names permission only. Omitted when not known.",
+            "title": "Source Type"
+          },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
+          },
+          "supplier_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pnr_created",
+                  "pnr_active",
+                  "time_limit_near",
+                  "supplier_cancelled",
+                  "schedule_changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the airline or supplier says (flights and group). Back office only. Omitted when nothing is known.",
+            "title": "Supplier Status"
           },
           "test": {
             "anyOf": [
@@ -6381,6 +6696,21 @@
             ],
             "description": "A booking of the Travelian Test provider (travelian#380): show it as TEST. It is in no total, ledger or report.",
             "title": "Test"
+          },
+          "ticket_numbers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ticket numbers in traveler order (gateway#94). Omitted when there are none, and on the agency list.",
+            "title": "Ticket Numbers"
           },
           "travel_date": {
             "anyOf": [
@@ -6524,6 +6854,31 @@
           "notes"
         ],
         "title": "BookingNotes",
+        "type": "object"
+      },
+      "BookingOwnerView": {
+        "description": "gateway#88: the back-office user working on a booking. Never sent to agencies or customers.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "BookingOwnerView",
         "type": "object"
       },
       "BookingPayment": {
@@ -7013,6 +7368,18 @@
             ],
             "description": "In full words, e.g. '7 kg hand carry + 20 kg checked'.",
             "title": "Baggage Detail"
+          },
+          "cabin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As the supplier gave it (e.g. economy, premium_economy, business). Omitted when it didn't.",
+            "title": "Cabin"
           },
           "departure_local": {
             "anyOf": [
@@ -12684,6 +13051,21 @@
           "payments_by_method"
         ],
         "title": "FinanceReport",
+        "type": "object"
+      },
+      "FlagInput": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "FlagInput",
         "type": "object"
       },
       "FlightCalendar": {
@@ -20257,6 +20639,21 @@
           "expiring_window_hours"
         ],
         "title": "NeedsAction",
+        "type": "object"
+      },
+      "NoteInput": {
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "NoteInput",
         "type": "object"
       },
       "NotificationList": {
@@ -29420,6 +29817,56 @@
         "title": "SavedDocument",
         "type": "object"
       },
+      "SavedPeopleCounts": {
+        "description": "Summary cards over the caller's own saved people (merged records excluded).",
+        "properties": {
+          "documents_expiring": {
+            "description": "People with an ID card or passport expiring within 6 months (not yet expired).",
+            "title": "Documents Expiring",
+            "type": "integer"
+          },
+          "flagged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Restricted people. Back office only; omitted until flags are available.",
+            "title": "Flagged"
+          },
+          "missing_details": {
+            "description": "People missing a name, date of birth or nationality.",
+            "title": "Missing Details",
+            "type": "integer"
+          },
+          "new": {
+            "description": "Saved in the period; with period=all, the same as total.",
+            "title": "New",
+            "type": "integer"
+          },
+          "possible_duplicates": {
+            "description": "Profiles with the same name as another and the same date of birth (or, where one date of birth is missing, the same email or phone), not kept separate by staff.",
+            "title": "Possible Duplicates",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "new",
+          "possible_duplicates",
+          "documents_expiring",
+          "missing_details"
+        ],
+        "title": "SavedPeopleCounts",
+        "type": "object"
+      },
       "SavedPersonBooking": {
         "description": "One booking of a saved person's history. Cost and profit only with the cost and margin permission.",
         "properties": {
@@ -29813,6 +30260,12 @@
             "title": "Bookings",
             "type": "array"
           },
+          "bookings_count": {
+            "default": 0,
+            "description": "Bookings this person is on, as customer or traveler.",
+            "title": "Bookings Count",
+            "type": "integer"
+          },
           "can_manage": {
             "default": false,
             "description": "May create, edit and change documents (manage_people).",
@@ -29871,6 +30324,17 @@
             "title": "First Name",
             "type": "string"
           },
+          "flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedPersonFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The restricted flag; omitted for a normal person. Back office only."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -29890,6 +30354,18 @@
           "last_name": {
             "title": "Last Name",
             "type": "string"
+          },
+          "latest_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only.",
+            "title": "Latest Note"
           },
           "match": {
             "anyOf": [
@@ -29940,6 +30416,18 @@
               }
             ],
             "title": "Nationality"
+          },
+          "notes_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only; omitted until flags and notes are available.",
+            "title": "Notes Count"
           },
           "other_names": {
             "anyOf": [
@@ -30034,6 +30522,60 @@
         "title": "SavedPersonEvent",
         "type": "object"
       },
+      "SavedPersonFlag": {
+        "description": "A restricted flag. A person without one is normal.",
+        "properties": {
+          "flagged_at": {
+            "format": "date-time",
+            "title": "Flagged At",
+            "type": "string"
+          },
+          "flagged_by_user_id": {
+            "title": "Flagged By User Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "flagged_at",
+          "flagged_by_user_id"
+        ],
+        "title": "SavedPersonFlag",
+        "type": "object"
+      },
+      "SavedPersonNote": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "title": "Created By User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "note",
+          "created_by_user_id",
+          "created_at"
+        ],
+        "title": "SavedPersonNote",
+        "type": "object"
+      },
       "SavedPersonSearch": {
         "properties": {
           "can_manage": {
@@ -30064,6 +30606,12 @@
       },
       "SavedPersonSummary": {
         "properties": {
+          "bookings_count": {
+            "default": 0,
+            "description": "Bookings this person is on, as customer or traveler.",
+            "title": "Bookings Count",
+            "type": "integer"
+          },
           "date_of_birth": {
             "anyOf": [
               {
@@ -30110,6 +30658,17 @@
             "title": "First Name",
             "type": "string"
           },
+          "flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedPersonFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The restricted flag; omitted for a normal person. Back office only."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -30129,6 +30688,18 @@
           "last_name": {
             "title": "Last Name",
             "type": "string"
+          },
+          "latest_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only.",
+            "title": "Latest Note"
           },
           "match": {
             "anyOf": [
@@ -30168,6 +30739,18 @@
               }
             ],
             "title": "Nationality"
+          },
+          "notes_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only; omitted until flags and notes are available.",
+            "title": "Notes Count"
           },
           "other_names": {
             "anyOf": [
@@ -35770,6 +36353,31 @@
             "title": "Position",
             "type": "integer"
           },
+          "ticket_issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the ticket was issued (gateway#94). Back office only.",
+            "title": "Ticket Issued At"
+          },
+          "ticket_issued_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who issued it: name, or email when they have no name. Back office only.",
+            "title": "Ticket Issued By"
+          },
           "ticket_number": {
             "anyOf": [
               {
@@ -39138,7 +39746,7 @@
             }
           },
           {
-            "description": "Booking ID or PNR.",
+            "description": "Booking ID, PNR, ticket number, passenger name or phone.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -39152,7 +39760,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Booking ID or PNR.",
+              "description": "Booking ID, PNR, ticket number, passenger name or phone.",
               "title": "Q"
             }
           },
@@ -39283,7 +39891,9 @@
                     "hold_deadlines",
                     "payment_pending",
                     "paid_not_issued",
-                    "unknown_issuance"
+                    "unknown_issuance",
+                    "unassigned",
+                    "issued_today"
                   ],
                   "type": "string"
                 },
@@ -39293,6 +39903,25 @@
               ],
               "description": "List only the rows this card counts.",
               "title": "Card"
+            }
+          },
+          {
+            "description": "A user id from filter_options.issuers.",
+            "in": "query",
+            "name": "issued_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A user id from filter_options.issuers.",
+              "title": "Issued By"
             }
           },
           {
@@ -39421,6 +40050,53 @@
             }
           },
           {
+            "description": "What the airline or supplier says.",
+            "in": "query",
+            "name": "supplier_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pnr_created",
+                    "pnr_active",
+                    "time_limit_near",
+                    "supplier_cancelled",
+                    "schedule_changed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the airline or supplier says.",
+              "title": "Supplier Status"
+            }
+          },
+          {
+            "description": "Requires the supplier names permission.",
+            "in": "query",
+            "name": "source_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "own_airline_id",
+                    "supplier"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Requires the supplier names permission.",
+              "title": "Source Type"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -39483,6 +40159,39 @@
         ]
       }
     },
+    "/v1/admin/bookings/assignees": {
+      "get": {
+        "description": "gateway#88: who a booking can be assigned to: active back-office users. Back office only.",
+        "operationId": "booking_assignees_v1_admin_bookings_assignees_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingAssignees"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Booking Assignees",
+        "tags": [
+          "admin bookings"
+        ]
+      }
+    },
     "/v1/admin/bookings/{booking_id}": {
       "get": {
         "operationId": "booking_detail_v1_admin_bookings__booking_id__get",
@@ -39535,6 +40244,67 @@
           }
         ],
         "summary": "Booking Detail",
+        "tags": [
+          "admin bookings"
+        ]
+      }
+    },
+    "/v1/admin/bookings/{booking_id}/assign": {
+      "post": {
+        "description": "gateway#88: set the booking's owner. Back office only; logged on the booking (who, to whom, previous owner).",
+        "operationId": "assign_booking_v1_admin_bookings__booking_id__assign_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingAssigned"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "404": {
+            "description": "No such booking."
+          },
+          "422": {
+            "description": "Not an active back-office user."
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assign Booking",
         "tags": [
           "admin bookings"
         ]
@@ -41260,7 +42030,7 @@
     },
     "/v1/admin/customers": {
       "get": {
-        "description": "With q: exact full document number first, then phone or email, then name prefix. Without q:\nthe most recent people (latest booking first, then the most recently saved).",
+        "description": "With q: exact full document number first, then phone or email, then name prefix. Without q:\nthe most recent people (latest booking first, then the most recently saved). Filters narrow either list.",
         "operationId": "search_people_v1_admin_customers_get",
         "parameters": [
           {
@@ -41294,6 +42064,143 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Last booking made in this period.",
+            "in": "query",
+            "name": "last_booking",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "Last booking made in this period.",
+              "enum": [
+                "all",
+                "today",
+                "yesterday",
+                "last-week",
+                "last-two-weeks",
+                "this-month",
+                "last-month",
+                "last-three-months",
+                "last-six-months",
+                "this-year",
+                "last-year"
+              ],
+              "title": "Last Booking",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_validity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "valid",
+                    "expiring",
+                    "expired"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Validity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "normal",
+                    "restricted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "nationality",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Nationality"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_expiry_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Expiry From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_expiry_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Expiry To"
+            }
+          },
+          {
+            "description": "Travelers on this customer's bookings.",
+            "in": "query",
+            "name": "customer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Travelers on this customer's bookings.",
+              "title": "Customer Id"
+            }
           }
         ],
         "responses": {
@@ -41315,6 +42222,9 @@
           },
           "422": {
             "description": "Search needs at least 3 characters."
+          },
+          "503": {
+            "description": "The flag filter before flags are available."
           }
         },
         "security": [
@@ -41376,6 +42286,76 @@
           }
         ],
         "summary": "Create Person",
+        "tags": [
+          "saved people"
+        ]
+      }
+    },
+    "/v1/admin/customers/counts": {
+      "get": {
+        "description": "The Customers and Travelers summary cards, over the caller's own saved people.",
+        "operationId": "people_counts_v1_admin_customers_counts_get",
+        "parameters": [
+          {
+            "description": "The period for new people.",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "The period for new people.",
+              "enum": [
+                "all",
+                "today",
+                "yesterday",
+                "last-week",
+                "last-two-weeks",
+                "this-month",
+                "last-month",
+                "last-three-months",
+                "last-six-months",
+                "this-year",
+                "last-year"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPeopleCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "People Counts",
         "tags": [
           "saved people"
         ]
@@ -41818,6 +42798,126 @@
         ]
       }
     },
+    "/v1/admin/customers/{person_id}/flag": {
+      "delete": {
+        "description": "Return a person to normal. The cleared flag is kept in the database. Logged.",
+        "operationId": "unflag_person_v1_admin_customers__person_id__flag_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPersonDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unflag Person",
+        "tags": [
+          "saved people"
+        ]
+      },
+      "put": {
+        "description": "Flag a person as restricted, with a reason. Flagging again replaces the reason. Logged.",
+        "operationId": "flag_person_v1_admin_customers__person_id__flag_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPersonDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Flag Person",
+        "tags": [
+          "saved people"
+        ]
+      }
+    },
     "/v1/admin/customers/{person_id}/merge": {
       "post": {
         "description": "Merge this person into another: documents and booking links move; this record is marked merged. Logged.",
@@ -41879,6 +42979,133 @@
           }
         ],
         "summary": "Merge Person",
+        "tags": [
+          "saved people"
+        ]
+      }
+    },
+    "/v1/admin/customers/{person_id}/notes": {
+      "get": {
+        "description": "Notes on a saved person, newest first. Back office only.",
+        "operationId": "person_notes_v1_admin_customers__person_id__notes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SavedPersonNote"
+                  },
+                  "title": "Response Person Notes V1 Admin Customers  Person Id  Notes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Person Notes",
+        "tags": [
+          "saved people"
+        ]
+      },
+      "post": {
+        "operationId": "add_person_note_v1_admin_customers__person_id__notes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SavedPersonNote"
+                  },
+                  "title": "Response Add Person Note V1 Admin Customers  Person Id  Notes Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Person Note",
         "tags": [
           "saved people"
         ]

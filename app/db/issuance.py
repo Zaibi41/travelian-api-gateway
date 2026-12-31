@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import text
 
 from app.core.test_provider import TEST_PROVIDER
-from app.db import agencies, finance, online_attempts, test_ledger
+from app.db import agencies, finance, online_attempts, test_ledger, ticket_records
 from app.db.supplier_bookings import _event
 
 #: Statuses from which an approver may start issuing.
@@ -240,6 +240,7 @@ def mark_issued(target: Target, actor: str, tickets: dict[int, str], action: str
         for position, number in tickets.items():
             connection.execute(text("UPDATE booking_travelers SET ticket_number = :t WHERE booking_id = :b AND position = :p"),
                                {"t": number, "b": target.id, "p": position})
+        ticket_records.stamp_issued(connection, target.id, actor, action)
         _event(connection, target.id, actor, action, {**details, "tickets": len(tickets)})
         if not target.sandbox:  # a test ticket costs nothing
             finance.record_issue_charges(connection, target.id, actor)  # travelian#91: the actual supplier charge per ticket

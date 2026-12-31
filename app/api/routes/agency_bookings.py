@@ -38,6 +38,10 @@ AGENCY_DETAIL_FIELDS = (
     "sections_not_available", "final_pnr", "group_ticketing_status", "itinerary_available",
     "manual_release_notice",
 )
+#: gateway#102: the price as recorded at booking time is on the back office's Fare tab only (the discount added to the price
+#: can give the cost behind it).
+STAFF_ONLY_FARE_FIELDS = ("booked_price", "searched_price", "price_difference", "base_fare", "taxes_and_fees", "discount",
+                          "taxes", "fees", "service_charge")
 AgencyBookingDetail = create_model(
     "AgencyBookingDetail", **{name: (BookingDetail.model_fields[name].annotation, BookingDetail.model_fields[name]) for name in AGENCY_DETAIL_FIELDS},
 )
@@ -102,6 +106,7 @@ async def agency_booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(
         from app.services import group_holds
 
         detail.manual_release_notice = await group_holds.manual_release_notice_for(booking.booking_id, viewer)
+    detail.fare = detail.fare.model_copy(update=dict.fromkeys(STAFF_ONLY_FARE_FIELDS))
     return AgencyBookingDetail(**{name: getattr(detail, name) for name in AGENCY_DETAIL_FIELDS})
 
 

@@ -462,6 +462,9 @@ def test_after_payment_awaiting_final_pnr_then_final_pnr_received_then_ticketed(
 
     partly = run(group_holds.record_tickets(view.booking_id, ADMIN, "K9QX2L", {0: "2142345678901"}))
     assert partly.ticketing_status == "final_pnr_received"                              # one of two tickets
+    from app.db import ticket_records
+    first, = ticket_records.read(view.booking_id)[view.booking_id]  # gateway#94: each number has its issue time and issuer
+    assert first.issued_at and first.issued_by_user_id == ADMIN.user_id
     done = run(group_holds.record_tickets(view.booking_id, ADMIN, "K9QX2L", {0: "2142345678901", 1: "2142345678902"}))
     assert done.ticketing_status == "ticketed" and done.status == "issued" and done.itinerary_available
     assert [t.ticket_number for t in done.travelers] == ["2142345678901", "2142345678902"]
@@ -492,6 +495,10 @@ def test_recording_tickets_needs_the_permission_and_refuses_bad_or_repeated_numb
     with pytest.raises(GroupHoldError) as error:
         run(group_holds.record_tickets(view.booking_id, ADMIN, "K9QX2L", {1: "2142345678901"}))    # already on traveler 0
     assert error.value.code == "duplicate_ticket"
+    from app.db import ticket_records
+    first, = ticket_records.read(view.booking_id)[view.booking_id]
+    run(group_holds.record_tickets(view.booking_id, ADMIN, "K9QX2L", {0: "2142345678900"}))  # a correction keeps them
+    assert ticket_records.read(view.booking_id)[view.booking_id][0].issued_at == first.issued_at
     from pydantic import ValidationError
     from app.schemas.group_holds import GroupTicketsRequest
     for body in ({"final_pnr": "K9"}, {"final_pnr": "K9QX2L", "tickets": [{"position": 0, "ticket_number": "x"}]},

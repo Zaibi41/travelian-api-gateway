@@ -24,7 +24,7 @@ from app.api.routes.admin_dashboard import Viewer, _now, _read_bookings
 from app.core.config import settings
 from app.core.test_provider import is_test_reference
 from app.core.field_visibility import ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser, require_super_admin
-from app.db import booking_corrections, booking_notes, booking_payments, booking_people, booking_pricing
+from app.db import booking_corrections, booking_notes, booking_owners, booking_payments, booking_people, booking_pricing, ticket_records
 from app.db import issuance as issuance_store
 from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
 from app.services import group_holds
@@ -32,9 +32,11 @@ from app.services import issuance as issuance_service
 from app.vendors.flights.southair import normalize as southair_normalize
 from app.vendors.flights.southair.client import SouthairError, configured_client
 from app.schemas.admin_bookings import HotelStayView
+from app.schemas.admin_bookings import AssignBooking, BookingAssigned, BookingAssignee, BookingAssignees
 from app.schemas.admin_bookings import AddBookingNote, BookingNote, BookingNotes, CorrectionResult, CustomerNameCorrection, TravelerCorrection
 from app.schemas.admin_bookings import (
     BookingDetail, BookingList, BookingMoney, ResendEmailResult, CustomerEmailChange, CustomerEmailChanged, CustomerContactChange, CustomerContactChanged, BookingPayment, BookingStatus, Card, AdminDateType, TripType, TtlBucket, IssuanceAttempt, IssuanceChecklist, IssuanceRequest, ReholdBody, ReholdResult, SupplierBookingView,
+    SourceType, SupplierStatus,
     IssuanceResolveRequest, IssuanceResult, IssuanceStatus, PaymentStatus, Product, RecordPaymentRequest, RecordPaymentResponse,
     TicketNumber, SellingPriceResult, SetSellingPriceRequest, IssueTicketRequest,
 )
@@ -55,6 +57,10 @@ router = APIRouter(
 logger = logging.getLogger(__name__)
 
 
+#: The agency list's cards plus the back-office only ones (gateway#88, gateway#94).
+AdminCard = Literal[Card, "unassigned", "issued_today"]
+
+
 def _clean(value: str | None) -> str | None:
     return value.strip().lower() if value and value.strip() else None
 
@@ -65,36 +71,66 @@ async def list_bookings(
     product: Product | None = None,
     period: Period = "all",
     date_type: Annotated[AdminDateType, Query(description="What the period filters: when booked, or when the first flight leaves.")] = "created",
-    q: Annotated[str | None, Query(max_length=64, description="Booking ID or PNR.")] = None,
+    q: Annotated[str | None, Query(max_length=64, description="Booking ID, PNR, ticket number, passenger name or phone.")] = None,
     booking_status: BookingStatus | None = None,
     payment_status: PaymentStatus | None = None,
     issuance_status: IssuanceStatus | None = None,
     provider: Annotated[str | None, Query(max_length=64, description="Requires the supplier names permission.")] = None,
     agency: Annotated[str | None, Query(max_length=36)] = None,
-    card: Annotated[Card | None, Query(description="List only the rows this card counts.")] = None,
+    card: Annotated[AdminCard | None, Query(description="List only the rows this card counts.")] = None,
+    issued_by: Annotated[str | None, Query(max_length=36, description="A user id from filter_options.issuers.")] = None,
     channel: Annotated[Channel | None, Query(description="b2b: agency bookings; b2c: the others.")] = None,
     created_by: Annotated[str | None, Query(max_length=36, description="The user who made the booking.")] = None,
     airline: Annotated[str | None, Query(max_length=80, description="Airline name or IATA code, case-insensitive.")] = None,
     route: Annotated[str | None, Query(max_length=200, description="A value of filter_options.routes.")] = None,
     trip_type: TripType | None = None,
     ttl: Annotated[TtlBucket | None, Query(description="Time left on the hold.")] = None,
+    supplier_status: Annotated[SupplierStatus | None, Query(description="What the airline or supplier says.")] = None,
+    source_type: Annotated[SourceType | None, Query(description="Requires the supplier names permission.")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     provider = _clean(provider)
     if provider and not viewer.visibility.supplier_names:
         raise HTTPException(403, "Filtering by provider requires the supplier names permission.")
+    if source_type and not viewer.visibility.supplier_names:
+        raise HTTPException(403, "Filtering by source type requires the supplier names permission.")
     query = service.BookingListQuery(
         product=product, period=period, date_type=date_type, q=_clean(q), booking_status=booking_status,
         payment_status=payment_status, issuance_status=issuance_status, provider=provider,
         agency=agency.strip() if agency and agency.strip() else None, card=card, limit=limit, offset=offset,
         channel=channel, created_by=created_by.strip() if created_by and created_by.strip() else None,
         airline=_clean(airline), route=_clean(route), trip_type=trip_type, ttl=ttl,
+        issued_by=issued_by.strip() if issued_by and issued_by.strip() else None,
+        supplier_status=supplier_status, source_type=source_type,
     )
     # issue 368: with the viewer, so the list holds the Ticket Sale Entries the dashboard counts (same rows, same viewers).
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
+    owners = await run_in_threadpool(booking_owners.read)
+    if card == "unassigned" and owners is None:
+        raise HTTPException(503, "Booking owners are not available.")
+    tickets, matched, issue_records = None, set(), False
+    try:
+        tickets, issue_records = await run_in_threadpool(ticket_records.read_all)
+        if query.q:
+            matched = await run_in_threadpool(ticket_records.search, query.q)
+    except (SQLAlchemyError, HTTPException):
+        logger.warning("Ticket records read failed", exc_info=True)
+    if not issue_records and (query.issued_by or query.card == "issued_today"):  # an empty list would be wrong, not "none"
+        raise HTTPException(503, "Ticket records are not available.")
     return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility, back_office=True,
-                              can_issue_tickets=viewer.can(ISSUE_TICKETS))
+                              can_issue_tickets=viewer.can(ISSUE_TICKETS), owners=owners, tickets=tickets, matched=matched,
+                              issue_records=issue_records)
+
+
+@router.get("/assignees", response_model=BookingAssignees, response_model_exclude_none=True)
+async def booking_assignees(viewer: Viewer):
+    """gateway#88: who a booking can be assigned to: active back-office users. Back office only."""
+    try:
+        users = await run_in_threadpool(booking_owners.assignees)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Users are not available.") from None
+    return BookingAssignees(users=[BookingAssignee(user_id=u.user_id, name=u.name, role=u.role) for u in users])
 
 
 @router.get(
@@ -114,6 +150,13 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
     detail = service.build_detail(booking, viewer.visibility, people, today=_now().date(), can_record_payments=viewer.can(RECORD_PAYMENTS),
                                   can_issue_tickets=viewer.can(ISSUE_TICKETS))
     detail.can_correct = viewer.role == "super_admin"
+    detail.supplier_status = service.supplier_status(booking, _now(), settings.dashboard_expiring_hold_hours)
+    detail.owner = service.owner_view(await run_in_threadpool(booking_owners.read), booking.booking_id)
+    try:
+        tickets = await run_in_threadpool(ticket_records.read, booking.booking_id)
+        service.add_ticket_issue(detail, tickets.get(booking.booking_id, []))
+    except (SQLAlchemyError, HTTPException):
+        logger.warning("Ticket records read failed")
     if booking.product == "group":
         detail.manual_release_notice = await group_holds.manual_release_notice_for(booking.booking_id, viewer)
     try:
@@ -636,3 +679,18 @@ async def add_booking_note(viewer: Viewer, body: AddBookingNote, booking_id: Ann
     except booking_notes.NoteRefused as error:
         raise HTTPException(error.status, error.message) from None
     return _note_view(note)
+
+
+@router.post("/{booking_id}/assign", response_model=BookingAssigned, response_model_exclude_none=True,
+             responses={404: {"description": "No such booking."}, 422: {"description": "Not an active back-office user."}})
+async def assign_booking(viewer: Viewer, body: AssignBooking, booking_id: Annotated[str, Path(max_length=64)]):
+    """gateway#88: set the booking's owner. Back office only; logged on the booking (who, to whom, previous owner)."""
+    booking = await _visible_booking(viewer, booking_id)
+    try:
+        owner = await run_in_threadpool(booking_owners.assign, booking.booking_id, body.user_id, viewer.user_id)
+    except booking_owners.AssignRefused as error:
+        raise HTTPException(error.status, error.message) from None
+    except SQLAlchemyError:
+        logger.warning("Booking not assigned")
+        raise HTTPException(503, "The booking couldn't be assigned.") from None
+    return BookingAssigned(owner={"user_id": owner.user_id, "name": owner.name})

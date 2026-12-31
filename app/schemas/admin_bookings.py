@@ -14,7 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.admin_dashboard import Channel, FilterOption
-from app.schemas.booking_common import BookingMoney, BookingStatus, BookingStatuses, IssuanceStatus, PaymentStatus  # noqa: F401 (re-exported)
+from app.schemas.booking_common import BookingMoney, BookingOwnerView, BookingStatus, BookingStatuses, IssuanceStatus, PaymentStatus  # noqa: F401 (re-exported)
 from app.schemas.group_holds import FareTermsView
 
 
@@ -28,6 +28,9 @@ DateType = Literal["created"]  # the agency portal's list
 AdminDateType = Literal["created", "travel"]  # travel: the first flight's date
 TripType = Literal["one_way", "return", "multi_city"]
 TtlBucket = Literal["expired", "under_2h", "2h_to_24h", "over_24h", "no_limit"]  # time left on the hold
+#: gateway#92: what the airline or supplier says (spec 19.1, D5).
+SupplierStatus = Literal["pnr_created", "pnr_active", "time_limit_near", "supplier_cancelled", "schedule_changed"]
+SourceType = Literal["own_airline_id", "supplier"]  # gateway#92 (spec D8)
 DetailSection = Literal["itinerary", "passengers", "payments", "tickets", "servicing", "audit"]
 
 DataLabel = Literal["Imported"]
@@ -46,6 +49,8 @@ class BookingListCards(BaseModel):
     unpaid: int
     expiring_soon: int
     expiring_window_hours: int
+    issued_today: int | None = Field(None, description="Bookings and Ticket Sale Entries with a ticket issued today, Pakistan time "
+                                                       "(gateway#94). Omitted on the agency list.")
     test_bookings: int | None = Field(None, description="Test bookings in the current filters: listed, but in no count. Omitted when there are none.")
     awaiting_issuance: int | None = Field(None, description="All Bookings, Flights and Group Ticketing (gateway#96).")
     paid_not_issued: int | None = Field(None, description="Flights tab only: paid and no ticket, needing staff (Paid, issuance pending "
@@ -59,6 +64,8 @@ class BookingListCards(BaseModel):
         None, description="Flights tab only (gateway#85): issuing timed out or was unclear, so a ticket may or may not exist; check with the "
                           "supplier (the dashboard's Unknown issuance).",
     )
+    unassigned: int | None = Field(None, description="Back office only (gateway#88): bookings with no owner. Ticket Sale Entries "
+                                                     "have no owner and aren't counted.")
 
 
 class BookingListItem(BaseModel):
@@ -93,6 +100,13 @@ class BookingListItem(BaseModel):
                                                        "(the endpoint still checks).")
     can_confirm: bool | None = Field(None, description="Group only: paid in full and no final PNR yet, and the viewer may issue tickets: "
                                                        "confirm with POST /v1/group-ticketing/holds/{booking_id}/tickets.")
+    owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
+    ticket_numbers: list[str] | None = Field(None, description="Ticket numbers in traveler order (gateway#94). Omitted when there are none, "
+                                                               "and on the agency list.")
+    supplier_status: SupplierStatus | None = Field(None, description="What the airline or supplier says (flights and group). Back office "
+                                                                     "only. Omitted when nothing is known.")
+    source_type: SourceType | None = Field(None, description="Own airline ID or supplier. Back office with the supplier names permission "
+                                                             "only. Omitted when not known.")
 
 
 class BookingListFilterOptions(BaseModel):
@@ -101,6 +115,8 @@ class BookingListFilterOptions(BaseModel):
     created_by: list[FilterOption] | None = Field(None, description="Users who made a booking in this tab. Back office only.")
     airlines: list[FilterOption] | None = Field(None, description="Airlines flown in this tab. Back office only.")
     routes: list[FilterOption] | None = Field(None, description="Routes in this tab. Back office only.")
+    issuers: list[FilterOption] | None = Field(None, description="Who issued tickets in this tab, for the issued_by filter (gateway#94). "
+                                                                 "Ticket Sale Entries record no issuer. Omitted on the agency list.")
 
 
 class BookingList(BaseModel):
@@ -124,6 +140,16 @@ class FarePerPassenger(BaseModel):
 
 class BookingFare(BaseModel):
     billable_price: BookingMoney
+    booked_price: BookingMoney | None = Field(None, description="gateway#102: the total when the booking was made. This and the fields "
+                                                                "below are as recorded then; omitted for older bookings, and each one when not known.")
+    searched_price: BookingMoney | None = Field(None, description="The total at the search prices (flights for adults only).")
+    price_difference: BookingMoney | None = Field(None, description="booked_price less searched_price.")
+    base_fare: BookingMoney | None = Field(None, description="The airline's base fare for every traveler, when the supplier sent it.")
+    taxes_and_fees: BookingMoney | None = Field(None, description="booked_price less base_fare. Sent with base_fare.")
+    discount: BookingMoney | None = Field(None, description="What the pricing rules took off the total.")
+    taxes: BookingMoney | None = Field(None, description="The supplier's taxes (SooperFare). Cost and margin permission only.")
+    fees: BookingMoney | None = Field(None, description="The supplier's fees and surcharge (SooperFare). Cost and margin permission only.")
+    service_charge: BookingMoney | None = Field(None, description="The supplier's service charges (SooperFare). Cost and margin permission only.")
     per_passenger: list[FarePerPassenger] | None = Field(None, description="Selling price (and cost, with access) per passenger type. Omitted when no travelers were saved.")
     supplier_cost: BookingMoney | None = Field(None, description="Omitted without the cost and margin permission, or when unknown.")
     margin: BookingMoney | None = Field(None, description="Omitted without the cost and margin permission, or when unknown.")
@@ -200,6 +226,8 @@ class BookingPassenger(BaseModel):
         None, description="From the expiry date today: expired, expiring within 6 months, or valid. Omitted without an expiry.")
     infant_of_position: int | None = Field(None, description="For an infant: the position of the adult it travels with.")
     ticket_number: str | None = Field(None, description="Set when the ticket is issued.")
+    ticket_issued_at: datetime | None = Field(None, description="When the ticket was issued (gateway#94). Back office only.")
+    ticket_issued_by: str | None = Field(None, description="Who issued it: name, or email when they have no name. Back office only.")
 
 
 class BookingAuditEntry(BaseModel):
@@ -470,6 +498,7 @@ class BookingSegment(BaseModel):
     stops: int | None = None
     stop_cities: list[str] = Field(default_factory=list)
     fare_name: str | None = None
+    cabin: str | None = Field(None, description="As the supplier gave it (e.g. economy, premium_economy, business). Omitted when it didn't.")
     baggage: str | None = Field(None, description="Short, hand carry first: '7 kg', '7+20 kg', or 'Baggage: check with airline'.")
     baggage_detail: str | None = Field(None, description="In full words, e.g. '7 kg hand carry + 20 kg checked'.")
     meal: str | None = None
@@ -521,8 +550,13 @@ class BookingDetail(BaseModel):
     pnr: str | None = None
     product: Product
     customer_or_agency: str | None = None
+    owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
     provider: str | None = Field(None, description="Omitted without the supplier names permission.")
     statuses: BookingStatuses
+    supplier_status: SupplierStatus | None = Field(None, description="What the airline or supplier says (flights and group). Back office "
+                                                                     "only. Omitted when nothing is known.")
+    source_type: SourceType | None = Field(None, description="Own airline ID or supplier. Only with the supplier names permission. "
+                                                             "Omitted when not known.")
     amount: BookingMoney
     deadline: datetime | None = None
     created_at: datetime | None = None
@@ -609,6 +643,24 @@ class BookingNote(BaseModel):
 
 class BookingNotes(BaseModel):
     notes: list[BookingNote] = Field(description="Newest first.")
+
+
+class AssignBooking(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36, description="An active back-office user, from GET /admin/bookings/assignees.")
+
+
+class BookingAssigned(BaseModel):
+    owner: BookingOwnerView
+
+
+class BookingAssignee(BaseModel):
+    user_id: str
+    name: str | None = None
+    role: str
+
+
+class BookingAssignees(BaseModel):
+    users: list[BookingAssignee] = Field(description="By name.")
 
 
 class AddBookingNote(BaseModel):

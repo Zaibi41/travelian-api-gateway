@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import text
 
 from app.core.test_provider import TEST_PROVIDER
-from app.db import agencies, finance, test_ledger
+from app.db import agencies, finance, test_ledger, ticket_records
 from app.db.supplier_bookings import _event
 
 RELEASE_PENDING, RELEASE_DONE, RELEASE_FAILED = "pending", "released", "failed"
@@ -420,7 +420,7 @@ def create_pending(*, provider: str, currency: str, selling_total_minor: int, su
     status = status or HOLD_PENDING
     from uuid import uuid4
 
-    from app.db.supplier_bookings import _save_people, new_reference
+    from app.db.supplier_bookings import _save_people, new_reference, save_breakdown
 
     with agencies.application_engine().begin() as connection:
         booking_id, reference = str(uuid4()), new_reference(reference_prefix)
@@ -433,6 +433,8 @@ def create_pending(*, provider: str, currency: str, selling_total_minor: int, su
              "total": selling_total_minor, "cost": supplier_total_minor, "response": json.dumps(supplier_response, default=str),
              "itinerary": json.dumps(itinerary) if itinerary else None, "channel": channel},
         )
+        # A group fare has no searched price, base fare or discount to keep: only what it was booked at (gateway#102).
+        save_breakdown(connection, booking_id, {"booked_minor": selling_total_minor})
         if customer is not None:
             _save_people(connection, booking_id, customer, travelers, selling_total_minor, supplier_total_minor)
         _event(connection, booking_id, actor_user_id, "hold_requested" if status == HOLD_PENDING else "booking_requested",
@@ -577,6 +579,7 @@ def record_tickets(reference: str, actor: str, final_pnr: str, tickets: dict[int
             if number != current[position]:
                 connection.execute(text("UPDATE booking_travelers SET ticket_number = :n WHERE booking_id = :b AND position = :p"),
                                    {"n": number, "b": booking.id, "p": position})
+                ticket_records.stamp_number(connection, booking.id, position, number, actor)
         ticketed = bool(merged) and all(merged.values())
         connection.execute(
             text("UPDATE bookings SET supplier_response = COALESCE(supplier_response, '{}'::jsonb) || jsonb_build_object('final_pnr', CAST(:p AS text)),"
