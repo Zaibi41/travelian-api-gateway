@@ -8,16 +8,17 @@ viewer without the matching permission, so they are absent from the JSON.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from app.core import pii
 from app.core.field_visibility import FieldVisibility
 from app.db.booking_people import People
 from app.db.bookings import BookingRow
 from app.services.admin_dashboard import (
-    CLOSED, DASHBOARD_PRODUCTS, OPEN_HOLD, attention_kind, expires_within, is_unknown_issuance, period_range,
+    CLOSED, DASHBOARD_PRODUCTS, OPEN_HOLD, agency_options, attention_kind, channel_of, expires_within, is_unknown_issuance, period_range,
 )
 from app.services import baggage, group_terms
 from app.services.group_ticketing_status import ticketing_status
@@ -47,6 +48,13 @@ class BookingListQuery:
     provider: str | None = None  # lower-case; only when the viewer may see supplier names
     agency: str | None = None  # agency id
     card: str | None = None  # a card's own rule, see CARD_RULES
+    # gateway#91, back office only:
+    channel: str | None = None  # "b2c" or "b2b"
+    created_by: str | None = None  # user id
+    airline: str | None = None  # lower-case airline name or IATA code
+    route: str | None = None  # lower-case route, as in the filter options
+    trip_type: str | None = None
+    ttl: str | None = None
     limit: int = 50
     offset: int = 0
 
@@ -144,11 +152,72 @@ def _statuses(booking: BookingRow) -> BookingStatuses:
     return BookingStatuses(booking=booking_status(booking), payment=payment_status(booking), issuance=issuance_status(booking))
 
 
+#: A Ticket Sale Entry's route is typed by staff: airport codes are shown as every other route is.
+_CODE_ROUTE = re.compile(r"\s*[A-Za-z]{3}(?:\s*(?:-|–|—|→|/|>)\s*[A-Za-z]{3})+\s*")
+
+
+@dataclass(frozen=True)
+class Trip:
+    """What the flight filters and columns read (gateway#91). Unknown parts are None (no flights recorded)."""
+
+    airline_code: str | None = None
+    airline_name: str | None = None
+    route: str | None = None
+    travel_date: date | None = None
+    trip_type: str | None = None
+
+
+def _day(value) -> date | None:
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
+
+
+def trip_of(booking: BookingRow) -> Trip:
+    if booking.is_ticket_sale:
+        route = (booking.sale_route or "").strip()
+        if _CODE_ROUTE.fullmatch(route):
+            route = " → ".join(code.upper() for code in re.findall("[A-Za-z]{3}", route))
+        return Trip(airline_name=(booking.sale_airline or "").strip() or None, route=route or None,
+                    travel_date=booking.sale_travel_date, trip_type="return" if booking.sale_return else "one_way")
+    legs = [leg for leg in booking.itinerary or [] if isinstance(leg, dict)]
+    if not legs:
+        return Trip()
+    airline = airline_of(legs)
+    # "leg" numbers the flights of a multi-city trip; one way and round trip have only "direction".
+    trip_type = "multi_city" if any(leg.get("leg") for leg in legs) else (
+        "return" if any(leg.get("direction") == "return" for leg in legs) else "one_way")
+    return Trip(airline_code=airline.get("airline_code"), airline_name=airline.get("airline_name"), route=route_of(legs),
+                travel_date=_day(legs[0].get("departure_local")), trip_type=trip_type)
+
+
+def ttl_bucket(booking: BookingRow, now: datetime) -> str | None:
+    """Time left on the hold. None when there is no hold: ticketed, confirmed, paid with the airline pending, cancelled."""
+    if booking.status == "expired":
+        return "expired"
+    if booking.status not in OPEN_HOLD or issuance_status(booking) == "issued":
+        return None
+    if booking.hold_expires_at is None:
+        return "no_limit"
+    left = booking.hold_expires_at - now
+    if left <= timedelta(0):
+        return "expired"
+    if left < timedelta(hours=2):
+        return "under_2h"
+    return "2h_to_24h" if left <= timedelta(hours=24) else "over_24h"
+
+
 def _in_dates(booking: BookingRow, query: BookingListQuery, now: datetime) -> bool:
     bounds = period_range(query.period, now)
     if bounds is None:
         return True
-    value = booking.created_at  # date_type "created"; travel date is not stored yet
+    if query.date_type == "travel":  # whole days: a flight later today is "today"
+        start, end, exclusive = bounds
+        day = trip_of(booking).travel_date
+        last = (end - timedelta(microseconds=1) if exclusive else end).date()
+        return day is not None and start.date() <= day <= last
+    value = booking.created_at
     if value is None:
         return False
     start, end, exclusive = bounds
@@ -184,7 +253,24 @@ def _filtered(bookings: list[BookingRow], query: BookingListQuery, now: datetime
         and (query.issuance_status is None or issuance_status(b) == query.issuance_status)
         and (query.provider is None or (b.provider or "").lower() == query.provider)
         and (query.agency is None or b.agency_id == query.agency)
+        and (query.channel is None or channel_of(b) == query.channel)
+        and (query.created_by is None or b.created_by_user_id == query.created_by)
+        and (query.ttl is None or ttl_bucket(b, now) == query.ttl)
+        and _matches_trip(b, query)
     ]
+
+
+def _matches_trip(booking: BookingRow, query: BookingListQuery) -> bool:
+    if query.airline is None and query.route is None and query.trip_type is None:
+        return True
+    trip = trip_of(booking)
+    return ((query.airline is None or query.airline in ((trip.airline_name or "").lower(), (trip.airline_code or "").lower()))
+            and (query.route is None or (trip.route or "").lower() == query.route)
+            and (query.trip_type is None or trip.trip_type == query.trip_type))
+
+
+def _creator(booking: BookingRow) -> str | None:
+    return booking.created_by_name or booking.created_by_email
 
 
 def _open_hold(booking: BookingRow, now: datetime) -> bool:
@@ -234,9 +320,19 @@ def _sort_key(booking: BookingRow) -> float:
     return -(booking.created_at.timestamp() if booking.created_at else float("-inf"))
 
 
+def _text_options(values: Iterable[str | None]) -> list[FilterOption]:
+    """One option per value, ignoring case."""
+    found: dict[str, str] = {}
+    for value in sorted(v for v in values if v):
+        found.setdefault(value.lower(), value)
+    return [FilterOption(value=key, label=found[key]) for key in sorted(found)]
+
+
 def build_list(
     bookings: Iterable[BookingRow], query: BookingListQuery, now: datetime, window_hours: int, visibility: FieldVisibility,
+    back_office: bool = False,
 ) -> BookingList:
+    """back_office: also the channel, creator, flight and TTL columns and filter options (never on the agency portal)."""
     bookings = list(bookings)
     tab = _in_tab(bookings, query.product, visibility)
     # Cards follow every filter except the card itself, so picking a card doesn't zero the others.
@@ -247,8 +343,13 @@ def build_list(
     rows = sorted(in_filters if card_rule is None else [b for b in counted if card_rule(b)], key=_sort_key)
     page = rows[query.offset:query.offset + query.limit]
 
-    agencies = sorted({(b.agency_id, b.agency_name or b.agency_id) for b in tab if b.agency_id}, key=lambda a: a[1].lower())
-    options = BookingListFilterOptions(agencies=[FilterOption(value=v, label=l) for v, l in agencies])
+    options = BookingListFilterOptions(agencies=agency_options(tab))
+    if back_office:
+        creators = {b.created_by_user_id: _creator(b) or b.created_by_user_id for b in tab if b.created_by_user_id}
+        options.created_by = [FilterOption(value=v, label=l) for v, l in sorted(creators.items(), key=lambda c: c[1].lower())]
+        trips = [trip_of(b) for b in tab]
+        options.airlines = _text_options(t.airline_name or t.airline_code for t in trips)
+        options.routes = _text_options(t.route for t in trips)
     if visibility.supplier_names:
         names = {(b.provider or "").strip() for b in tab} - {""}
         options.providers = [FilterOption(value=n.lower(), label=n) for n in sorted(names, key=str.lower)]
@@ -265,6 +366,11 @@ def build_list(
         )
         if visibility.supplier_names and b.provider:
             item.provider = b.provider
+        if back_office:
+            trip = trip_of(b)
+            item.channel, item.created_by_user_id, item.created_by_name = channel_of(b), b.created_by_user_id, _creator(b)
+            item.airline_name = item.airline_name or trip.airline_name
+            item.route, item.travel_date, item.trip_type, item.ttl = trip.route, trip.travel_date, trip.trip_type, ttl_bucket(b, now)
         items.append(item)
 
     return BookingList(

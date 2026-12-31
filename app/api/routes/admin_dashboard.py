@@ -19,7 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.field_visibility import BackOfficeUser, require_back_office
 from app.schemas.admin_dashboard import (
-    ActivityItem, AttentionQueue, BookingReport, DashboardFilterOptions, DashboardSummary, Period, Product, RecentActivity,
+    ActivityItem, AttentionQueue, BookingReport, Channel, DashboardFilterOptions, DashboardSummary, Period, Product, RecentActivity,
 )
 from app.services import admin_dashboard as figures
 from app.db import bookings as booking_store
@@ -72,16 +72,23 @@ def ticket_sale_rows(viewer: BackOfficeUser) -> list[BookingRow]:
         return []
 
 
-def _query(viewer: BackOfficeUser, period: Period = "all", product: Product | None = None, provider: str | None = None):
+ChannelParam = Annotated[Channel | None, Query(description="b2b: agency bookings; b2c: the others.")]
+AgencyParam = Annotated[str | None, Query(max_length=36, description="One agency's id.")]
+
+
+def _query(viewer: BackOfficeUser, period: Period = "all", product: Product | None = None, provider: str | None = None,
+           channel: Channel | None = None, agency: str | None = None):
     provider = provider.strip().lower() if provider and provider.strip() else None
     if provider and not viewer.visibility.supplier_names:
         raise HTTPException(403, "Filtering by provider requires the supplier names permission.")
-    return figures.DashboardQuery(period=period, product=product, provider=provider)
+    return figures.DashboardQuery(period=period, product=product, provider=provider, channel=channel,
+                                  agency=agency.strip() if agency and agency.strip() else None)
 
 
 @router.get("/dashboard/summary", response_model=DashboardSummary, response_model_exclude_none=True)
-async def dashboard_summary(viewer: Viewer, period: Period = "all", product: Product | None = None, provider: ProviderParam = None):
-    query = _query(viewer, period, product, provider)
+async def dashboard_summary(viewer: Viewer, period: Period = "all", product: Product | None = None, provider: ProviderParam = None,
+                            channel: ChannelParam = None, agency: AgencyParam = None):
+    query = _query(viewer, period, product, provider, channel, agency)
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
     return await run_in_threadpool(lambda: figures.build_counted_summary(
         bookings, query, _now(),
@@ -111,16 +118,18 @@ async def dashboard_booking_report(viewer: Viewer, period: Period = "all"):
 async def attention_queue(
     viewer: Viewer,
     limit: Annotated[int, Query(ge=1, le=50)] = 6, product: Product | None = None, provider: ProviderParam = None,
+    channel: ChannelParam = None, agency: AgencyParam = None,
 ):
-    query = _query(viewer, "all", product, provider)
+    query = _query(viewer, "all", product, provider, channel, agency)
     bookings = await run_in_threadpool(_read_bookings, viewer)
     return figures.build_attention_queue(bookings, query, _now(), settings.dashboard_expiring_hold_hours, limit)
 
 
 @router.get("/dashboard/filter-options", response_model=DashboardFilterOptions, response_model_exclude_none=True)
 async def dashboard_filter_options(viewer: Viewer):
-    bookings = await run_in_threadpool(_read_bookings)
+    bookings = await run_in_threadpool(_read_bookings, viewer)
     options = figures.build_filter_options(bookings)
+    options.agencies = figures.agency_options(figures.scoped(bookings, figures.DashboardQuery()))
     if not viewer.visibility.supplier_names:
         options.providers = None  # supplier names: omitted from the response
     return options

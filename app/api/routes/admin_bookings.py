@@ -34,11 +34,11 @@ from app.vendors.flights.southair.client import SouthairError, configured_client
 from app.schemas.admin_bookings import HotelStayView
 from app.schemas.admin_bookings import AddBookingNote, BookingNote, BookingNotes, CorrectionResult, CustomerNameCorrection, TravelerCorrection
 from app.schemas.admin_bookings import (
-    BookingDetail, BookingList, BookingMoney, ResendEmailResult, CustomerEmailChange, CustomerEmailChanged, CustomerContactChange, CustomerContactChanged, BookingPayment, BookingStatus, Card, DateType, IssuanceAttempt, IssuanceChecklist, IssuanceRequest, ReholdBody, ReholdResult, SupplierBookingView,
+    BookingDetail, BookingList, BookingMoney, ResendEmailResult, CustomerEmailChange, CustomerEmailChanged, CustomerContactChange, CustomerContactChanged, BookingPayment, BookingStatus, Card, AdminDateType, TripType, TtlBucket, IssuanceAttempt, IssuanceChecklist, IssuanceRequest, ReholdBody, ReholdResult, SupplierBookingView,
     IssuanceResolveRequest, IssuanceResult, IssuanceStatus, PaymentStatus, Product, RecordPaymentRequest, RecordPaymentResponse,
     TicketNumber, SellingPriceResult, SetSellingPriceRequest, IssueTicketRequest,
 )
-from app.schemas.admin_dashboard import Period
+from app.schemas.admin_dashboard import Channel, Period
 from app.services import admin_bookings as service
 from app.services import itinerary_pdf as itinerary_pdf_service
 from app.services import sooperfare_bookings, travelian_test
@@ -64,7 +64,7 @@ async def list_bookings(
     viewer: Viewer,
     product: Product | None = None,
     period: Period = "all",
-    date_type: DateType = "created",
+    date_type: Annotated[AdminDateType, Query(description="What the period filters: when booked, or when the first flight leaves.")] = "created",
     q: Annotated[str | None, Query(max_length=64, description="Booking ID or PNR.")] = None,
     booking_status: BookingStatus | None = None,
     payment_status: PaymentStatus | None = None,
@@ -72,6 +72,12 @@ async def list_bookings(
     provider: Annotated[str | None, Query(max_length=64, description="Requires the supplier names permission.")] = None,
     agency: Annotated[str | None, Query(max_length=36)] = None,
     card: Annotated[Card | None, Query(description="List only the rows this card counts.")] = None,
+    channel: Annotated[Channel | None, Query(description="b2b: agency bookings; b2c: the others.")] = None,
+    created_by: Annotated[str | None, Query(max_length=36, description="The user who made the booking.")] = None,
+    airline: Annotated[str | None, Query(max_length=80, description="Airline name or IATA code, case-insensitive.")] = None,
+    route: Annotated[str | None, Query(max_length=200, description="A value of filter_options.routes.")] = None,
+    trip_type: TripType | None = None,
+    ttl: Annotated[TtlBucket | None, Query(description="Time left on the hold.")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
@@ -82,10 +88,12 @@ async def list_bookings(
         product=product, period=period, date_type=date_type, q=_clean(q), booking_status=booking_status,
         payment_status=payment_status, issuance_status=issuance_status, provider=provider,
         agency=agency.strip() if agency and agency.strip() else None, card=card, limit=limit, offset=offset,
+        channel=channel, created_by=created_by.strip() if created_by and created_by.strip() else None,
+        airline=_clean(airline), route=_clean(route), trip_type=trip_type, ttl=ttl,
     )
     # issue 368: with the viewer, so the list holds the Ticket Sale Entries the dashboard counts (same rows, same viewers).
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
-    return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility)
+    return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility, back_office=True)
 
 
 @router.get(

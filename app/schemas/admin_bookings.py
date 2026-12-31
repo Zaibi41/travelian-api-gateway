@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.admin_dashboard import FilterOption
+from app.schemas.admin_dashboard import Channel, FilterOption
 from app.schemas.booking_common import BookingMoney, BookingStatus, BookingStatuses, IssuanceStatus, PaymentStatus  # noqa: F401 (re-exported)
 from app.schemas.group_holds import FareTermsView
 
@@ -24,7 +24,10 @@ PaymentMethod = Literal["bank_transfer", "jazzcash", "1link"]
 RecordedPaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah", "wallet"]
 Card = Literal["confirmed", "on_hold", "cancelled", "unpaid", "expiring_soon", "awaiting_issuance", "hold_deadlines", "payment_pending",
                "paid_not_issued", "unknown_issuance"]
-DateType = Literal["created"]  # travel date is not stored yet
+DateType = Literal["created"]  # the agency portal's list
+AdminDateType = Literal["created", "travel"]  # travel: the first flight's date
+TripType = Literal["one_way", "return", "multi_city"]
+TtlBucket = Literal["expired", "under_2h", "2h_to_24h", "over_24h", "no_limit"]  # time left on the hold
 DetailSection = Literal["itinerary", "passengers", "payments", "tickets", "servicing", "audit"]
 
 DataLabel = Literal["Imported"]
@@ -75,11 +78,22 @@ class BookingListItem(BaseModel):
     airline_code: str | None = Field(None, description="First flight's airline (IATA), for the logo (#75).")
     airline_name: str | None = Field(None, description="First flight's airline name (the airline flown, not the supplier).")
     flight_number: str | None = Field(None, description="Flight number(s) in travel order, e.g. 'PA401 / PA402'.")
+    # gateway#91: back office list only (omitted on the agency portal).
+    channel: Channel | None = Field(None, description="b2b: an agency's booking; b2c: the others.")
+    created_by_user_id: str | None = Field(None, description="Omitted for a website booking by a guest.")
+    created_by_name: str | None = Field(None, description="The user's name, or email when they have no name.")
+    route: str | None = Field(None, description="Airports in travel order, e.g. 'LHE → DXB → LHE'.")
+    travel_date: date | None = Field(None, description="The first flight's date (local at the origin).")
+    trip_type: TripType | None = None
+    ttl: TtlBucket | None = Field(None, description="Time left on the hold. Omitted when there is no hold (ticketed, confirmed, cancelled).")
 
 
 class BookingListFilterOptions(BaseModel):
     agencies: list[FilterOption]
     providers: list[FilterOption] | None = Field(None, description="Omitted without the supplier names permission.")
+    created_by: list[FilterOption] | None = Field(None, description="Users who made a booking in this tab. Back office only.")
+    airlines: list[FilterOption] | None = Field(None, description="Airlines flown in this tab. Back office only.")
+    routes: list[FilterOption] | None = Field(None, description="Routes in this tab. Back office only.")
 
 
 class BookingList(BaseModel):
