@@ -46,6 +46,8 @@ class BookingListCards(BaseModel):
     unpaid: int
     expiring_soon: int
     expiring_window_hours: int
+    issued_today: int | None = Field(None, description="Bookings and Ticket Sale Entries with a ticket issued today, Pakistan time "
+                                                       "(gateway#94). Omitted on the agency list.")
     test_bookings: int | None = Field(None, description="Test bookings in the current filters: listed, but in no count. Omitted when there are none.")
     awaiting_issuance: int | None = Field(None, description="All Bookings, Flights and Group Ticketing (gateway#96).")
     paid_not_issued: int | None = Field(None, description="Flights tab only: paid and no ticket, needing staff (Paid, issuance pending "
@@ -96,6 +98,8 @@ class BookingListItem(BaseModel):
     can_confirm: bool | None = Field(None, description="Group only: paid in full and no final PNR yet, and the viewer may issue tickets: "
                                                        "confirm with POST /v1/group-ticketing/holds/{booking_id}/tickets.")
     owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
+    ticket_numbers: list[str] | None = Field(None, description="Ticket numbers in traveler order (gateway#94). Omitted when there are none, "
+                                                               "and on the agency list.")
 
 
 class BookingListFilterOptions(BaseModel):
@@ -104,6 +108,8 @@ class BookingListFilterOptions(BaseModel):
     created_by: list[FilterOption] | None = Field(None, description="Users who made a booking in this tab. Back office only.")
     airlines: list[FilterOption] | None = Field(None, description="Airlines flown in this tab. Back office only.")
     routes: list[FilterOption] | None = Field(None, description="Routes in this tab. Back office only.")
+    issuers: list[FilterOption] | None = Field(None, description="Who issued tickets in this tab, for the issued_by filter (gateway#94). "
+                                                                 "Ticket Sale Entries record no issuer. Omitted on the agency list.")
 
 
 class BookingList(BaseModel):
@@ -203,6 +209,8 @@ class BookingPassenger(BaseModel):
         None, description="From the expiry date today: expired, expiring within 6 months, or valid. Omitted without an expiry.")
     infant_of_position: int | None = Field(None, description="For an infant: the position of the adult it travels with.")
     ticket_number: str | None = Field(None, description="Set when the ticket is issued.")
+    ticket_issued_at: datetime | None = Field(None, description="When the ticket was issued (gateway#94). Back office only.")
+    ticket_issued_by: str | None = Field(None, description="Who issued it: name, or email when they have no name. Back office only.")
 
 
 class BookingAuditEntry(BaseModel):
