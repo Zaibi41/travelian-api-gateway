@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 
 from app.core import pii
 from app.core.field_visibility import FieldVisibility
+from app.db.booking_owners import Owner
 from app.db.booking_people import People
 from app.db.bookings import BookingRow
 from app.services.admin_dashboard import (
@@ -24,6 +25,7 @@ from app.services.admin_dashboard import (
 from app.services import baggage, group_terms
 from app.services.group_ticketing_status import ticketing_status
 from app.services.pricing import cost_unknown
+from app.schemas.booking_common import BookingOwnerView
 from app.schemas.admin_bookings import (
     CustomerEmailProblem,
     BookingAuditEntry, BookingCustomer, BookingDetail, BookingPayment, BookingFare, BookingList, BookingListCards, BookingListFilterOptions,
@@ -284,7 +286,12 @@ def _open_hold(booking: BookingRow, now: datetime) -> bool:
     return booking.status in OPEN_HOLD and booking.hold_expires_at is not None and booking.hold_expires_at > now
 
 
-def card_rules(now: datetime, window_hours: int):
+def owner_view(owners: dict[str, Owner] | None, reference: str) -> BookingOwnerView | None:
+    owner = (owners or {}).get(reference)
+    return BookingOwnerView(user_id=owner.user_id, name=owner.name) if owner else None
+
+
+def card_rules(now: datetime, window_hours: int, owners: dict[str, Owner] | None = None):
     """Each card's rule. A card counts, and its filter lists, exactly these rows."""
     window = timedelta(hours=window_hours)
     return {
@@ -300,18 +307,23 @@ def card_rules(now: datetime, window_hours: int):
         "paid_not_issued": lambda b: booking_status(b) in PAID_NEEDS_STAFF,
         # gateway#85: the dashboard's Unknown issuance card opens this (the same rule: flights with an unknown issuing outcome).
         "unknown_issuance": lambda b: is_unknown_issuance(b),
+        # gateway#88: back office only (the agency route passes no owners and doesn't offer this card).
+        "unassigned": lambda b: owners is not None and not b.is_ticket_sale and b.booking_id not in owners,
     }
 
 
-def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int) -> BookingListCards:
+def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int,
+                owners: dict[str, Owner] | None = None) -> BookingListCards:
     """Counts over the rows in the current filters (spec 7: "total records in the filter")."""
-    rules = card_rules(now, window_hours)
+    rules = card_rules(now, window_hours, owners)
     count = lambda name: sum(rules[name](b) for b in rows)  # noqa: E731
     cards = BookingListCards(
         all_bookings=len(rows), confirmed=count("confirmed"), on_hold=count("on_hold"), cancelled=count("cancelled"),
         unpaid=count("unpaid"), expiring_soon=count("expiring_soon"), expiring_window_hours=window_hours,
         payment_pending=count("payment_pending"),  # every tab: the dashboard counts every product (travelian#368)
     )
+    if owners is not None:
+        cards.unassigned = count("unassigned")
     if product in ("flight", "group"):
         cards.hold_deadlines = count("hold_deadlines")
     # All Bookings and Group Ticketing too: the dashboard's Pending issuance opens them (gateway#96).
@@ -337,15 +349,16 @@ def _text_options(values: Iterable[str | None]) -> list[FilterOption]:
 
 def build_list(
     bookings: Iterable[BookingRow], query: BookingListQuery, now: datetime, window_hours: int, visibility: FieldVisibility,
-    back_office: bool = False, can_issue_tickets: bool = False,
+    back_office: bool = False, can_issue_tickets: bool = False, owners: dict[str, Owner] | None = None,
 ) -> BookingList:
     """back_office: also the channel, creator, flight, TTL and group columns, actions and filter options (never on the
-    agency portal). can_issue_tickets: the viewer has that permission (a group booking's Confirm)."""
+    agency portal). can_issue_tickets: the viewer has that permission (a group booking's Confirm).
+    owners (gateway#88): back office only; None leaves out the owner and the Unassigned count."""
     bookings = list(bookings)
     tab = _in_tab(bookings, query.product, visibility)
     # Cards follow every filter except the card itself, so picking a card doesn't zero the others.
     in_filters = _filtered(tab, query, now, visibility)
-    card_rule = card_rules(now, window_hours).get(query.card) if query.card else None
+    card_rule = card_rules(now, window_hours, owners).get(query.card) if query.card else None
     # travelian#380: test bookings are listed, but no card counts them (and so a card's list doesn't show them).
     counted = [b for b in in_filters if not b.is_test]
     rows = sorted(in_filters if card_rule is None else [b for b in counted if card_rule(b)], key=_sort_key)
@@ -362,7 +375,7 @@ def build_list(
         names = {(b.provider or "").strip() for b in tab} - {""}
         options.providers = [FilterOption(value=n.lower(), label=n) for n in sorted(names, key=str.lower)]
 
-    cards = build_cards(counted, query.product, now, window_hours)
+    cards = build_cards(counted, query.product, now, window_hours, owners)
     cards.test_bookings = (len(in_filters) - len(counted)) or None  # travelian#469: the page says they aren't counted
     items = []
     for b in page:
@@ -381,6 +394,7 @@ def build_list(
             item.route, item.travel_date, item.trip_type, item.ttl = trip.route, trip.travel_date, trip.trip_type, ttl_bucket(b, now)
             if b.product == "group":
                 _add_group(item, b, can_issue_tickets)
+        item.owner = owner_view(owners, b.booking_id)
         items.append(item)
 
     return BookingList(

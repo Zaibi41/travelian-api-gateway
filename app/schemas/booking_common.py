@@ -20,3 +20,10 @@ class BookingStatuses(BaseModel):
     booking: BookingStatus
     payment: PaymentStatus
     issuance: IssuanceStatus
+
+
+class BookingOwnerView(BaseModel):
+    """gateway#88: the back-office user working on a booking. Never sent to agencies or customers."""
+
+    user_id: str
+    name: str | None = None

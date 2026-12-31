@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.booking_common import BookingOwnerView
+
 Period = Literal[
     "all", "today", "yesterday", "last-week", "last-two-weeks", "this-month",
     "last-month", "last-three-months", "last-six-months", "this-year", "last-year",
@@ -91,6 +93,7 @@ class AttentionItem(BaseModel):
     reference: str = Field(description="PNR when present, otherwise the booking ID.")
     type: AttentionType
     due_at: datetime | None = None
+    owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
 
 
 class AttentionQueue(BaseModel):

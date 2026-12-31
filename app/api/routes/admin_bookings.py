@@ -24,7 +24,7 @@ from app.api.routes.admin_dashboard import Viewer, _now, _read_bookings
 from app.core.config import settings
 from app.core.test_provider import is_test_reference
 from app.core.field_visibility import ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser, require_super_admin
-from app.db import booking_corrections, booking_notes, booking_payments, booking_people, booking_pricing
+from app.db import booking_corrections, booking_notes, booking_owners, booking_payments, booking_people, booking_pricing
 from app.db import issuance as issuance_store
 from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
 from app.services import group_holds
@@ -32,6 +32,7 @@ from app.services import issuance as issuance_service
 from app.vendors.flights.southair import normalize as southair_normalize
 from app.vendors.flights.southair.client import SouthairError, configured_client
 from app.schemas.admin_bookings import HotelStayView
+from app.schemas.admin_bookings import AssignBooking, BookingAssigned, BookingAssignee, BookingAssignees
 from app.schemas.admin_bookings import AddBookingNote, BookingNote, BookingNotes, CorrectionResult, CustomerNameCorrection, TravelerCorrection
 from app.schemas.admin_bookings import (
     BookingDetail, BookingList, BookingMoney, ResendEmailResult, CustomerEmailChange, CustomerEmailChanged, CustomerContactChange, CustomerContactChanged, BookingPayment, BookingStatus, Card, AdminDateType, TripType, TtlBucket, IssuanceAttempt, IssuanceChecklist, IssuanceRequest, ReholdBody, ReholdResult, SupplierBookingView,
@@ -55,6 +56,10 @@ router = APIRouter(
 logger = logging.getLogger(__name__)
 
 
+#: The agency list's cards plus the back-office only one (gateway#88).
+AdminCard = Literal[Card, "unassigned"]
+
+
 def _clean(value: str | None) -> str | None:
     return value.strip().lower() if value and value.strip() else None
 
@@ -71,7 +76,7 @@ async def list_bookings(
     issuance_status: IssuanceStatus | None = None,
     provider: Annotated[str | None, Query(max_length=64, description="Requires the supplier names permission.")] = None,
     agency: Annotated[str | None, Query(max_length=36)] = None,
-    card: Annotated[Card | None, Query(description="List only the rows this card counts.")] = None,
+    card: Annotated[AdminCard | None, Query(description="List only the rows this card counts.")] = None,
     channel: Annotated[Channel | None, Query(description="b2b: agency bookings; b2c: the others.")] = None,
     created_by: Annotated[str | None, Query(max_length=36, description="The user who made the booking.")] = None,
     airline: Annotated[str | None, Query(max_length=80, description="Airline name or IATA code, case-insensitive.")] = None,
@@ -93,8 +98,21 @@ async def list_bookings(
     )
     # issue 368: with the viewer, so the list holds the Ticket Sale Entries the dashboard counts (same rows, same viewers).
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
+    owners = await run_in_threadpool(booking_owners.read)
+    if card == "unassigned" and owners is None:
+        raise HTTPException(503, "Booking owners are not available.")
     return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility, back_office=True,
-                              can_issue_tickets=viewer.can(ISSUE_TICKETS))
+                              can_issue_tickets=viewer.can(ISSUE_TICKETS), owners=owners)
+
+
+@router.get("/assignees", response_model=BookingAssignees, response_model_exclude_none=True)
+async def booking_assignees(viewer: Viewer):
+    """gateway#88: who a booking can be assigned to: active back-office users. Back office only."""
+    try:
+        users = await run_in_threadpool(booking_owners.assignees)
+    except SQLAlchemyError:
+        raise HTTPException(503, "Users are not available.") from None
+    return BookingAssignees(users=[BookingAssignee(user_id=u.user_id, name=u.name, role=u.role) for u in users])
 
 
 @router.get(
@@ -114,6 +132,7 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
     detail = service.build_detail(booking, viewer.visibility, people, today=_now().date(), can_record_payments=viewer.can(RECORD_PAYMENTS),
                                   can_issue_tickets=viewer.can(ISSUE_TICKETS))
     detail.can_correct = viewer.role == "super_admin"
+    detail.owner = service.owner_view(await run_in_threadpool(booking_owners.read), booking.booking_id)
     if booking.product == "group":
         detail.manual_release_notice = await group_holds.manual_release_notice_for(booking.booking_id, viewer)
     try:
@@ -636,3 +655,18 @@ async def add_booking_note(viewer: Viewer, body: AddBookingNote, booking_id: Ann
     except booking_notes.NoteRefused as error:
         raise HTTPException(error.status, error.message) from None
     return _note_view(note)
+
+
+@router.post("/{booking_id}/assign", response_model=BookingAssigned, response_model_exclude_none=True,
+             responses={404: {"description": "No such booking."}, 422: {"description": "Not an active back-office user."}})
+async def assign_booking(viewer: Viewer, body: AssignBooking, booking_id: Annotated[str, Path(max_length=64)]):
+    """gateway#88: set the booking's owner. Back office only; logged on the booking (who, to whom, previous owner)."""
+    booking = await _visible_booking(viewer, booking_id)
+    try:
+        owner = await run_in_threadpool(booking_owners.assign, booking.booking_id, body.user_id, viewer.user_id)
+    except booking_owners.AssignRefused as error:
+        raise HTTPException(error.status, error.message) from None
+    except SQLAlchemyError:
+        logger.warning("Booking not assigned")
+        raise HTTPException(503, "The booking couldn't be assigned.") from None
+    return BookingAssigned(owner={"user_id": owner.user_id, "name": owner.name})

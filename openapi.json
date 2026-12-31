@@ -3843,6 +3843,22 @@
         "title": "ApplyCreditRequest",
         "type": "object"
       },
+      "AssignBooking": {
+        "properties": {
+          "user_id": {
+            "description": "An active back-office user, from GET /admin/bookings/assignees.",
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "AssignBooking",
+        "type": "object"
+      },
       "AttentionItem": {
         "properties": {
           "booking_id": {
@@ -3860,6 +3876,17 @@
               }
             ],
             "title": "Due At"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingOwnerView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88). Omitted when unassigned."
           },
           "reference": {
             "description": "PNR when present, otherwise the booking ID.",
@@ -5028,6 +5055,64 @@
         "title": "BoardQuotation",
         "type": "object"
       },
+      "BookingAssigned": {
+        "properties": {
+          "owner": {
+            "$ref": "#/components/schemas/BookingOwnerView"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "title": "BookingAssigned",
+        "type": "object"
+      },
+      "BookingAssignee": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "title": "BookingAssignee",
+        "type": "object"
+      },
+      "BookingAssignees": {
+        "properties": {
+          "users": {
+            "description": "By name.",
+            "items": {
+              "$ref": "#/components/schemas/BookingAssignee"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "users"
+        ],
+        "title": "BookingAssignees",
+        "type": "object"
+      },
       "BookingAuditEntry": {
         "properties": {
           "action": {
@@ -5365,6 +5450,17 @@
             ],
             "description": "Group bookings Travelian cannot cancel at the supplier: what to do. Never names the supplier.",
             "title": "Manual Release Notice"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingOwnerView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88). Omitted when unassigned."
           },
           "passengers": {
             "anyOf": [
@@ -6030,6 +6126,18 @@
             "description": "Test bookings in the current filters: listed, but in no count. Omitted when there are none.",
             "title": "Test Bookings"
           },
+          "unassigned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88): bookings with no owner. Ticket Sale Entries have no owner and aren't counted.",
+            "title": "Unassigned"
+          },
           "unknown_issuance": {
             "anyOf": [
               {
@@ -6305,6 +6413,17 @@
             "description": "Flight number(s) in travel order, e.g. 'PA401 / PA402'.",
             "title": "Flight Number"
           },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingOwnerView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only (gateway#88). Omitted when unassigned."
+          },
           "pnr": {
             "anyOf": [
               {
@@ -6524,6 +6643,31 @@
           "notes"
         ],
         "title": "BookingNotes",
+        "type": "object"
+      },
+      "BookingOwnerView": {
+        "description": "gateway#88: the back-office user working on a booking. Never sent to agencies or customers.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "BookingOwnerView",
         "type": "object"
       },
       "BookingPayment": {
@@ -39283,7 +39427,8 @@
                     "hold_deadlines",
                     "payment_pending",
                     "paid_not_issued",
-                    "unknown_issuance"
+                    "unknown_issuance",
+                    "unassigned"
                   ],
                   "type": "string"
                 },
@@ -39483,6 +39628,39 @@
         ]
       }
     },
+    "/v1/admin/bookings/assignees": {
+      "get": {
+        "description": "gateway#88: who a booking can be assigned to: active back-office users. Back office only.",
+        "operationId": "booking_assignees_v1_admin_bookings_assignees_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingAssignees"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Booking Assignees",
+        "tags": [
+          "admin bookings"
+        ]
+      }
+    },
     "/v1/admin/bookings/{booking_id}": {
       "get": {
         "operationId": "booking_detail_v1_admin_bookings__booking_id__get",
@@ -39535,6 +39713,67 @@
           }
         ],
         "summary": "Booking Detail",
+        "tags": [
+          "admin bookings"
+        ]
+      }
+    },
+    "/v1/admin/bookings/{booking_id}/assign": {
+      "post": {
+        "description": "gateway#88: set the booking's owner. Back office only; logged on the booking (who, to whom, previous owner).",
+        "operationId": "assign_booking_v1_admin_bookings__booking_id__assign_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingAssigned"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "404": {
+            "description": "No such booking."
+          },
+          "422": {
+            "description": "Not an active back-office user."
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assign Booking",
         "tags": [
           "admin bookings"
         ]
