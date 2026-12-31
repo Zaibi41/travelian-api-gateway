@@ -9,6 +9,7 @@ viewer without the matching permission, so they are absent from the JSON.
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -216,6 +217,11 @@ def _in_dates(booking: BookingRow, query: BookingListQuery, now: datetime) -> bo
         start, end, exclusive = bounds
         day = trip_of(booking).travel_date
         last = (end - timedelta(microseconds=1) if exclusive else end).date()
+        # Trips still to come count in the month or year they fly in, not only up to today.
+        if query.period == "this-month":
+            last = start.date().replace(day=monthrange(start.year, start.month)[1])
+        elif query.period == "this-year":
+            last = start.date().replace(month=12, day=31)
         return day is not None and start.date() <= day <= last
     value = booking.created_at
     if value is None:
