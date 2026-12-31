@@ -17,7 +17,9 @@ from app.schemas.admin_dashboard import (
     AttentionItem, AttentionQueue, BookingReport, BusinessResults, DashboardFilterOptions,
     CurrencyAmount, DashboardSummary, FilterOption, NeedsAction, Period, Product, ProductResults, ReportBucket,
 )
+from app.db.booking_owners import Owner
 from app.db.bookings import BookingRow
+from app.schemas.booking_common import BookingOwnerView
 
 DASHBOARD_PRODUCTS: dict[str, str] = {"flight": "Flights", "group": "Group", "hotel": "Hotels", "umrah": "Umrah"}
 #: The Product filter and the per-product split (All / Flights / Group). Hotel and Umrah count under All.
@@ -319,6 +321,7 @@ def build_booking_report(bookings: Iterable[BookingRow], period: Period, now: da
 
 def build_attention_queue(
     bookings: Iterable[BookingRow], query: DashboardQuery, now: datetime, window_hours: int, limit: int,
+    owners: dict[str, Owner] | None = None,
 ) -> AttentionQueue:
     """Each booking once, under its most urgent kind, only while its due time is ahead; soonest due first.
     Ignores the date filter."""
@@ -327,8 +330,10 @@ def build_attention_queue(
     for booking in scoped(bookings, query):
         kind = attention_kind(booking, now, window)
         if kind is not None:
+            owner = (owners or {}).get(booking.booking_id)  # gateway#88: back office only
             items.append(AttentionItem(booking_id=booking.booking_id, reference=booking.pnr or booking.booking_id,
-                                       type=kind, due_at=booking.hold_expires_at))
+                                       type=kind, due_at=booking.hold_expires_at,
+                                       owner=BookingOwnerView(user_id=owner.user_id, name=owner.name) if owner else None))
     latest = datetime.max.replace(tzinfo=now.tzinfo)  # Ticket Sale Entries have no due time: after the timed items
     items.sort(key=lambda item: (item.due_at or latest, ATTENTION_KINDS.index(item.type), item.booking_id))
     return AttentionQueue(total=len(items), items=items[:limit])

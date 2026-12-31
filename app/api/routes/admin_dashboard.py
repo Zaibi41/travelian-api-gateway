@@ -22,6 +22,7 @@ from app.schemas.admin_dashboard import (
     ActivityItem, AttentionQueue, BookingReport, DashboardFilterOptions, DashboardSummary, Period, Product, RecentActivity,
 )
 from app.services import admin_dashboard as figures
+from app.db import booking_owners
 from app.db import bookings as booking_store
 from app.db.bookings import BookingRow, BookingsUnavailable
 
@@ -114,7 +115,8 @@ async def attention_queue(
 ):
     query = _query(viewer, "all", product, provider)
     bookings = await run_in_threadpool(_read_bookings, viewer)
-    return figures.build_attention_queue(bookings, query, _now(), settings.dashboard_expiring_hold_hours, limit)
+    owners = await run_in_threadpool(booking_owners.read)
+    return figures.build_attention_queue(bookings, query, _now(), settings.dashboard_expiring_hold_hours, limit, owners)
 
 
 @router.get("/dashboard/filter-options", response_model=DashboardFilterOptions, response_model_exclude_none=True)
@@ -137,6 +139,7 @@ ACTIVITY_LABELS = {
     "customer_email_not_sent": "Email not sent", "customer_email_bounced": "Email bounced", "selling_price_set": "Selling price set",
     "online_payment_started": "Online payment started", "online_payment_failed": "Online payment failed",
     "online_payment_needs_review": "Online payment to review", "payment_slip_uploaded": "Payment slip uploaded",
+    "booking_assigned": "Booking assigned",
 }
 
 

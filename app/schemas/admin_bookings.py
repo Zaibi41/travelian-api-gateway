@@ -14,7 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.admin_dashboard import FilterOption
-from app.schemas.booking_common import BookingMoney, BookingStatus, BookingStatuses, IssuanceStatus, PaymentStatus  # noqa: F401 (re-exported)
+from app.schemas.booking_common import BookingMoney, BookingOwnerView, BookingStatus, BookingStatuses, IssuanceStatus, PaymentStatus  # noqa: F401 (re-exported)
 from app.schemas.group_holds import FareTermsView
 
 
@@ -56,6 +56,8 @@ class BookingListCards(BaseModel):
         None, description="Flights tab only (gateway#85): issuing timed out or was unclear, so a ticket may or may not exist; check with the "
                           "supplier (the dashboard's Unknown issuance).",
     )
+    unassigned: int | None = Field(None, description="Back office only (gateway#88): bookings with no owner. Ticket Sale Entries "
+                                                     "have no owner and aren't counted.")
 
 
 class BookingListItem(BaseModel):
@@ -75,6 +77,7 @@ class BookingListItem(BaseModel):
     airline_code: str | None = Field(None, description="First flight's airline (IATA), for the logo (#75).")
     airline_name: str | None = Field(None, description="First flight's airline name (the airline flown, not the supplier).")
     flight_number: str | None = Field(None, description="Flight number(s) in travel order, e.g. 'PA401 / PA402'.")
+    owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
 
 
 class BookingListFilterOptions(BaseModel):
@@ -500,6 +503,7 @@ class BookingDetail(BaseModel):
     pnr: str | None = None
     product: Product
     customer_or_agency: str | None = None
+    owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
     provider: str | None = Field(None, description="Omitted without the supplier names permission.")
     statuses: BookingStatuses
     amount: BookingMoney
@@ -588,6 +592,24 @@ class BookingNote(BaseModel):
 
 class BookingNotes(BaseModel):
     notes: list[BookingNote] = Field(description="Newest first.")
+
+
+class AssignBooking(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36, description="An active back-office user, from GET /admin/bookings/assignees.")
+
+
+class BookingAssigned(BaseModel):
+    owner: BookingOwnerView
+
+
+class BookingAssignee(BaseModel):
+    user_id: str
+    name: str | None = None
+    role: str
+
+
+class BookingAssignees(BaseModel):
+    users: list[BookingAssignee] = Field(description="By name.")
 
 
 class AddBookingNote(BaseModel):
