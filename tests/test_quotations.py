@@ -830,3 +830,10 @@ def test_a_typed_flight_prints_its_duration_from_the_local_times():
     assert pnr_converter.flight_minutes("LHE", "DXB", "2027-01-01T14:45", "2027-01-01T16:30") == 165  # Dubai is an hour behind
     assert pnr_converter.flight_minutes("LHE", "ZZZ", "2027-01-01T14:45", "2027-01-01T16:30") is None
     assert pnr_converter.flight_minutes("LHE", "DXB", "2027-01-01T14:45", "2027-01-01T01:00") is None
+
+
+def test_city_name_for_gwd_is_gwadar():
+    from app.services.itinerary_pdf import city
+
+    assert city("GWD") == "Gwadar"
+    assert city("khi") == "Karachi"
