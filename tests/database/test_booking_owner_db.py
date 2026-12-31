@@ -92,7 +92,7 @@ def test_agencies_never_get_the_owner(database):
     reference = save(connection, metadata)
     user(connection, metadata, AGENT, "Sara Staff")
     booking_owners.assign(reference, AGENT, ACTOR)
-    connection.execute(text("UPDATE bookings SET fare_breakdown = CAST('{\\"booked_minor\\": 100, \\"discount_minor\\": 5}' AS jsonb),"
+    connection.execute(text("UPDATE bookings SET fare_breakdown = CAST('{\"booked_minor\": 100, \"discount_minor\": 5}' AS jsonb),"
                             " source_type = 'supplier' WHERE reference = :r"), {"r": reference})
     connection.execute(text("INSERT INTO agencies (id, name, status) VALUES ('ag-88', 'Agency', 'active')"))
     connection.execute(text("UPDATE bookings SET agency_id = 'ag-88' WHERE reference = :r"), {"r": reference})
