@@ -24,7 +24,7 @@ from app.api.routes.admin_dashboard import Viewer, _now, _read_bookings
 from app.core.config import settings
 from app.core.test_provider import is_test_reference
 from app.core.field_visibility import ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser, require_super_admin
-from app.db import booking_corrections, booking_notes, booking_payments, booking_people, booking_pricing
+from app.db import booking_corrections, booking_notes, booking_payments, booking_people, booking_pricing, ticket_records
 from app.db import issuance as issuance_store
 from app.services.group_ticketing_status import ITINERARY_NOT_YET, ticketing_status
 from app.services import group_holds
@@ -65,12 +65,13 @@ async def list_bookings(
     product: Product | None = None,
     period: Period = "all",
     date_type: DateType = "created",
-    q: Annotated[str | None, Query(max_length=64, description="Booking ID or PNR.")] = None,
+    q: Annotated[str | None, Query(max_length=64, description="Booking ID, PNR, ticket number, passenger name or phone.")] = None,
     booking_status: BookingStatus | None = None,
     payment_status: PaymentStatus | None = None,
     issuance_status: IssuanceStatus | None = None,
     provider: Annotated[str | None, Query(max_length=64, description="Requires the supplier names permission.")] = None,
     agency: Annotated[str | None, Query(max_length=36)] = None,
+    issued_by: Annotated[str | None, Query(max_length=36, description="A user id from filter_options.issuers.")] = None,
     card: Annotated[Card | None, Query(description="List only the rows this card counts.")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -82,10 +83,20 @@ async def list_bookings(
         product=product, period=period, date_type=date_type, q=_clean(q), booking_status=booking_status,
         payment_status=payment_status, issuance_status=issuance_status, provider=provider,
         agency=agency.strip() if agency and agency.strip() else None, card=card, limit=limit, offset=offset,
+        issued_by=issued_by.strip() if issued_by and issued_by.strip() else None,
     )
     # issue 368: with the viewer, so the list holds the Ticket Sale Entries the dashboard counts (same rows, same viewers).
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
-    return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility)
+    tickets, matched = None, set()
+    try:
+        tickets = await run_in_threadpool(ticket_records.read)
+        if query.q:
+            matched = await run_in_threadpool(ticket_records.search, query.q)
+    except (SQLAlchemyError, HTTPException):
+        logger.warning("Ticket records read failed", exc_info=True)
+        if query.issued_by or query.card == "issued_today":  # an empty list would be wrong, not "none"
+            raise HTTPException(503, "Ticket records are not available.") from None
+    return service.build_list(bookings, query, _now(), settings.dashboard_expiring_hold_hours, viewer.visibility, tickets, matched)
 
 
 @router.get(
@@ -105,6 +116,11 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
     detail = service.build_detail(booking, viewer.visibility, people, today=_now().date(), can_record_payments=viewer.can(RECORD_PAYMENTS),
                                   can_issue_tickets=viewer.can(ISSUE_TICKETS))
     detail.can_correct = viewer.role == "super_admin"
+    try:
+        tickets = await run_in_threadpool(ticket_records.read, booking.booking_id)
+        service.add_ticket_issue(detail, tickets.get(booking.booking_id, []))
+    except (SQLAlchemyError, HTTPException):
+        logger.warning("Ticket records read failed")
     if booking.product == "group":
         detail.manual_release_notice = await group_holds.manual_release_notice_for(booking.booking_id, viewer)
     try:

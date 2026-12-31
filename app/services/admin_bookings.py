@@ -8,7 +8,7 @@ viewer without the matching permission, so they are absent from the JSON.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -47,6 +47,7 @@ class BookingListQuery:
     provider: str | None = None  # lower-case; only when the viewer may see supplier names
     agency: str | None = None  # agency id
     card: str | None = None  # a card's own rule, see CARD_RULES
+    issued_by: str | None = None  # user id of a ticket's issuer
     limit: int = 50
     offset: int = 0
 
@@ -161,7 +162,7 @@ def visible_pnr(booking: BookingRow, visibility: FieldVisibility) -> str | None:
 
 
 def _matches_text(booking: BookingRow, q: str, visibility: FieldVisibility) -> bool:
-    # Booking ID and PNR only; ticket numbers, passengers and phones are not stored yet.
+    # Booking ID and PNR; ticket numbers, passenger names and phones are searched in the database (db/ticket_records.py).
     return any(q in (value or "").lower() for value in (booking.booking_id, visible_pnr(booking, visibility)))
 
 
@@ -174,11 +175,13 @@ def _in_tab(bookings: Iterable[BookingRow], product: str | None, visibility: Fie
     return [b for b in bookings if b.product in BOOKING_PRODUCTS and (product is None or b.product == product) and visible_to(b, visibility)]
 
 
-def _filtered(bookings: list[BookingRow], query: BookingListQuery, now: datetime, visibility: FieldVisibility) -> list[BookingRow]:
+def _filtered(bookings: list[BookingRow], query: BookingListQuery, now: datetime, visibility: FieldVisibility,
+              tickets: Mapping[str, list] | None = None, matched: frozenset[str] | set[str] = frozenset()) -> list[BookingRow]:
     return [
         b for b in bookings
         if _in_dates(b, query, now)
-        and (query.q is None or _matches_text(b, query.q, visibility))
+        and (query.q is None or _matches_text(b, query.q, visibility) or b.booking_id in matched)
+        and (query.issued_by is None or any(t.issued_by_user_id == query.issued_by for t in (tickets or {}).get(b.booking_id, ())))
         and (query.booking_status is None or booking_status(b) == query.booking_status)
         and (query.payment_status is None or payment_status(b) == query.payment_status)
         and (query.issuance_status is None or issuance_status(b) == query.issuance_status)
@@ -192,7 +195,7 @@ def _open_hold(booking: BookingRow, now: datetime) -> bool:
     return booking.status in OPEN_HOLD and booking.hold_expires_at is not None and booking.hold_expires_at > now
 
 
-def card_rules(now: datetime, window_hours: int):
+def card_rules(now: datetime, window_hours: int, tickets: Mapping[str, list] | None = None):
     """Each card's rule. A card counts, and its filter lists, exactly these rows."""
     window = timedelta(hours=window_hours)
     return {
@@ -208,18 +211,24 @@ def card_rules(now: datetime, window_hours: int):
         "paid_not_issued": lambda b: booking_status(b) in PAID_NEEDS_STAFF,
         # gateway#85: the dashboard's Unknown issuance card opens this (the same rule: flights with an unknown issuing outcome).
         "unknown_issuance": lambda b: is_unknown_issuance(b),
+        # gateway#94: a ticket issued today (the dashboard's day, Pakistan time).
+        "issued_today": lambda b: any(t.issued_at is not None and t.issued_at.astimezone(now.tzinfo).date() == now.date()
+                                      for t in (tickets or {}).get(b.booking_id, ())),
     }
 
 
-def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int) -> BookingListCards:
+def build_cards(rows: list[BookingRow], product: str | None, now: datetime, window_hours: int,
+                tickets: Mapping[str, list] | None = None) -> BookingListCards:
     """Counts over the rows in the current filters (spec 7: "total records in the filter")."""
-    rules = card_rules(now, window_hours)
+    rules = card_rules(now, window_hours, tickets)
     count = lambda name: sum(rules[name](b) for b in rows)  # noqa: E731
     cards = BookingListCards(
         all_bookings=len(rows), confirmed=count("confirmed"), on_hold=count("on_hold"), cancelled=count("cancelled"),
         unpaid=count("unpaid"), expiring_soon=count("expiring_soon"), expiring_window_hours=window_hours,
         payment_pending=count("payment_pending"),  # every tab: the dashboard counts every product (travelian#368)
     )
+    if tickets is not None:
+        cards.issued_today = count("issued_today")
     if product in ("flight", "group"):
         cards.hold_deadlines = count("hold_deadlines")
     if product == "flight":
@@ -236,12 +245,14 @@ def _sort_key(booking: BookingRow) -> float:
 
 def build_list(
     bookings: Iterable[BookingRow], query: BookingListQuery, now: datetime, window_hours: int, visibility: FieldVisibility,
+    tickets: Mapping[str, list] | None = None, matched: frozenset[str] | set[str] = frozenset(),
 ) -> BookingList:
+    """tickets: each booking's tickets (db/ticket_records.py), for staff only; matched: references the search found there."""
     bookings = list(bookings)
     tab = _in_tab(bookings, query.product, visibility)
     # Cards follow every filter except the card itself, so picking a card doesn't zero the others.
-    in_filters = _filtered(tab, query, now, visibility)
-    card_rule = card_rules(now, window_hours).get(query.card) if query.card else None
+    in_filters = _filtered(tab, query, now, visibility, tickets, matched)
+    card_rule = card_rules(now, window_hours, tickets).get(query.card) if query.card else None
     # travelian#380: test bookings are listed, but no card counts them (and so a card's list doesn't show them).
     counted = [b for b in in_filters if not b.is_test]
     rows = sorted(in_filters if card_rule is None else [b for b in counted if card_rule(b)], key=_sort_key)
@@ -253,7 +264,12 @@ def build_list(
         names = {(b.provider or "").strip() for b in tab} - {""}
         options.providers = [FilterOption(value=n.lower(), label=n) for n in sorted(names, key=str.lower)]
 
-    cards = build_cards(counted, query.product, now, window_hours)
+    if tickets is not None:
+        issuers = {(t.issued_by_user_id, t.issued_by or t.issued_by_user_id)
+                   for b in tab for t in tickets.get(b.booking_id, ()) if t.issued_by_user_id}
+        options.issuers = [FilterOption(value=v, label=l) for v, l in sorted(issuers, key=lambda i: i[1].lower())]
+
+    cards = build_cards(counted, query.product, now, window_hours, tickets)
     cards.test_bookings = (len(in_filters) - len(counted)) or None  # travelian#469: the page says they aren't counted
     items = []
     for b in page:
@@ -265,6 +281,7 @@ def build_list(
         )
         if visibility.supplier_names and b.provider:
             item.provider = b.provider
+        item.ticket_numbers = [t.number for t in (tickets or {}).get(b.booking_id, ()) if t.number] or None
         items.append(item)
 
     return BookingList(
@@ -314,6 +331,14 @@ def person_booking(booking: BookingRow, visibility: FieldVisibility, ticket_numb
             row["supplier_cost"] = _money(booking.supplier_cost_minor, booking.currency)
             row["profit"] = _money((booking.total_minor or 0) - (booking.supplier_cost_minor or 0), booking.currency)
     return row
+
+
+def add_ticket_issue(detail: BookingDetail, tickets: list) -> None:
+    """Each passenger's issue time and issuer (gateway#94). The admin detail only: agencies never get staff names."""
+    by_position = {t.position: t for t in tickets}
+    for passenger in detail.passengers or []:
+        if ticket := by_position.get(passenger.position):
+            passenger.ticket_issued_at, passenger.ticket_issued_by = ticket.issued_at, ticket.issued_by
 
 
 def find_booking(bookings: Iterable[BookingRow], booking_id: str) -> BookingRow | None:

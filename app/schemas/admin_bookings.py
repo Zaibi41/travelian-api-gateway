@@ -23,7 +23,7 @@ PaymentMethod = Literal["bank_transfer", "jazzcash", "1link"]
 #: A payment as shown: also PayFast (online, recorded only by the gateway from a verified PayFast result).
 RecordedPaymentMethod = Literal["bank_transfer", "jazzcash", "1link", "payfast", "alfalah", "wallet"]
 Card = Literal["confirmed", "on_hold", "cancelled", "unpaid", "expiring_soon", "awaiting_issuance", "hold_deadlines", "payment_pending",
-               "paid_not_issued", "unknown_issuance"]
+               "paid_not_issued", "unknown_issuance", "issued_today"]
 DateType = Literal["created"]  # travel date is not stored yet
 DetailSection = Literal["itinerary", "passengers", "payments", "tickets", "servicing", "audit"]
 
@@ -43,6 +43,8 @@ class BookingListCards(BaseModel):
     unpaid: int
     expiring_soon: int
     expiring_window_hours: int
+    issued_today: int | None = Field(None, description="Bookings and Ticket Sale Entries with a ticket issued today, Pakistan time "
+                                                       "(gateway#94). Omitted on the agency list.")
     test_bookings: int | None = Field(None, description="Test bookings in the current filters: listed, but in no count. Omitted when there are none.")
     awaiting_issuance: int | None = Field(None, description="Flights tab only.")
     paid_not_issued: int | None = Field(None, description="Flights tab only: paid and no ticket, needing staff (Paid, issuance pending "
@@ -75,11 +77,15 @@ class BookingListItem(BaseModel):
     airline_code: str | None = Field(None, description="First flight's airline (IATA), for the logo (#75).")
     airline_name: str | None = Field(None, description="First flight's airline name (the airline flown, not the supplier).")
     flight_number: str | None = Field(None, description="Flight number(s) in travel order, e.g. 'PA401 / PA402'.")
+    ticket_numbers: list[str] | None = Field(None, description="Ticket numbers in traveler order (gateway#94). Omitted when there are none, "
+                                                               "and on the agency list.")
 
 
 class BookingListFilterOptions(BaseModel):
     agencies: list[FilterOption]
     providers: list[FilterOption] | None = Field(None, description="Omitted without the supplier names permission.")
+    issuers: list[FilterOption] | None = Field(None, description="Who issued tickets in this tab, for the issued_by filter (gateway#94). "
+                                                                 "Ticket Sale Entries record no issuer. Omitted on the agency list.")
 
 
 class BookingList(BaseModel):
@@ -179,6 +185,8 @@ class BookingPassenger(BaseModel):
         None, description="From the expiry date today: expired, expiring within 6 months, or valid. Omitted without an expiry.")
     infant_of_position: int | None = Field(None, description="For an infant: the position of the adult it travels with.")
     ticket_number: str | None = Field(None, description="Set when the ticket is issued.")
+    ticket_issued_at: datetime | None = Field(None, description="When the ticket was issued (gateway#94). Back office only.")
+    ticket_issued_by: str | None = Field(None, description="Who issued it: name, or email when they have no name. Back office only.")
 
 
 class BookingAuditEntry(BaseModel):

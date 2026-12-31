@@ -5990,6 +5990,18 @@
             "description": "Flights and Group Ticketing tabs: open holds not yet expired.",
             "title": "Hold Deadlines"
           },
+          "issued_today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bookings and Ticket Sale Entries with a ticket issued today, Pakistan time (gateway#94). Omitted on the agency list.",
+            "title": "Issued Today"
+          },
           "on_hold": {
             "title": "On Hold",
             "type": "integer"
@@ -6067,6 +6079,21 @@
             },
             "title": "Agencies",
             "type": "array"
+          },
+          "issuers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FilterOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who issued tickets in this tab, for the issued_by filter (gateway#94). Ticket Sale Entries record no issuer. Omitted on the agency list.",
+            "title": "Issuers"
           },
           "providers": {
             "anyOf": [
@@ -6236,6 +6263,21 @@
             ],
             "description": "A booking of the Travelian Test provider (travelian#380): show it as TEST. It is in no total, ledger or report.",
             "title": "Test"
+          },
+          "ticket_numbers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ticket numbers in traveler order (gateway#94). Omitted when there are none, and on the agency list.",
+            "title": "Ticket Numbers"
           }
         },
         "required": [
@@ -9450,6 +9492,18 @@
             ],
             "title": "Notes"
           },
+          "old_sale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Old sale: record only, no balance changes (supplier, airline ID, wallet, payables, accounts). Super Admin and Admin only; refused (403) for other roles. Default false; a correction that omits it keeps the stored value.",
+            "title": "Old Sale"
+          },
           "passenger_name": {
             "anyOf": [
               {
@@ -9556,6 +9610,19 @@
               }
             ],
             "title": "Route"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the sale counts on (Pakistan time): in All sales, reports, Customer Dues and the activity feed. Default: the day Issued on / Booked on falls on, else today. Past days are allowed, future days refused. When sent, a Booked on (and an Issued on, for an issued ticket) that isn't sent comes from it. A correction that omits it keeps the stored one.",
+            "title": "Sale Date"
           },
           "sale_minor": {
             "default": 0,
@@ -21611,11 +21678,65 @@
             "title": "Cost Minor",
             "type": "integer"
           },
+          "document_expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Expiry"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only Super Admin and Admin ever read it back in full; others get the last 4 characters. A masked value (with *) is never saved.",
+            "title": "Document Number"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PSPT",
+                  "NATI"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Passport (PSPT) or CNIC (NATI), as in the person form.",
+            "title": "Document Type"
+          },
           "name": {
             "maxLength": 160,
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved person this passenger is.",
+            "title": "Person Id"
           },
           "sale_minor": {
             "maximum": 100000000000.0,
@@ -21709,9 +21830,59 @@
           "cost": {
             "$ref": "#/components/schemas/BookingMoney"
           },
+          "document_expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Expiry"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Full for Super Admin and Admin; others get only the last 4 characters.",
+            "title": "Document Number"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PSPT",
+                  "NATI"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Type"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
           },
           "position": {
             "title": "Position",
@@ -27245,6 +27416,11 @@
             "title": "Number",
             "type": "integer"
           },
+          "old_sale": {
+            "default": false,
+            "title": "Old Sale",
+            "type": "boolean"
+          },
           "passengers": {
             "items": {
               "$ref": "#/components/schemas/SaleDetailPassenger"
@@ -27357,6 +27533,18 @@
           },
           "sale": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Date"
           },
           "servicing": {
             "anyOf": [
@@ -27496,9 +27684,59 @@
             ],
             "description": "Only with the cost and margin permission."
           },
+          "document_expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Expiry"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Full for Super Admin and Admin; others get only the last 4 characters.",
+            "title": "Document Number"
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PSPT",
+                  "NATI"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Type"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
           },
           "sale": {
             "$ref": "#/components/schemas/BookingMoney"
@@ -27859,6 +28097,18 @@
             ],
             "title": "Notes"
           },
+          "old_sale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Old sale: record only, no balance changes (supplier, airline ID, wallet, payables, accounts). Super Admin and Admin only; refused (403) for other roles. Default false; a correction that omits it keeps the stored value.",
+            "title": "Old Sale"
+          },
           "passenger_name": {
             "anyOf": [
               {
@@ -27958,6 +28208,19 @@
               }
             ],
             "title": "Route"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the sale counts on (Pakistan time): in All sales, reports, Customer Dues and the activity feed. Default: the day Issued on / Booked on falls on, else today. Past days are allowed, future days refused. When sent, a Booked on (and an Issued on, for an issued ticket) that isn't sent comes from it. A correction that omits it keeps the stored one.",
+            "title": "Sale Date"
           },
           "sale_minor": {
             "default": 0,
@@ -28357,6 +28620,12 @@
             "title": "Number",
             "type": "integer"
           },
+          "old_sale": {
+            "default": false,
+            "description": "Recorded only: it changes no balance.",
+            "title": "Old Sale",
+            "type": "boolean"
+          },
           "passenger_name": {
             "title": "Passenger Name",
             "type": "string"
@@ -28479,6 +28748,19 @@
           },
           "sale": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "sale_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the sale counts on (Pakistan time).",
+            "title": "Sale Date"
           },
           "state": {
             "enum": [
@@ -35279,6 +35561,31 @@
             "title": "Position",
             "type": "integer"
           },
+          "ticket_issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the ticket was issued (gateway#94). Back office only.",
+            "title": "Ticket Issued At"
+          },
+          "ticket_issued_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who issued it: name, or email when they have no name. Back office only.",
+            "title": "Ticket Issued By"
+          },
           "ticket_number": {
             "anyOf": [
               {
@@ -38601,7 +38908,7 @@
             }
           },
           {
-            "description": "Booking ID or PNR.",
+            "description": "Booking ID, PNR, ticket number, passenger name or phone.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -38615,7 +38922,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Booking ID or PNR.",
+              "description": "Booking ID, PNR, ticket number, passenger name or phone.",
               "title": "Q"
             }
           },
@@ -38729,6 +39036,25 @@
             }
           },
           {
+            "description": "A user id from filter_options.issuers.",
+            "in": "query",
+            "name": "issued_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A user id from filter_options.issuers.",
+              "title": "Issued By"
+            }
+          },
+          {
             "description": "List only the rows this card counts.",
             "in": "query",
             "name": "card",
@@ -38746,7 +39072,8 @@
                     "hold_deadlines",
                     "payment_pending",
                     "paid_not_issued",
-                    "unknown_issuance"
+                    "unknown_issuance",
+                    "issued_today"
                   ],
                   "type": "string"
                 },
@@ -40383,7 +40710,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -40515,7 +40842,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -40579,7 +40906,7 @@
             "description": "negative_balance (D52), already settled, refund closed."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -41562,7 +41889,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -41716,7 +42043,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -41834,7 +42161,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -42797,7 +43124,7 @@
             "description": "Not allowed for this role."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -42843,7 +43170,7 @@
             "description": "Not allowed for this role."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -42907,7 +43234,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -43029,7 +43356,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -44358,7 +44685,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -45266,7 +45593,7 @@
             "description": "Caller doesn't have the Finance permission."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -45385,7 +45712,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -45505,7 +45832,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -45632,7 +45959,7 @@
             "description": "Caller doesn't have the Finance permission."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -45810,7 +46137,7 @@
             "description": "Caller doesn't have the Finance permission."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -45969,7 +46296,7 @@
             "description": "Not allowed for this role."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46033,7 +46360,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46096,7 +46423,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46176,7 +46503,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46425,7 +46752,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46489,7 +46816,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46662,7 +46989,7 @@
             "description": "negative_balance (D52)."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46903,7 +47230,7 @@
             "description": "insufficient_wallet, below_zero, negative_balance or not_chargeable."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -46960,7 +47287,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -47084,7 +47411,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -47220,7 +47547,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -47277,7 +47604,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -47341,7 +47668,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -47404,7 +47731,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -47468,7 +47795,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -47590,7 +47917,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Database not available."
@@ -47802,7 +48129,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Pricing rules unavailable."
@@ -47926,7 +48253,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Pricing rules unavailable."
@@ -48967,7 +49294,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Not available."
@@ -53692,7 +54019,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Not available."
@@ -53902,7 +54229,7 @@
             "description": "Super Admin only."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Not available."
@@ -54079,7 +54406,7 @@
             "description": "Super Admin only."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Not available."
@@ -55517,7 +55844,8 @@
                     "hold_deadlines",
                     "payment_pending",
                     "paid_not_issued",
-                    "unknown_issuance"
+                    "unknown_issuance",
+                    "issued_today"
                   ],
                   "type": "string"
                 },
@@ -55870,7 +56198,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -55908,7 +56236,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -55954,7 +56282,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56015,7 +56343,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56054,7 +56382,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56092,7 +56420,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56140,7 +56468,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56202,7 +56530,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56276,7 +56604,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56322,7 +56650,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56383,7 +56711,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56434,7 +56762,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56550,7 +56878,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56641,7 +56969,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56680,7 +57008,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56728,7 +57056,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -56805,7 +57133,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56851,7 +57179,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56912,7 +57240,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -56973,7 +57301,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -57034,7 +57362,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -57072,7 +57400,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -57133,7 +57461,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -57479,7 +57807,7 @@
             "description": "That receipt file was already used."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -57612,7 +57940,7 @@
             "description": "Not an agency user with an active agency."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "503": {
             "description": "Service Unavailable"
@@ -61321,7 +61649,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "429": {
             "description": "Too Many Requests"
@@ -61398,7 +61726,7 @@
             "description": "Not open for changes: paid, part paid, issued, closed or any other state."
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "429": {
             "description": "Too Many Requests"
@@ -61597,7 +61925,7 @@
             "description": "Conflict"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "429": {
             "description": "Too Many Requests"
@@ -61671,7 +61999,7 @@
             "description": "Not Found"
           },
           "422": {
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           },
           "429": {
             "description": "Too Many Requests"

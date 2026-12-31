@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import text
 
 from app.core.test_provider import TEST_PROVIDER
-from app.db import agencies, finance, test_ledger
+from app.db import agencies, finance, test_ledger, ticket_records
 from app.db.supplier_bookings import _event
 
 RELEASE_PENDING, RELEASE_DONE, RELEASE_FAILED = "pending", "released", "failed"
@@ -577,6 +577,7 @@ def record_tickets(reference: str, actor: str, final_pnr: str, tickets: dict[int
             if number != current[position]:
                 connection.execute(text("UPDATE booking_travelers SET ticket_number = :n WHERE booking_id = :b AND position = :p"),
                                    {"n": number, "b": booking.id, "p": position})
+                ticket_records.stamp_number(connection, booking.id, position, number, actor)
         ticketed = bool(merged) and all(merged.values())
         connection.execute(
             text("UPDATE bookings SET supplier_response = COALESCE(supplier_response, '{}'::jsonb) || jsonb_build_object('final_pnr', CAST(:p AS text)),"
