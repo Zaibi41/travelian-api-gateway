@@ -5516,6 +5516,22 @@
             "title": "Source",
             "type": "string"
           },
+          "source_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Own airline ID or supplier. Only with the supplier names permission. Omitted when not known.",
+            "title": "Source Type"
+          },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
           },
@@ -5540,6 +5556,25 @@
               }
             ],
             "description": "Omitted without the cost and margin permission."
+          },
+          "supplier_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pnr_created",
+                  "pnr_active",
+                  "time_limit_near",
+                  "supplier_cancelled",
+                  "schedule_changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the airline or supplier says (flights and group). Back office only. Omitted when nothing is known.",
+            "title": "Supplier Status"
           },
           "test": {
             "anyOf": [
@@ -6319,8 +6354,43 @@
             "title": "Sample",
             "type": "boolean"
           },
+          "source_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Own airline ID or supplier. Back office with the supplier names permission only. Omitted when not known.",
+            "title": "Source Type"
+          },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
+          },
+          "supplier_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pnr_created",
+                  "pnr_active",
+                  "time_limit_near",
+                  "supplier_cancelled",
+                  "schedule_changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the airline or supplier says (flights and group). Back office only. Omitted when nothing is known.",
+            "title": "Supplier Status"
           },
           "test": {
             "anyOf": [
@@ -39370,6 +39440,53 @@
               ],
               "description": "Time left on the hold.",
               "title": "Ttl"
+            }
+          },
+          {
+            "description": "What the airline or supplier says.",
+            "in": "query",
+            "name": "supplier_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pnr_created",
+                    "pnr_active",
+                    "time_limit_near",
+                    "supplier_cancelled",
+                    "schedule_changed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the airline or supplier says.",
+              "title": "Supplier Status"
+            }
+          },
+          {
+            "description": "Requires the supplier names permission.",
+            "in": "query",
+            "name": "source_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "own_airline_id",
+                    "supplier"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Requires the supplier names permission.",
+              "title": "Source Type"
             }
           },
           {

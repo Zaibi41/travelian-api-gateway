@@ -35,6 +35,7 @@ from app.schemas.admin_bookings import HotelStayView
 from app.schemas.admin_bookings import AddBookingNote, BookingNote, BookingNotes, CorrectionResult, CustomerNameCorrection, TravelerCorrection
 from app.schemas.admin_bookings import (
     BookingDetail, BookingList, BookingMoney, ResendEmailResult, CustomerEmailChange, CustomerEmailChanged, CustomerContactChange, CustomerContactChanged, BookingPayment, BookingStatus, Card, AdminDateType, TripType, TtlBucket, IssuanceAttempt, IssuanceChecklist, IssuanceRequest, ReholdBody, ReholdResult, SupplierBookingView,
+    SourceType, SupplierStatus,
     IssuanceResolveRequest, IssuanceResult, IssuanceStatus, PaymentStatus, Product, RecordPaymentRequest, RecordPaymentResponse,
     TicketNumber, SellingPriceResult, SetSellingPriceRequest, IssueTicketRequest,
 )
@@ -78,18 +79,23 @@ async def list_bookings(
     route: Annotated[str | None, Query(max_length=200, description="A value of filter_options.routes.")] = None,
     trip_type: TripType | None = None,
     ttl: Annotated[TtlBucket | None, Query(description="Time left on the hold.")] = None,
+    supplier_status: Annotated[SupplierStatus | None, Query(description="What the airline or supplier says.")] = None,
+    source_type: Annotated[SourceType | None, Query(description="Requires the supplier names permission.")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     provider = _clean(provider)
     if provider and not viewer.visibility.supplier_names:
         raise HTTPException(403, "Filtering by provider requires the supplier names permission.")
+    if source_type and not viewer.visibility.supplier_names:
+        raise HTTPException(403, "Filtering by source type requires the supplier names permission.")
     query = service.BookingListQuery(
         product=product, period=period, date_type=date_type, q=_clean(q), booking_status=booking_status,
         payment_status=payment_status, issuance_status=issuance_status, provider=provider,
         agency=agency.strip() if agency and agency.strip() else None, card=card, limit=limit, offset=offset,
         channel=channel, created_by=created_by.strip() if created_by and created_by.strip() else None,
         airline=_clean(airline), route=_clean(route), trip_type=trip_type, ttl=ttl,
+        supplier_status=supplier_status, source_type=source_type,
     )
     # issue 368: with the viewer, so the list holds the Ticket Sale Entries the dashboard counts (same rows, same viewers).
     bookings = await run_in_threadpool(_read_bookings, viewer, True)
@@ -113,6 +119,7 @@ async def booking_detail(viewer: Viewer, booking_id: Annotated[str, Path(max_len
     detail = service.build_detail(booking, viewer.visibility, people, today=_now().date(), can_record_payments=viewer.can(RECORD_PAYMENTS),
                                   can_issue_tickets=viewer.can(ISSUE_TICKETS))
     detail.can_correct = viewer.role == "super_admin"
+    detail.supplier_status = service.supplier_status(booking, _now(), settings.dashboard_expiring_hold_hours)
     if booking.product == "group":
         detail.manual_release_notice = await group_holds.manual_release_notice_for(booking.booking_id, viewer)
     try:

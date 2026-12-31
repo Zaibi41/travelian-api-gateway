@@ -58,6 +58,10 @@ class BookingRow:
     sale_return: bool | None = None
     #: A Ticket Sale Entry counted with the bookings (issue 320): the money received on it ("TSE-N" rows only; None for bookings).
     ticket_sale_received_minor: int | None = None
+    #: gateway#92: "own_airline_id" or "supplier" (migration 0090); None when not known. Supplier names permission only.
+    source_type: str | None = None
+    #: gateway#92: the supplier's own record shows the current reservation cancelled.
+    supplier_cancelled: bool = False
 
     @property
     def is_test(self) -> bool:
@@ -75,7 +79,12 @@ _SELECT = text(
            b.supplier_cost_minor, b.import_source, b.agency_id, a.name AS agency_name, b.updated_at,
            NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), '') AS customer_name, b.itinerary,
            b.supplier_response ->> 'final_pnr' AS final_pnr, b.cost_known,
-           NULLIF(TRIM(u.display_name), '') AS created_by_name, b.created_by_user_id, u.email AS created_by_email
+           NULLIF(TRIM(u.display_name), '') AS created_by_name, b.created_by_user_id, u.email AS created_by_email,
+           to_jsonb(b) ->> 'source_type' AS source_type,
+           (b.supplier_response #>> '{supplier_amounts,cancel_status}' = '1' OR (
+               SELECT e.action FROM booking_events e WHERE e.booking_id = b.id
+                  AND e.action IN ('supplier_cancelled', 'supplier_cancel_confirmed', 'rehold_created')
+                ORDER BY e.created_at DESC LIMIT 1) <> 'rehold_created') AS supplier_cancelled
        FROM bookings b LEFT JOIN agencies a ON a.id = b.agency_id
        LEFT JOIN users u ON u.id = b.created_by_user_id
        LEFT JOIN booking_customers c ON c.booking_id = b.id
@@ -113,6 +122,7 @@ def _row(row) -> BookingRow:
         itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, final_pnr=row.get("final_pnr") or None,
         cost_known=row.get("cost_known", True) is not False, created_by_name=row.get("created_by_name"),
         created_by_user_id=row.get("created_by_user_id"), created_by_email=row.get("created_by_email"),
+        source_type=row.get("source_type"), supplier_cancelled=bool(row.get("supplier_cancelled")),
     )
 
 
