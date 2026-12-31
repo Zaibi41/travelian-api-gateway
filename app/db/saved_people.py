@@ -90,6 +90,12 @@ class Person:
     documents: list[Document] = field(default_factory=list)
     last_booking_at: datetime | None = None
     match: str | None = None  # search: document, contact or name
+    bookings_count: int = 0
+    flag_reason: str | None = None  # the open (restricted) flag, if any
+    flagged_at: datetime | None = None
+    flagged_by_user_id: str | None = None
+    latest_note: str | None = None
+    notes_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -149,18 +155,216 @@ def _documents(connection, person_ids: list[str]) -> dict[str, list[Document]]:
     return found
 
 
-_PERSON_SELECT = """SELECT p.id, p.owner_agency_id, p.title, p.first_name, p.last_name, p.date_of_birth, p.nationality, p.phone_code,
-       p.phone, p.email, p.merged_into_id, p.passport_single_name, p.father_husband_name, p.other_names, p.name_note,
-       (SELECT max(b.created_at) FROM bookings b WHERE b.id IN (
+_LINKED_BOOKINGS = """FROM bookings b WHERE b.id IN (
             SELECT booking_id FROM booking_customers WHERE person_id = p.id
-            UNION SELECT booking_id FROM booking_travelers WHERE person_id = p.id)) AS last_booking_at
+            UNION SELECT booking_id FROM booking_travelers WHERE person_id = p.id)"""
+_LAST_BOOKING = f"(SELECT max(b.created_at) {_LINKED_BOOKINGS})"
+
+_PERSON_SELECT = f"""SELECT p.id, p.owner_agency_id, p.title, p.first_name, p.last_name, p.date_of_birth, p.nationality, p.phone_code,
+       p.phone, p.email, p.merged_into_id, p.passport_single_name, p.father_husband_name, p.other_names, p.name_note,
+       {_LAST_BOOKING} AS last_booking_at,
+       (SELECT count(*) {_LINKED_BOOKINGS}) AS bookings_count
   FROM saved_people p"""
 
 
 def _people(connection, where: str, params: dict[str, Any], match: str | None = None) -> list[Person]:
     rows = connection.execute(text(f"{_PERSON_SELECT} WHERE {where}"), params).mappings().all()
-    docs = _documents(connection, [row["id"] for row in rows])
-    return [Person(**row, documents=docs.get(row["id"], []), match=match) for row in rows]
+    ids = [row["id"] for row in rows]
+    docs = _documents(connection, ids)
+    extras = _flags_and_notes(connection, ids)
+    return [Person(**row, documents=docs.get(row["id"], []), match=match, **extras.get(row["id"], {})) for row in rows]
+
+
+def flags_available(connection) -> bool:
+    """False until migration 0089 has run. The gateway is deployed before the migration, and people (and holds) must keep
+    working in between."""
+    return connection.scalar(text("SELECT to_regclass('saved_person_flags') IS NOT NULL AND to_regclass('saved_person_notes') IS NOT NULL"))
+
+
+def _require_flags(connection) -> None:
+    if not flags_available(connection):
+        raise PeopleError(503, "flags_not_available", "Flags and notes are not available yet.")
+
+
+def _flags_and_notes(connection, person_ids: list[str]) -> dict[str, dict[str, Any]]:
+    if not person_ids or not flags_available(connection):
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    for row in connection.execute(
+        text("SELECT person_id, reason AS flag_reason, flagged_at, flagged_by_user_id FROM saved_person_flags"
+             " WHERE person_id = ANY(:ids) AND cleared_at IS NULL"), {"ids": person_ids},
+    ).mappings():
+        found.setdefault(row["person_id"], {}).update({k: v for k, v in row.items() if k != "person_id"})
+    for row in connection.execute(
+        text("SELECT person_id, count(*) AS notes_count, (array_agg(note ORDER BY created_at DESC))[1] AS latest_note"
+             " FROM saved_person_notes WHERE person_id = ANY(:ids) GROUP BY person_id"), {"ids": person_ids},
+    ).mappings():
+        found.setdefault(row["person_id"], {}).update({k: v for k, v in row.items() if k != "person_id"})
+    return found
+
+
+# ---------- list filters and counts ----------
+
+@dataclass(frozen=True)
+class PeopleFilters:
+    """Filters of the Customers and Travelers lists. today and expiry_limit (today plus six months) give document validity."""
+
+    today: date
+    expiry_limit: date
+    last_booking: tuple[datetime, datetime, bool] | None = None  # (start, end, end_exclusive)
+    document_validity: str | None = None  # valid, expiring or expired
+    flag: str | None = None  # normal or restricted
+    nationality: str | None = None
+    document_expiry_from: date | None = None
+    document_expiry_to: date | None = None
+    customer_id: str | None = None  # travelers on this customer's bookings
+
+
+_HAS_DOCUMENT = "EXISTS (SELECT 1 FROM saved_person_documents d WHERE d.person_id = p.id AND d.removed_at IS NULL AND {})"
+_VALIDITY = {
+    "expired": "d.document_expiry < :f_today",
+    "expiring": "d.document_expiry >= :f_today AND d.document_expiry < :f_limit",
+    "valid": "d.document_expiry >= :f_limit",
+}
+_FLAGGED = "EXISTS (SELECT 1 FROM saved_person_flags f WHERE f.person_id = p.id AND f.cleared_at IS NULL)"
+
+
+def _filter_clause(connection, filters: PeopleFilters | None) -> tuple[str, dict[str, Any]]:
+    """Extra conditions (each starting with AND) on saved_people p, with their parameters."""
+    if filters is None:
+        return "", {}
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+    if filters.last_booking:
+        start, end, end_exclusive = filters.last_booking
+        clauses.append(f"{_LAST_BOOKING} >= :f_start AND {_LAST_BOOKING} {'<' if end_exclusive else '<='} :f_end")
+        params |= {"f_start": start, "f_end": end}
+    if filters.document_validity:
+        clauses.append(_HAS_DOCUMENT.format(_VALIDITY[filters.document_validity]))
+        params |= {"f_today": filters.today, "f_limit": filters.expiry_limit}
+    if filters.flag:
+        _require_flags(connection)
+        clauses.append(_FLAGGED if filters.flag == "restricted" else f"NOT {_FLAGGED}")
+    if filters.nationality:
+        clauses.append("p.nationality = :f_nationality")
+        params["f_nationality"] = filters.nationality
+    expiry = []
+    if filters.document_expiry_from:
+        expiry.append("d.document_expiry >= :f_expiry_from")
+        params["f_expiry_from"] = filters.document_expiry_from
+    if filters.document_expiry_to:
+        expiry.append("d.document_expiry <= :f_expiry_to")
+        params["f_expiry_to"] = filters.document_expiry_to
+    if expiry:
+        clauses.append(_HAS_DOCUMENT.format(" AND ".join(expiry)))
+    if filters.customer_id:
+        clauses.append("p.id IN (SELECT t.person_id FROM booking_travelers t JOIN booking_customers c ON c.booking_id = t.booking_id"
+                       " JOIN saved_people o ON o.id = c.person_id WHERE o.id = :f_customer AND " + _owner_clause("o.owner_agency_id") + ")")
+        params["f_customer"] = filters.customer_id
+    return "".join(f" AND {clause}" for clause in clauses), params
+
+
+# Same name, and the same date of birth, or the same email or phone where one date of birth is missing. A shared phone or
+# email alone never counts (many customers carry the agency's own, travelian#538). Pairs staff chose to keep separate
+# are left out.
+_DUPLICATE = """EXISTS (SELECT 1 FROM saved_people o WHERE o.owner_agency_id IS NOT DISTINCT FROM :owner AND o.merged_into_id IS NULL
+    AND o.id <> p.id AND lower(o.first_name) = lower(p.first_name) AND lower(o.last_name) = lower(p.last_name)
+    AND (o.date_of_birth = p.date_of_birth OR ((o.date_of_birth IS NULL OR p.date_of_birth IS NULL)
+         AND (o.email_normalized = p.email_normalized OR o.phone_normalized = p.phone_normalized)))
+    AND NOT EXISTS (SELECT 1 FROM saved_person_events e WHERE e.action = 'duplicate_choice' AND e.details ->> 'choice' = 'keep_separate'
+         AND ((e.person_id = p.id AND e.details ->> 'other_person_id' = o.id) OR (e.person_id = o.id AND e.details ->> 'other_person_id' = p.id))))"""
+
+
+def counts(owner: str | None, today: date, expiry_limit: date, new_in: tuple[datetime, datetime, bool] | None) -> dict[str, int | None]:
+    """The summary cards, over this owner's live (not merged) people. flagged is None until migration 0089 has run."""
+    params: dict[str, Any] = {"owner": owner, "f_today": today, "f_limit": expiry_limit}
+    new = "count(*)"
+    if new_in:
+        start, end, end_exclusive = new_in
+        new = f"count(*) FILTER (WHERE p.created_at >= :f_start AND p.created_at {'<' if end_exclusive else '<='} :f_end)"
+        params |= {"f_start": start, "f_end": end}
+    with agencies.application_engine().begin() as connection:
+        flagged = f"count(*) FILTER (WHERE {_FLAGGED})" if flags_available(connection) else "NULL"
+        row = connection.execute(text(
+            f"SELECT count(*) AS total, {new} AS new,"
+            f" count(*) FILTER (WHERE {_DUPLICATE}) AS possible_duplicates,"
+            f" count(*) FILTER (WHERE {_HAS_DOCUMENT.format(_VALIDITY['expiring'])}) AS documents_expiring,"
+            " count(*) FILTER (WHERE p.date_of_birth IS NULL OR coalesce(p.nationality, '') = ''"
+            "   OR (p.passport_single_name AND trim(p.first_name) = '' AND trim(p.last_name) = '')"
+            "   OR (NOT p.passport_single_name AND (trim(p.first_name) = '' OR trim(p.last_name) = ''))) AS missing_details,"
+            f" {flagged} AS flagged"
+            f" FROM saved_people p WHERE {_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"), params).mappings().one()
+    return dict(row)
+
+
+# ---------- flags and notes ----------
+
+def _live(connection, owner: str | None, person_id: str) -> Person:
+    person = load(connection, owner, person_id, lock=True)
+    if person.merged_into_id:
+        raise PeopleError(409, "person_merged", "That person was merged into another record.", merged_into_id=person.merged_into_id)
+    return person
+
+
+def _clear_flag(connection, actor: str, person_id: str) -> bool:
+    return bool(connection.execute(
+        text("UPDATE saved_person_flags SET cleared_at = clock_timestamp(), cleared_by_user_id = :a"
+             " WHERE person_id = :p AND cleared_at IS NULL"), {"a": actor, "p": person_id}).rowcount)
+
+
+def set_flag(owner: str | None, actor: str, person_id: str, reason: str) -> None:
+    """Flag a person as restricted. Flagging again replaces the reason; the old one stays in the history. The audit event
+    carries ids only, never the reason's text."""
+    with agencies.application_engine().begin() as connection:
+        _require_flags(connection)
+        _live(connection, owner, person_id)
+        _clear_flag(connection, actor, person_id)
+        flag_id = str(uuid4())
+        connection.execute(text("INSERT INTO saved_person_flags (id, person_id, reason, flagged_by_user_id) VALUES (:id, :p, :r, :a)"),
+                           {"id": flag_id, "p": person_id, "r": reason, "a": actor})
+        _event(connection, person_id, actor, "flagged", {"flag_id": flag_id})
+
+
+def clear_flag(owner: str | None, actor: str, person_id: str) -> None:
+    with agencies.application_engine().begin() as connection:
+        _require_flags(connection)
+        _live(connection, owner, person_id)
+        if not _clear_flag(connection, actor, person_id):
+            raise PeopleError(404, "flag_not_found", "This person isn't flagged.")
+        _event(connection, person_id, actor, "flag_cleared", {})
+
+
+def add_note(owner: str | None, actor: str, person_id: str, note: str) -> None:
+    with agencies.application_engine().begin() as connection:
+        _require_flags(connection)
+        _live(connection, owner, person_id)
+        note_id = str(uuid4())
+        connection.execute(text("INSERT INTO saved_person_notes (id, person_id, note, created_by_user_id) VALUES (:id, :p, :n, :a)"),
+                           {"id": note_id, "p": person_id, "n": note, "a": actor})
+        _event(connection, person_id, actor, "note_added", {"note_id": note_id})
+
+
+def notes(owner: str | None, person_id: str) -> list[dict[str, Any]]:
+    """The person's notes, newest first."""
+    with agencies.application_engine().begin() as connection:
+        _require_flags(connection)
+        load(connection, owner, person_id)
+        rows = connection.execute(text("SELECT id, note, created_by_user_id, created_at FROM saved_person_notes"
+                                       " WHERE person_id = :p ORDER BY created_at DESC"), {"p": person_id}).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def _move_flags_and_notes(connection, actor: str, source_id: str, target_id: str) -> None:
+    """On a merge: notes and flag history move to the kept record, so a restriction is never lost. When both are
+    flagged, the kept record's own flag stays open."""
+    if not flags_available(connection):
+        return
+    both = connection.scalar(text("SELECT count(*) FROM saved_person_flags WHERE person_id IN (:s, :t) AND cleared_at IS NULL"),
+                             {"s": source_id, "t": target_id}) == 2
+    if both:
+        _clear_flag(connection, actor, source_id)
+    for table in ("saved_person_flags", "saved_person_notes"):
+        connection.execute(text(f"UPDATE {table} SET person_id = :t WHERE person_id = :s"), {"t": target_id, "s": source_id})
 
 
 def load(connection, owner: str | None, person_id: str, lock: bool = False) -> Person:
@@ -250,24 +454,25 @@ def _check_document_free(connection, owner: str | None, document: DocumentInput,
 
 # ---------- endpoints ----------
 
-def search(owner: str | None, q: str, limit: int = 20) -> list[Person]:
+def search(owner: str | None, q: str, limit: int = 20, filters: PeopleFilters | None = None) -> list[Person]:
     """Exact full document number first, then phone or email, then name prefix. Merged people excluded."""
     q = q.strip()
     results: list[Person] = []
     with agencies.application_engine().begin() as connection:
-        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"
+        extra, filtered = _filter_clause(connection, filters)
+        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL{extra}"
         numbers = {pii.normalize_document(q), pii.normalize_document(q, "NATI", "PAK")} - {""}
         if numbers:
             results += _people(connection, f"{live} AND p.id IN (SELECT person_id FROM saved_person_documents WHERE removed_at IS NULL"
                                " AND coalesce(owner_agency_id, '') = coalesce(:owner, '') AND document_number_normalized = ANY(:numbers))",
-                               {"owner": owner, "numbers": list(numbers)}, "document")
+                               {"owner": owner, "numbers": list(numbers), **filtered}, "document")
         email = pii.normalize_email(q) if "@" in q else None
         digits = "".join(ch for ch in q if ch.isdigit())
         if email:
-            results += _people(connection, f"{live} AND p.email_normalized = :email", {"owner": owner, "email": email}, "contact")
+            results += _people(connection, f"{live} AND p.email_normalized = :email", {"owner": owner, "email": email, **filtered}, "contact")
         elif len(digits) >= 7 and len(digits) == len(q.replace(" ", "").replace("+", "").replace("-", "")):
             results += _people(connection, f"{live} AND (p.phone_normalized = :phone OR p.phone_normalized LIKE :suffix)",
-                               {"owner": owner, "phone": digits.lstrip("0"), "suffix": "%" + digits.lstrip("0")}, "contact")
+                               {"owner": owner, "phone": digits.lstrip("0"), "suffix": "%" + digits.lstrip("0"), **filtered}, "contact")
         words = q.lower().split()
         if words and not email:
             if len(words) == 1:
@@ -275,7 +480,7 @@ def search(owner: str | None, q: str, limit: int = 20) -> list[Person]:
             else:
                 where = "((lower(p.first_name) LIKE :a AND lower(p.last_name) LIKE :b) OR (lower(p.last_name) LIKE :a AND lower(p.first_name) LIKE :b))"
                 params = {"a": words[0] + "%", "b": " ".join(words[1:]) + "%"}
-            results += _people(connection, f"{live} AND {where} ORDER BY p.last_name, p.first_name LIMIT :limit", {"owner": owner, **params, "limit": limit}, "name")
+            results += _people(connection, f"{live} AND {where} ORDER BY p.last_name, p.first_name LIMIT :limit", {"owner": owner, **params, "limit": limit, **filtered}, "name")
     seen, unique = set(), []
     for person in results:
         if person.id not in seen:
@@ -333,13 +538,14 @@ def typeahead(owner: str | None, q: str, kind: str, limit: int = 8) -> list[Pers
     return unique[:limit]
 
 
-def recent(owner: str | None, limit: int = 50) -> list[Person]:
+def recent(owner: str | None, limit: int = 50, filters: PeopleFilters | None = None) -> list[Person]:
     """The most recent saved people, for the register's first page: latest booking first (people
     never booked last), then the most recently saved or edited. Merged people excluded."""
     with agencies.application_engine().begin() as connection:
-        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"
+        extra, filtered = _filter_clause(connection, filters)
+        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL{extra}"
         return _people(connection, f"{live} ORDER BY last_booking_at DESC NULLS LAST, p.updated_at DESC, p.id LIMIT :limit",
-                       {"owner": owner, "limit": limit})
+                       {"owner": owner, "limit": limit, **filtered})
 
 
 def get(owner: str | None, person_id: str) -> tuple[Person, list[dict[str, Any]]]:
@@ -506,6 +712,7 @@ def merge(owner: str | None, actor: str, source_id: str, target_id: str, reason:
                 moved += 1
         links = sum(connection.execute(text(f"UPDATE {table} SET person_id = :t WHERE person_id = :s"), {"t": target_id, "s": source_id}).rowcount
                     for table in ("booking_customers", "booking_travelers"))
+        _move_flags_and_notes(connection, actor, source_id, target_id)
         connection.execute(text("UPDATE saved_people SET merged_into_id = :t, updated_at = now(), revision = revision + 1 WHERE id = :s"),
                            {"t": target_id, "s": source_id})
         _event(connection, source_id, actor, "merged_into", {"other_person_id": target_id, "reason": reason})

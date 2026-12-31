@@ -26,6 +26,12 @@ settings; holds, the Passengers tab and saved people work with no extra setup.
   document is a **possible duplicate**: nothing is merged automatically. Staff choose (add to that
   person, or keep separate) or merge two people deliberately (permission, reason, logged).
 
+## Flags and notes (migration 0089)
+- `saved_person_flags` holds a restricted flag with its reason (one open flag per person; cleared flags are kept).
+  `saved_person_notes` holds staff notes. Both follow the person's owner scope and need manage_people to change.
+- Audit events carry ids only, never the reason or note text. A merge moves flags and notes to the kept record.
+- Until migration 0089 has run, people work as before; flag and note endpoints answer 503 `flags_not_available`.
+
 ## Full values on read (no masking)
 - Back-office API responses carry the stored values in full: document number, date of birth, document
   expiry (with a validity status: valid, expiring within 6 months, expired), phone and email. This

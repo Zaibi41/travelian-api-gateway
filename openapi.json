@@ -12941,6 +12941,21 @@
         "title": "FinanceReport",
         "type": "object"
       },
+      "FlagInput": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "FlagInput",
+        "type": "object"
+      },
       "FlightCalendar": {
         "properties": {
           "days": {
@@ -20512,6 +20527,21 @@
           "expiring_window_hours"
         ],
         "title": "NeedsAction",
+        "type": "object"
+      },
+      "NoteInput": {
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "NoteInput",
         "type": "object"
       },
       "NotificationList": {
@@ -29675,6 +29705,56 @@
         "title": "SavedDocument",
         "type": "object"
       },
+      "SavedPeopleCounts": {
+        "description": "Summary cards over the caller's own saved people (merged records excluded).",
+        "properties": {
+          "documents_expiring": {
+            "description": "People with an ID card or passport expiring within 6 months (not yet expired).",
+            "title": "Documents Expiring",
+            "type": "integer"
+          },
+          "flagged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Restricted people. Omitted until flags are available.",
+            "title": "Flagged"
+          },
+          "missing_details": {
+            "description": "People missing a name, date of birth or nationality.",
+            "title": "Missing Details",
+            "type": "integer"
+          },
+          "new": {
+            "description": "Saved in the period; with period=all, the same as total.",
+            "title": "New",
+            "type": "integer"
+          },
+          "possible_duplicates": {
+            "description": "Profiles with the same name as another and the same date of birth (or, where one date of birth is missing, the same email or phone), not kept separate by staff.",
+            "title": "Possible Duplicates",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "new",
+          "possible_duplicates",
+          "documents_expiring",
+          "missing_details"
+        ],
+        "title": "SavedPeopleCounts",
+        "type": "object"
+      },
       "SavedPersonBooking": {
         "description": "One booking of a saved person's history. Cost and profit only with the cost and margin permission.",
         "properties": {
@@ -30068,6 +30148,12 @@
             "title": "Bookings",
             "type": "array"
           },
+          "bookings_count": {
+            "default": 0,
+            "description": "Bookings this person is on, as customer or traveler.",
+            "title": "Bookings Count",
+            "type": "integer"
+          },
           "can_manage": {
             "default": false,
             "description": "May create, edit and change documents (manage_people).",
@@ -30126,6 +30212,17 @@
             "title": "First Name",
             "type": "string"
           },
+          "flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedPersonFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The restricted flag; omitted for a normal person."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -30145,6 +30242,17 @@
           "last_name": {
             "title": "Last Name",
             "type": "string"
+          },
+          "latest_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Note"
           },
           "match": {
             "anyOf": [
@@ -30195,6 +30303,11 @@
               }
             ],
             "title": "Nationality"
+          },
+          "notes_count": {
+            "default": 0,
+            "title": "Notes Count",
+            "type": "integer"
           },
           "other_names": {
             "anyOf": [
@@ -30289,6 +30402,60 @@
         "title": "SavedPersonEvent",
         "type": "object"
       },
+      "SavedPersonFlag": {
+        "description": "A restricted flag. A person without one is normal.",
+        "properties": {
+          "flagged_at": {
+            "format": "date-time",
+            "title": "Flagged At",
+            "type": "string"
+          },
+          "flagged_by_user_id": {
+            "title": "Flagged By User Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "flagged_at",
+          "flagged_by_user_id"
+        ],
+        "title": "SavedPersonFlag",
+        "type": "object"
+      },
+      "SavedPersonNote": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "title": "Created By User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "note",
+          "created_by_user_id",
+          "created_at"
+        ],
+        "title": "SavedPersonNote",
+        "type": "object"
+      },
       "SavedPersonSearch": {
         "properties": {
           "can_manage": {
@@ -30319,6 +30486,12 @@
       },
       "SavedPersonSummary": {
         "properties": {
+          "bookings_count": {
+            "default": 0,
+            "description": "Bookings this person is on, as customer or traveler.",
+            "title": "Bookings Count",
+            "type": "integer"
+          },
           "date_of_birth": {
             "anyOf": [
               {
@@ -30365,6 +30538,17 @@
             "title": "First Name",
             "type": "string"
           },
+          "flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavedPersonFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The restricted flag; omitted for a normal person."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -30384,6 +30568,17 @@
           "last_name": {
             "title": "Last Name",
             "type": "string"
+          },
+          "latest_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Note"
           },
           "match": {
             "anyOf": [
@@ -30423,6 +30618,11 @@
               }
             ],
             "title": "Nationality"
+          },
+          "notes_count": {
+            "default": 0,
+            "title": "Notes Count",
+            "type": "integer"
           },
           "other_names": {
             "anyOf": [
@@ -41610,7 +41810,7 @@
     },
     "/v1/admin/customers": {
       "get": {
-        "description": "With q: exact full document number first, then phone or email, then name prefix. Without q:\nthe most recent people (latest booking first, then the most recently saved).",
+        "description": "With q: exact full document number first, then phone or email, then name prefix. Without q:\nthe most recent people (latest booking first, then the most recently saved). Filters narrow either list.",
         "operationId": "search_people_v1_admin_customers_get",
         "parameters": [
           {
@@ -41644,6 +41844,143 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Last booking made in this period.",
+            "in": "query",
+            "name": "last_booking",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "Last booking made in this period.",
+              "enum": [
+                "all",
+                "today",
+                "yesterday",
+                "last-week",
+                "last-two-weeks",
+                "this-month",
+                "last-month",
+                "last-three-months",
+                "last-six-months",
+                "this-year",
+                "last-year"
+              ],
+              "title": "Last Booking",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_validity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "valid",
+                    "expiring",
+                    "expired"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Validity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "normal",
+                    "restricted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "nationality",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Nationality"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_expiry_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Expiry From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_expiry_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Expiry To"
+            }
+          },
+          {
+            "description": "Travelers on this customer's bookings.",
+            "in": "query",
+            "name": "customer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Travelers on this customer's bookings.",
+              "title": "Customer Id"
+            }
           }
         ],
         "responses": {
@@ -41665,6 +42002,9 @@
           },
           "422": {
             "description": "Search needs at least 3 characters."
+          },
+          "503": {
+            "description": "The flag filter before flags are available."
           }
         },
         "security": [
@@ -41726,6 +42066,76 @@
           }
         ],
         "summary": "Create Person",
+        "tags": [
+          "saved people"
+        ]
+      }
+    },
+    "/v1/admin/customers/counts": {
+      "get": {
+        "description": "The Customers and Travelers summary cards, over the caller's own saved people.",
+        "operationId": "people_counts_v1_admin_customers_counts_get",
+        "parameters": [
+          {
+            "description": "The period for new people.",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "The period for new people.",
+              "enum": [
+                "all",
+                "today",
+                "yesterday",
+                "last-week",
+                "last-two-weeks",
+                "this-month",
+                "last-month",
+                "last-three-months",
+                "last-six-months",
+                "this-year",
+                "last-year"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPeopleCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "People Counts",
         "tags": [
           "saved people"
         ]
@@ -42168,6 +42578,126 @@
         ]
       }
     },
+    "/v1/admin/customers/{person_id}/flag": {
+      "delete": {
+        "description": "Return a person to normal. The cleared flag is kept in the database. Logged.",
+        "operationId": "unflag_person_v1_admin_customers__person_id__flag_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPersonDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unflag Person",
+        "tags": [
+          "saved people"
+        ]
+      },
+      "put": {
+        "description": "Flag a person as restricted, with a reason. Flagging again replaces the reason. Logged.",
+        "operationId": "flag_person_v1_admin_customers__person_id__flag_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPersonDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Flag Person",
+        "tags": [
+          "saved people"
+        ]
+      }
+    },
     "/v1/admin/customers/{person_id}/merge": {
       "post": {
         "description": "Merge this person into another: documents and booking links move; this record is marked merged. Logged.",
@@ -42229,6 +42759,133 @@
           }
         ],
         "summary": "Merge Person",
+        "tags": [
+          "saved people"
+        ]
+      }
+    },
+    "/v1/admin/customers/{person_id}/notes": {
+      "get": {
+        "description": "Notes on a saved person, newest first.",
+        "operationId": "person_notes_v1_admin_customers__person_id__notes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SavedPersonNote"
+                  },
+                  "title": "Response Person Notes V1 Admin Customers  Person Id  Notes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Person Notes",
+        "tags": [
+          "saved people"
+        ]
+      },
+      "post": {
+        "operationId": "add_person_note_v1_admin_customers__person_id__notes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "maxLength": 36,
+              "minLength": 8,
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SavedPersonNote"
+                  },
+                  "title": "Response Add Person Note V1 Admin Customers  Person Id  Notes Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not back office, or missing the permission."
+          },
+          "404": {
+            "description": "No such person or document."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Person Note",
         "tags": [
           "saved people"
         ]

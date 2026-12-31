@@ -6,8 +6,10 @@ resolving a hold's possible duplicate need manage_people; merge needs merge_peop
 ever merged automatically. Errors carry a stable code and no personal data.
 """
 
-from datetime import date
-from typing import Annotated
+from calendar import monthrange
+from datetime import date, datetime
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 import logging
 
@@ -22,16 +24,20 @@ from fastapi import Depends
 
 from app.api.routes.admin_dashboard import Viewer as BackOfficeOnly, _read_bookings
 from app.core import pii
+from app.core.config import settings
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
 from app.core.agency_user import AGENCY_ROLES, AgencyViewer, agency_id_of, resolve_agency_viewer
 from app.core.field_visibility import MANAGE_PEOPLE, MERGE_PEOPLE, NONE, BackOfficeUser
 from app.db import saved_people as store
 from app.db.bookings import BookingRow
 from app.services import admin_bookings as bookings_service
+from app.services.admin_dashboard import period_range
+from app.schemas.admin_dashboard import Period
 from app.schemas.customer_card import MOBILE_MESSAGE
 from app.schemas.saved_people import (
     BookingPersonRole, DocumentInput, DuplicateChoice, MergeRequest, SavedDocument, SavedPersonBooking, SavedPersonCreate, SavedPersonCreated,
     SavedPersonDetail, SavedPersonEvent, SavedPersonSearch, SavedPersonSummary, SavedPersonUpdate,
+    FlagInput, NoteInput, SavedPeopleCounts, SavedPersonFlag, SavedPersonNote,
 )
 
 router = APIRouter(
@@ -97,6 +103,9 @@ def summary(person: store.Person) -> SavedPersonSummary:
         father_husband_name=person.father_husband_name, other_names=person.other_names, name_note=person.name_note,
         phone=f"+{person.phone_code} {person.phone}" if person.phone_code and person.phone else person.phone or None, email=person.email,
         documents=documents(person), last_booking_at=person.last_booking_at, match=person.match,
+        bookings_count=person.bookings_count, latest_note=person.latest_note, notes_count=person.notes_count,
+        flag=SavedPersonFlag(reason=person.flag_reason, flagged_at=person.flagged_at, flagged_by_user_id=person.flagged_by_user_id)
+        if person.flag_reason is not None else None,
     )
 
 
@@ -148,16 +157,51 @@ async def _detail(viewer: BackOfficeUser, person_id: str) -> SavedPersonDetail:
     return detail(person, bookings, viewer, rows)
 
 
+def _now() -> datetime:
+    return datetime.now(ZoneInfo(settings.dashboard_timezone))
+
+
+def _expiry_limit(today: date) -> date:
+    """Today plus six months: the same "expiring" window as each document's document_validity."""
+    year, month = today.year + (today.month + 5) // 12, (today.month + 5) % 12 + 1
+    return date(year, month, min(today.day, monthrange(year, month)[1]))
+
+
 @router.get("", response_model=SavedPersonSearch, response_model_exclude_none=True,
-            responses={422: {"description": "Search needs at least 3 characters."}})
+            responses={422: {"description": "Search needs at least 3 characters."},
+                       503: {"description": "The flag filter before flags are available."}})
 async def search_people(viewer: Viewer,
                         q: Annotated[str | None, Query(min_length=3, max_length=64, description="Full document number, phone, email, or name prefix. Leave out to list the most recent people.")] = None,
-                        limit: Annotated[int, Query(ge=1, le=50)] = 20):
+                        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+                        last_booking: Annotated[Period, Query(description="Last booking made in this period.")] = "all",
+                        document_validity: Literal["valid", "expiring", "expired"] | None = None,
+                        flag: Literal["normal", "restricted"] | None = None,
+                        nationality: Annotated[str | None, Query(pattern=r"^[A-Z]{3}$")] = None,
+                        document_expiry_from: date | None = None,
+                        document_expiry_to: date | None = None,
+                        customer_id: Annotated[str | None, Query(min_length=8, max_length=36, description="Travelers on this customer's bookings.")] = None):
     """With q: exact full document number first, then phone or email, then name prefix. Without q:
-    the most recent people (latest booking first, then the most recently saved)."""
-    people = await run_in_threadpool(store.search, owner_of(viewer), q, limit) if q is not None \
-        else await run_in_threadpool(store.recent, owner_of(viewer), limit)
+    the most recent people (latest booking first, then the most recently saved). Filters narrow either list."""
+    now = _now()
+    filters = store.PeopleFilters(
+        today=now.date(), expiry_limit=_expiry_limit(now.date()), last_booking=period_range(last_booking, now),
+        document_validity=document_validity, flag=flag, nationality=nationality, document_expiry_from=document_expiry_from,
+        document_expiry_to=document_expiry_to, customer_id=customer_id,
+    )
+    try:
+        people = await run_in_threadpool(store.search, owner_of(viewer), q, limit, filters) if q is not None \
+            else await run_in_threadpool(store.recent, owner_of(viewer), limit, filters)
+    except store.PeopleError as exc:
+        return error(exc)
     return SavedPersonSearch(results=[summary(person) for person in people], can_manage=viewer.can(MANAGE_PEOPLE), can_merge=viewer.can(MERGE_PEOPLE))
+
+
+@router.get("/counts", response_model=SavedPeopleCounts, response_model_exclude_none=True)
+async def people_counts(viewer: Viewer, period: Annotated[Period, Query(description="The period for new people.")] = "all"):
+    """The Customers and Travelers summary cards, over the caller's own saved people."""
+    now = _now()
+    return SavedPeopleCounts(**await run_in_threadpool(store.counts, owner_of(viewer), now.date(), _expiry_limit(now.date()),
+                                                       period_range(period, now)))
 
 
 TypeaheadQuery = Annotated[str, Query(min_length=2, max_length=64, description="At least 2 characters.")]
@@ -272,6 +316,51 @@ async def merge_person(viewer: Viewer, person_id: PersonId, body: MergeRequest):
         return await _detail(viewer, body.merge_into_person_id)
     except store.PeopleError as exc:
         return error(exc)
+
+
+@router.put("/{person_id}/flag", response_model=SavedPersonDetail, response_model_exclude_none=True)
+async def flag_person(viewer: Viewer, person_id: PersonId, body: FlagInput):
+    """Flag a person as restricted, with a reason. Flagging again replaces the reason. Logged."""
+    if not viewer.can(MANAGE_PEOPLE):
+        return refuse(403, "not_allowed", "Flagging people requires the manage people permission.")
+    try:
+        await run_in_threadpool(store.set_flag, owner_of(viewer), viewer.user_id, person_id, body.reason)
+        return await _detail(viewer, person_id)
+    except store.PeopleError as exc:
+        return error(exc)
+
+
+@router.delete("/{person_id}/flag", response_model=SavedPersonDetail, response_model_exclude_none=True)
+async def unflag_person(viewer: Viewer, person_id: PersonId):
+    """Return a person to normal. The cleared flag is kept in the database. Logged."""
+    if not viewer.can(MANAGE_PEOPLE):
+        return refuse(403, "not_allowed", "Flagging people requires the manage people permission.")
+    try:
+        await run_in_threadpool(store.clear_flag, owner_of(viewer), viewer.user_id, person_id)
+        return await _detail(viewer, person_id)
+    except store.PeopleError as exc:
+        return error(exc)
+
+
+@router.get("/{person_id}/notes", response_model=list[SavedPersonNote])
+async def person_notes(viewer: Viewer, person_id: PersonId):
+    """Notes on a saved person, newest first."""
+    try:
+        rows = await run_in_threadpool(store.notes, owner_of(viewer), person_id)
+    except store.PeopleError as exc:
+        return error(exc)
+    return [SavedPersonNote(**row) for row in rows]
+
+
+@router.post("/{person_id}/notes", response_model=list[SavedPersonNote], status_code=201)
+async def add_person_note(viewer: Viewer, person_id: PersonId, body: NoteInput):
+    if not viewer.can(MANAGE_PEOPLE):
+        return refuse(403, "not_allowed", "Adding notes requires the manage people permission.")
+    try:
+        await run_in_threadpool(store.add_note, owner_of(viewer), viewer.user_id, person_id, body.note)
+    except store.PeopleError as exc:
+        return error(exc)
+    return await person_notes(viewer, person_id)
 
 
 @router.get("/{person_id}/events", response_model=list[SavedPersonEvent])
