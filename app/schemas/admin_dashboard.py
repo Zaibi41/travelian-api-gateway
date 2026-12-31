@@ -10,6 +10,7 @@ Period = Literal[
     "last-month", "last-three-months", "last-six-months", "this-year", "last-year",
 ]
 Product = Literal["flight", "group"]  # the filter: All (none), Flights or Group; hotel and umrah count under All
+Channel = Literal["b2c", "b2b"]  # b2b: an agency's bookings; b2c: the others (as on Finance > Reports)
 AttentionType = Literal["pending_issuance", "payment_pending", "hold_expiring"]
 
 
@@ -105,6 +106,7 @@ class FilterOption(BaseModel):
 class DashboardFilterOptions(BaseModel):
     products: list[FilterOption]
     providers: list[FilterOption] | None = Field(None, description="Omitted unless the caller can see supplier names.")
+    agencies: list[FilterOption] | None = Field(None, description="Back office only: agencies that have bookings. Omitted on the agency portal.")
 
 
 class ActivityItem(BaseModel):

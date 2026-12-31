@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -48,6 +48,14 @@ class BookingRow:
     cost_known: bool = True
     #: The name of the user who made the booking; None for a website booking by a customer.
     created_by_name: str | None = None
+    #: Who made the booking, for the back office's "Created by" filter (gateway#91): the user and their sign-in email.
+    created_by_user_id: str | None = None
+    created_by_email: str | None = None
+    #: Ticket Sale Entries only (they have no itinerary): the flight as entered, for the Bookings flight filters.
+    sale_airline: str | None = None
+    sale_route: str | None = None
+    sale_travel_date: date | None = None
+    sale_return: bool | None = None
     #: A Ticket Sale Entry counted with the bookings (issue 320): the money received on it ("TSE-N" rows only; None for bookings).
     ticket_sale_received_minor: int | None = None
 
@@ -67,7 +75,7 @@ _SELECT = text(
            b.supplier_cost_minor, b.import_source, b.agency_id, a.name AS agency_name, b.updated_at,
            NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), '') AS customer_name, b.itinerary,
            b.supplier_response ->> 'final_pnr' AS final_pnr, b.cost_known,
-           NULLIF(TRIM(u.display_name), '') AS created_by_name
+           NULLIF(TRIM(u.display_name), '') AS created_by_name, b.created_by_user_id, u.email AS created_by_email
        FROM bookings b LEFT JOIN agencies a ON a.id = b.agency_id
        LEFT JOIN users u ON u.id = b.created_by_user_id
        LEFT JOIN booking_customers c ON c.booking_id = b.id
@@ -104,6 +112,7 @@ def _row(row) -> BookingRow:
         agency_name=row["agency_name"], updated_at=row["updated_at"], customer_name=row["customer_name"],
         itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, final_pnr=row.get("final_pnr") or None,
         cost_known=row.get("cost_known", True) is not False, created_by_name=row.get("created_by_name"),
+        created_by_user_id=row.get("created_by_user_id"), created_by_email=row.get("created_by_email"),
     )
 
 

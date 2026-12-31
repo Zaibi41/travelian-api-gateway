@@ -31,6 +31,13 @@ class DashboardQuery:
     period: Period = "all"
     product: Product | None = None
     provider: str | None = None  # lower-case provider name
+    channel: str | None = None  # "b2c" or "b2b"
+    agency: str | None = None  # agency id
+
+
+def channel_of(booking: BookingRow) -> str:
+    """b2b: an agency's booking; b2c: the others (the website and Travelian staff). As on Finance > Reports."""
+    return "b2b" if booking.agency_id is not None else "b2c"
 
 
 # ---------- periods (local calendar of DASHBOARD_TIMEZONE) ----------
@@ -173,6 +180,8 @@ def scoped(bookings: Iterable[BookingRow], query: DashboardQuery) -> list[Bookin
         if booking.product in DASHBOARD_PRODUCTS
         and (query.product is None or booking.product == query.product)
         and (query.provider is None or (booking.provider or "").lower() == query.provider)
+        and (query.channel is None or channel_of(booking) == query.channel)
+        and (query.agency is None or booking.agency_id == query.agency)
     ]
 
 
@@ -332,6 +341,12 @@ def build_attention_queue(
     latest = datetime.max.replace(tzinfo=now.tzinfo)  # Ticket Sale Entries have no due time: after the timed items
     items.sort(key=lambda item: (item.due_at or latest, ATTENTION_KINDS.index(item.type), item.booking_id))
     return AttentionQueue(total=len(items), items=items[:limit])
+
+
+def agency_options(bookings: Iterable[BookingRow]) -> list[FilterOption]:
+    """The agencies with a booking here, by name."""
+    agencies = {(b.agency_id, b.agency_name or b.agency_id) for b in bookings if b.agency_id}
+    return [FilterOption(value=v, label=l) for v, l in sorted(agencies, key=lambda a: a[1].lower())]
 
 
 def build_filter_options(bookings: Iterable[BookingRow]) -> DashboardFilterOptions:

@@ -1765,8 +1765,11 @@ def dashboard_rows(submitted_by: str | None = None):
         rows = connection.execute(text(
             "SELECT t.number, t.pnr, s.section, t.ticket_status, t.sale_minor, t.cost_minor, t.received_minor, t.agency_id,"
             " a.name AS agency_name, t.passenger_name, t.ticketing_deadline, t.submitted_at,"
+            " t.airline, t.route, t.travel_date, t.return_date, t.submitted_by_user_id, NULLIF(TRIM(u.display_name), '') AS submitter_name,"
+            " u.email AS submitter_email,"
             f" {SALE_MOMENT} AS at"
             " FROM ticket_sale_entries t LEFT JOIN suppliers s ON s.id = t.supplier_id LEFT JOIN agencies a ON a.id = t.agency_id"
+            " LEFT JOIN users u ON u.id = t.submitted_by_user_id"
             " WHERE t.state IN ('pending', 'confirmed') AND (CAST(:u AS text) IS NULL OR t.submitted_by_user_id::text = :u)"),
             {"u": submitted_by}).mappings().all()
     out = []
@@ -1780,5 +1783,7 @@ def dashboard_rows(submitted_by: str | None = None):
             hold_expires_at=row["ticketing_deadline"] if row["ticket_status"] == "on_hold" else None, currency="PKR",
             total_minor=sale, supplier_cost_minor=row["cost_minor"], agency_id=row["agency_id"], agency_name=row["agency_name"],
             updated_at=row["submitted_at"], customer_name=row["passenger_name"], ticket_sale_received_minor=received,
+            created_by_user_id=row["submitted_by_user_id"], created_by_name=row["submitter_name"], created_by_email=row["submitter_email"],
+            sale_airline=row["airline"], sale_route=row["route"], sale_travel_date=row["travel_date"], sale_return=row["return_date"] is not None,
         ))
     return out
