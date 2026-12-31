@@ -59,6 +59,9 @@ class BookingListQuery:
     trip_type: str | None = None
     ttl: str | None = None
     issued_by: str | None = None  # user id of a ticket's issuer
+    # gateway#92, back office only:
+    supplier_status: str | None = None
+    source_type: str | None = None  # only when the viewer may see supplier names
     limit: int = 50
     offset: int = 0
 
@@ -212,6 +215,21 @@ def ttl_bucket(booking: BookingRow, now: datetime) -> str | None:
     return "2h_to_24h" if left <= timedelta(hours=24) else "over_24h"
 
 
+def supplier_status(booking: BookingRow, now: datetime, window_hours: int) -> str | None:
+    """What the airline or supplier says (gateway#92, spec 19.1), from what is recorded. None: nothing known (hotels and
+    others, Ticket Sale Entries, imports, no PNR, or closed by Travelian without the supplier saying so). "pnr_active" and
+    "schedule_changed" are never returned: nothing records them yet. "Time limit near" is the Expiring soon rule."""
+    if booking.product not in ("flight", "group") or booking.is_ticket_sale or is_sample(booking):
+        return None
+    if booking.supplier_cancelled:
+        return "supplier_cancelled"
+    if not booking.pnr or booking.status in CLOSED:
+        return None
+    if issuance_status(booking) != "issued" and expires_within(booking, now, timedelta(hours=window_hours)):
+        return "time_limit_near"
+    return "pnr_created"
+
+
 def _in_dates(booking: BookingRow, query: BookingListQuery, now: datetime) -> bool:
     bounds = period_range(query.period, now)
     if bounds is None:
@@ -253,7 +271,8 @@ def _in_tab(bookings: Iterable[BookingRow], product: str | None, visibility: Fie
 
 
 def _filtered(bookings: list[BookingRow], query: BookingListQuery, now: datetime, visibility: FieldVisibility,
-              tickets: Mapping[str, list] | None = None, matched: frozenset[str] | set[str] = frozenset()) -> list[BookingRow]:
+              window_hours: int, tickets: Mapping[str, list] | None = None,
+              matched: frozenset[str] | set[str] = frozenset()) -> list[BookingRow]:
     return [
         b for b in bookings
         if _in_dates(b, query, now)
@@ -267,6 +286,8 @@ def _filtered(bookings: list[BookingRow], query: BookingListQuery, now: datetime
         and (query.channel is None or channel_of(b) == query.channel)
         and (query.created_by is None or b.created_by_user_id == query.created_by)
         and (query.ttl is None or ttl_bucket(b, now) == query.ttl)
+        and (query.supplier_status is None or supplier_status(b, now, window_hours) == query.supplier_status)
+        and (query.source_type is None or b.source_type == query.source_type)
         and _matches_trip(b, query)
     ]
 
@@ -370,7 +391,7 @@ def build_list(
     bookings = list(bookings)
     tab = _in_tab(bookings, query.product, visibility)
     # Cards follow every filter except the card itself, so picking a card doesn't zero the others.
-    in_filters = _filtered(tab, query, now, visibility, tickets, matched)
+    in_filters = _filtered(tab, query, now, visibility, window_hours, tickets, matched)
     card_rule = card_rules(now, window_hours, owners, tickets).get(query.card) if query.card else None
     # travelian#380: test bookings are listed, but no card counts them (and so a card's list doesn't show them).
     counted = [b for b in in_filters if not b.is_test]
@@ -412,6 +433,9 @@ def build_list(
             item.route, item.travel_date, item.trip_type, item.ttl = trip.route, trip.travel_date, trip.trip_type, ttl_bucket(b, now)
             if b.product == "group":
                 _add_group(item, b, can_issue_tickets)
+            item.supplier_status = supplier_status(b, now, window_hours)
+            if visibility.supplier_names:
+                item.source_type = b.source_type
         item.owner = owner_view(owners, b.booking_id)
         item.ticket_numbers = [t.number for t in (tickets or {}).get(b.booking_id, ()) if t.number] or None
         items.append(item)
@@ -602,6 +626,8 @@ def build_detail(booking: BookingRow, visibility: FieldVisibility, people: Peopl
     _add_breakdown(fare, booking, visibility)
     if visibility.supplier_names and booking.provider:
         detail.provider = booking.provider
+    if visibility.supplier_names:
+        detail.source_type = booking.source_type
     if visibility.cost_and_margin:
         _add_profit(fare, booking)
         if unknown_cost:

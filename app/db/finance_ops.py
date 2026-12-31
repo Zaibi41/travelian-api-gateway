@@ -1802,5 +1802,6 @@ def dashboard_rows(submitted_by: str | None = None):
             updated_at=row["submitted_at"], customer_name=row["passenger_name"], ticket_sale_received_minor=received,
             created_by_user_id=row["submitted_by_user_id"], created_by_name=row["submitter_name"], created_by_email=row["submitter_email"],
             sale_airline=row["airline"], sale_route=row["route"], sale_travel_date=row["travel_date"], sale_return=row["return_date"] is not None,
+            source_type="own_airline_id" if row["section"] == "direct" else ("supplier" if row["section"] in SOURCE_TYPES else None),
         ))
     return out

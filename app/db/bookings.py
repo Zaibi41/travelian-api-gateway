@@ -62,6 +62,10 @@ class BookingRow:
     ticket_sale_received_minor: int | None = None
     #: The price as booked (migration 0088, gateway#102); None for bookings made before it.
     fare_breakdown: dict | None = None
+    #: gateway#92: "own_airline_id" or "supplier" (migration 0090); None when not known. Supplier names permission only.
+    source_type: str | None = None
+    #: gateway#92: the supplier's own record shows the current reservation cancelled.
+    supplier_cancelled: bool = False
 
     @property
     def is_test(self) -> bool:
@@ -82,7 +86,12 @@ _SELECT = text(
            to_jsonb(b) -> 'fare_breakdown' AS fare_breakdown,  -- readable before migration 0088 too
            NULLIF(TRIM(u.display_name), '') AS created_by_name, b.created_by_user_id, u.email AS created_by_email,
            CASE WHEN b.product = 'group' THEN NULLIF((SELECT COUNT(*) FROM booking_travelers t
-                WHERE t.booking_id = b.id AND t.passenger_type <> 'INF'), 0) END AS seats
+                WHERE t.booking_id = b.id AND t.passenger_type <> 'INF'), 0) END AS seats,
+           to_jsonb(b) ->> 'source_type' AS source_type,
+           (b.supplier_response #>> '{supplier_amounts,cancel_status}' = '1' OR (
+               SELECT e.action FROM booking_events e WHERE e.booking_id = b.id
+                  AND e.action IN ('supplier_cancelled', 'supplier_cancel_confirmed', 'rehold_created')
+                ORDER BY e.created_at DESC LIMIT 1) <> 'rehold_created') AS supplier_cancelled
        FROM bookings b LEFT JOIN agencies a ON a.id = b.agency_id
        LEFT JOIN users u ON u.id = b.created_by_user_id
        LEFT JOIN booking_customers c ON c.booking_id = b.id
@@ -121,6 +130,7 @@ def _row(row) -> BookingRow:
         cost_known=row.get("cost_known", True) is not False, created_by_name=row.get("created_by_name"),
         created_by_user_id=row.get("created_by_user_id"), created_by_email=row.get("created_by_email"),
         fare_breakdown=row.get("fare_breakdown") or None,
+        source_type=row.get("source_type"), supplier_cancelled=bool(row.get("supplier_cancelled")),
     )
 
 

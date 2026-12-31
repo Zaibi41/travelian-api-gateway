@@ -28,6 +28,9 @@ DateType = Literal["created"]  # the agency portal's list
 AdminDateType = Literal["created", "travel"]  # travel: the first flight's date
 TripType = Literal["one_way", "return", "multi_city"]
 TtlBucket = Literal["expired", "under_2h", "2h_to_24h", "over_24h", "no_limit"]  # time left on the hold
+#: gateway#92: what the airline or supplier says (spec 19.1, D5).
+SupplierStatus = Literal["pnr_created", "pnr_active", "time_limit_near", "supplier_cancelled", "schedule_changed"]
+SourceType = Literal["own_airline_id", "supplier"]  # gateway#92 (spec D8)
 DetailSection = Literal["itinerary", "passengers", "payments", "tickets", "servicing", "audit"]
 
 DataLabel = Literal["Imported"]
@@ -100,6 +103,10 @@ class BookingListItem(BaseModel):
     owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
     ticket_numbers: list[str] | None = Field(None, description="Ticket numbers in traveler order (gateway#94). Omitted when there are none, "
                                                                "and on the agency list.")
+    supplier_status: SupplierStatus | None = Field(None, description="What the airline or supplier says (flights and group). Back office "
+                                                                     "only. Omitted when nothing is known.")
+    source_type: SourceType | None = Field(None, description="Own airline ID or supplier. Back office with the supplier names permission "
+                                                             "only. Omitted when not known.")
 
 
 class BookingListFilterOptions(BaseModel):
@@ -546,6 +553,10 @@ class BookingDetail(BaseModel):
     owner: BookingOwnerView | None = Field(None, description="Back office only (gateway#88). Omitted when unassigned.")
     provider: str | None = Field(None, description="Omitted without the supplier names permission.")
     statuses: BookingStatuses
+    supplier_status: SupplierStatus | None = Field(None, description="What the airline or supplier says (flights and group). Back office "
+                                                                     "only. Omitted when nothing is known.")
+    source_type: SourceType | None = Field(None, description="Own airline ID or supplier. Only with the supplier names permission. "
+                                                             "Omitted when not known.")
     amount: BookingMoney
     deadline: datetime | None = None
     created_at: datetime | None = None
