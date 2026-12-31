@@ -5782,8 +5782,30 @@
       },
       "BookingFare": {
         "properties": {
+          "base_fare": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The airline's base fare for every traveler, when the supplier sent it."
+          },
           "billable_price": {
             "$ref": "#/components/schemas/BookingMoney"
+          },
+          "booked_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "gateway#102: the total when the booking was made. This and the fields below are as recorded then; omitted for older bookings, and each one when not known."
           },
           "cost_unknown": {
             "anyOf": [
@@ -5796,6 +5818,28 @@
             ],
             "description": "True when no real supplier cost exists (none recorded, or an imported booking whose cost was filled in as its total): show cost and profit as n/a. Only with the cost and margin permission.",
             "title": "Cost Unknown"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the pricing rules took off the total."
+          },
+          "fees": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's fees and surcharge (SooperFare). Cost and margin permission only."
           },
           "margin": {
             "anyOf": [
@@ -5823,6 +5867,17 @@
             "description": "Selling price (and cost, with access) per passenger type. Omitted when no travelers were saved.",
             "title": "Per Passenger"
           },
+          "price_difference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "booked_price less searched_price."
+          },
           "profit": {
             "anyOf": [
               {
@@ -5834,6 +5889,28 @@
             ],
             "description": "travelian#70: selling + fees charged - supplier actual charge - payment fees - refunds paid. Cost and margin permission only."
           },
+          "searched_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The total at the search prices (flights for adults only)."
+          },
+          "service_charge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's service charges (SooperFare). Cost and margin permission only."
+          },
           "supplier_cost": {
             "anyOf": [
               {
@@ -5844,6 +5921,28 @@
               }
             ],
             "description": "Omitted without the cost and margin permission, or when unknown."
+          },
+          "taxes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The supplier's taxes (SooperFare). Cost and margin permission only."
+          },
+          "taxes_and_fees": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "booked_price less base_fare. Sent with base_fare."
           }
         },
         "required": [
@@ -7157,6 +7256,18 @@
             ],
             "description": "In full words, e.g. '7 kg hand carry + 20 kg checked'.",
             "title": "Baggage Detail"
+          },
+          "cabin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As the supplier gave it (e.g. economy, premium_economy, business). Omitted when it didn't.",
+            "title": "Cabin"
           },
           "departure_local": {
             "anyOf": [

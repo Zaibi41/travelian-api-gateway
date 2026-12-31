@@ -491,6 +491,23 @@ def find_booking(bookings: Iterable[BookingRow], booking_id: str) -> BookingRow 
     return next((b for b in bookings if b.booking_id == booking_id and b.product in BOOKING_PRODUCTS), None)
 
 
+def _add_breakdown(fare: BookingFare, booking: BookingRow, visibility: FieldVisibility) -> None:
+    """The price as recorded at booking time (gateway#102). The supplier's own parts add up to its cost, so they need the
+    cost and margin permission."""
+    stored = booking.fare_breakdown or {}
+    money = lambda key: _money(stored[key], booking.currency) if stored.get(key) is not None else None  # noqa: E731
+    booked, searched, base = stored.get("booked_minor"), stored.get("searched_minor"), stored.get("base_fare_minor")
+    fare.booked_price, fare.searched_price = money("booked_minor"), money("searched_minor")
+    fare.base_fare, fare.discount = money("base_fare_minor"), money("discount_minor")
+    if booked is not None and searched is not None:
+        fare.price_difference = _money(booked - searched, booking.currency)
+    if booked is not None and base is not None:
+        fare.taxes_and_fees = _money(booked - base, booking.currency)
+    if visibility.cost_and_margin:
+        fare.taxes, fare.fees = money("supplier_taxes_minor"), money("supplier_fees_minor")
+        fare.service_charge = money("supplier_service_charges_minor")
+
+
 def build_detail(booking: BookingRow, visibility: FieldVisibility, people: People | None = None, today=None,
                  can_record_payments: bool = False, can_issue_tickets: bool = False) -> BookingDetail:
     billable = _money(booking.total_minor, booking.currency)
@@ -544,7 +561,8 @@ def build_detail(booking: BookingRow, visibility: FieldVisibility, people: Peopl
         ]
     if booking.itinerary:
         detail.itinerary = [BookingSegment.model_validate({**segment, "baggage": baggage.of_segment(segment).short(),
-                                                           "baggage_detail": baggage.of_segment(segment).detail()})
+                                                           "baggage_detail": baggage.of_segment(segment).detail(),
+                                                           "cabin": segment.get("cabin_class")})
                             for segment in booking.itinerary if isinstance(segment, dict)]
     if people and people.events:
         from app.services.group_holds import fare_terms_view  # late: group_holds imports this module's helpers
@@ -581,6 +599,7 @@ def build_detail(booking: BookingRow, visibility: FieldVisibility, people: Peopl
                                                   and booking.hold_expires_at <= datetime.now(booking.hold_expires_at.tzinfo)))
     detail.can_set_selling_price = (can_record_payments and booking.status in ("held", "pending_payment") and issuance_status(booking) == "not_issued"
                                     and not (people and people.payments) and bool(fare.per_passenger))
+    _add_breakdown(fare, booking, visibility)
     if visibility.supplier_names and booking.provider:
         detail.provider = booking.provider
     if visibility.cost_and_margin:

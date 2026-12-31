@@ -43,6 +43,9 @@ class Fare:
     #: combinability_fares (multi-city / return, read live 8 December 2026, Turkish): the fare ref_ids of the next flight
     #: this fare may be sold with. Empty: SooperFare sets no limit.
     combinable: tuple[str, ...] = ()
+    #: SooperFare's own taxes, fees (with its surcharge) and service charges for all travelers, in minor units. A part is
+    #: left out unless every passenger row sends it.
+    parts: dict[str, int] = field(default_factory=dict)
 
     @property
     def adult_each_minor(self) -> int | None:
@@ -132,7 +135,13 @@ def parse_fare(raw: dict) -> Fare | None:
     if not raw.get("ref_id") or not raw.get("signature") or "ADT" not in per_type:
         return None  # no reference or no adult price: not offered
     policies = raw.get("fare_policies") or []
-    return Fare(ref_id=str(raw["ref_id"]), signature=str(raw["signature"]), name=str(raw.get("name") or raw.get("class") or "Fare").strip(),
+    rows = [row for row in raw.get("passenger_fares") or [] if TYPES.get(str(row.get("traveler_type"))) in per_type]
+    parts = {}
+    for name, keys in (("taxes", ("taxes",)), ("fees", ("fees", "surcharge")), ("service_charges", ("service_charges",))):
+        amounts = [_minor(row.get(key)) for row in rows for key in keys]
+        if amounts and all(amount is not None and amount >= 0 for amount in amounts):
+            parts[name] = sum(amounts)  # type: ignore[arg-type]
+    return Fare(parts=parts, ref_id=str(raw["ref_id"]), signature=str(raw["signature"]), name=str(raw.get("name") or raw.get("class") or "Fare").strip(),
                 currency=currency, per_type=per_type, base_per_type=base_per_type, baggage=from_sooperfare(raw.get("baggage_policies")),
                 refund=_policy(policies, "refund", currency) or ("Refundable (airline fees apply)" if raw.get("is_refundable") else "Non-refundable"),
                 refundable=raw["is_refundable"] if isinstance(raw.get("is_refundable"), bool) else None,
@@ -166,7 +175,8 @@ def parse_flight(raw: dict) -> Flight | None:
                    "origin": (s.get("from") or {}).get("iata"),
                    "destination": (s.get("to") or {}).get("iata"), "departure_local": _local(s.get("departure_at")),
                    "arrival_local": _local(s.get("arrival_at")),
-                   "duration_minutes": s.get("flight_time") if isinstance(s.get("flight_time"), int) and not isinstance(s.get("flight_time"), bool) else None}
+                   "duration_minutes": s.get("flight_time") if isinstance(s.get("flight_time"), int) and not isinstance(s.get("flight_time"), bool) else None,
+                   "cabin": s.get("cabin_class")}
                   for s in segments],
         fares=fares,
     )
@@ -256,6 +266,8 @@ class Quote:
     #: The base fare per passenger type, summed over every flight, like per_type; a type is left out when any flight
     #: didn't send one.
     base_per_type: dict[str, tuple[int, int]] = field(default_factory=dict)
+    #: Fare.parts summed over every flight; a part is left out when any flight didn't send it.
+    parts: dict[str, int] = field(default_factory=dict)
 
 
 def parse_quote(answer: dict) -> Quote | None:
@@ -265,6 +277,7 @@ def parse_quote(answer: dict) -> Quote | None:
     totals: dict[str, list[int]] = {}
     bases: dict[str, list[int]] = {}
     no_base: set[str] = set()
+    fare_parts: list[dict[str, int]] = []
     currencies, signatures, passport = set(), [], False
     for provider in data.get("providers") or []:
         passport = passport or bool(provider.get("is_passport_required"))
@@ -274,6 +287,7 @@ def parse_quote(answer: dict) -> Quote | None:
                 return None
             currencies.add(fare.currency)
             signatures.append(fare.signature)
+            fare_parts.append(fare.parts)
             for kind, (count, total) in fare.per_type.items():
                 row = totals.setdefault(kind, [count, 0])
                 if row[0] != count:
@@ -290,4 +304,6 @@ def parse_quote(answer: dict) -> Quote | None:
     fee = _minor((data.get("settings") or {}).get("platform_fee")) or 0
     return Quote(per_type={k: (v[0], v[1]) for k, v in totals.items()}, currency=currencies.pop(), passengers=passengers,
                  passport_required=passport, fare_signatures=signatures, platform_fee_minor=fee,
-                 base_per_type={k: (v[0], v[1]) for k, v in bases.items() if k not in no_base})
+                 base_per_type={k: (v[0], v[1]) for k, v in bases.items() if k not in no_base},
+                 parts={name: sum(parts[name] for parts in fare_parts) for name in (fare_parts[0] if fare_parts else {})
+                        if all(name in parts for parts in fare_parts)})

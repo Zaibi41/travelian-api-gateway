@@ -531,7 +531,7 @@ async def _hold(request: HoldRequest, viewer: BackOfficeUser, client_factory, so
             actor_user_id=actor(viewer), customer=_customer(request),
             travelers=[replace(t, selling_minor=confirmed_selling.get(t.passenger_type), cost_minor=costs_each.get(t.passenger_type))
                        for t in _travelers(request, links)],
-            itinerary=[ref.segment for ref in fresh if ref.segment],
+            itinerary=[ref.segment for ref in fresh if ref.segment], fare_breakdown=quote.fare_breakdown(),
             audit={"provider": NAME, "pnr": pnr, "time_limit": booking.get("time_limit"), "selling_total_minor": selling_total,
                    "currency": currency, "pax_count": pax_count, "fare_info": total_check,
                    "total_source": "pnr_info"},

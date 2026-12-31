@@ -17,6 +17,7 @@ from app.schemas.live_flights import HoldRequest
 from app.services import flight_holds, live_flights, sooperfare_holds
 from app.vendors.flights.southair.client import SouthairError
 from app.vendors.flights.sooperfare.client import SooperfareError
+from tests.test_flight_pricing_rules import rule, rules  # noqa: F401 - fixtures
 
 FIX = Path(__file__).parent / "fixtures"
 STAFF = BackOfficeUser("u2", "staff", NONE)
@@ -345,3 +346,18 @@ def test_public_documents_route():
     with patch.object(live_flights, "document_requirements", fake):
         answer = TestClient(app).post("/v1/public/flights/documents", json={"search_id": "s" * 16, "fare_ids": ["f1"]})
     assert answer.status_code == 200 and answer.json() == {"documents": [{"type": "ADT", "number": 1, "document": "cnic"}]}
+
+
+def test_the_hold_keeps_the_price_breakdown_and_the_discount(rules):
+    """gateway#102: searched and booked price, base fare, what a discount rule took off and SooperFare's own parts."""
+    rules.append(rule("sooperfare", -100))
+    view, _ = search()
+    priced = reprice(view)
+    _, save = hold(priced, fake_sf())
+    saved = save.call_args.kwargs
+    kept = saved["fare_breakdown"]
+    assert kept["booked_minor"] == saved["selling_total_minor"] == 2_241_100  # Rs 22,511 less Rs 100
+    assert kept["searched_minor"] == priced.old_total.amount_minor and kept["discount_minor"] == 10_000
+    assert kept["base_fare_minor"] == priced.base_total.amount_minor
+    assert kept["supplier_taxes_minor"] + kept["supplier_fees_minor"] + kept["base_fare_minor"] <= saved["supplier_total_minor"]
+    assert saved["itinerary"][0]["cabin_class"] == "economy"

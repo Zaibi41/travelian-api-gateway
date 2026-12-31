@@ -60,6 +60,8 @@ class BookingRow:
     sale_return: bool | None = None
     #: A Ticket Sale Entry counted with the bookings (issue 320): the money received on it ("TSE-N" rows only; None for bookings).
     ticket_sale_received_minor: int | None = None
+    #: The price as booked (migration 0088, gateway#102); None for bookings made before it.
+    fare_breakdown: dict | None = None
 
     @property
     def is_test(self) -> bool:
@@ -77,6 +79,7 @@ _SELECT = text(
            b.supplier_cost_minor, b.import_source, b.agency_id, a.name AS agency_name, b.updated_at,
            NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), '') AS customer_name, b.itinerary,
            b.supplier_response ->> 'final_pnr' AS final_pnr, b.cost_known,
+           to_jsonb(b) -> 'fare_breakdown' AS fare_breakdown,  -- readable before migration 0088 too
            NULLIF(TRIM(u.display_name), '') AS created_by_name, b.created_by_user_id, u.email AS created_by_email,
            CASE WHEN b.product = 'group' THEN NULLIF((SELECT COUNT(*) FROM booking_travelers t
                 WHERE t.booking_id = b.id AND t.passenger_type <> 'INF'), 0) END AS seats
@@ -117,6 +120,7 @@ def _row(row) -> BookingRow:
         itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, seats=row.get("seats"), final_pnr=row.get("final_pnr") or None,
         cost_known=row.get("cost_known", True) is not False, created_by_name=row.get("created_by_name"),
         created_by_user_id=row.get("created_by_user_id"), created_by_email=row.get("created_by_email"),
+        fare_breakdown=row.get("fare_breakdown") or None,
     )
 
 

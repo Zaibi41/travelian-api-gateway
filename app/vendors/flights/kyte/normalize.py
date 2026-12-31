@@ -43,6 +43,8 @@ class Fare:
     #: Kyte's passenger ids for this offer, in order: (("ADT", "1"), ...). A booking must use them.
     passengers: tuple[tuple[str, str], ...] = ()
     baggage: Baggage = field(default_factory=Baggage)
+    #: The offer's cabin from its fares, when Kyte says it (gateway#104).
+    cabin: str | None = None
 
     @property
     def adult_each_minor(self) -> int | None:
@@ -97,6 +99,16 @@ def _segment(raw: dict) -> dict:
     }
 
 
+#: Kyte's cabinType words, stored as the gateway's cabin values.
+_CABINS = {"premiumEconomy": "premium_economy"}
+
+
+def _cabin(offer: dict) -> str | None:
+    """The offer's cabin(s) from its fares (cabinType); None unless every fare says one."""
+    cabins = [str(f.get("cabinType") or "").strip() for f in (offer.get("fares") or {}).values() if isinstance(f, dict)]
+    return " / ".join(dict.fromkeys(_CABINS.get(c, c) for c in cabins)) if cabins and all(cabins) else None
+
+
 def _fare(offer: dict) -> Fare | None:
     currency = offer.get("currency") or {}
     code, decimals = currency.get("code"), currency.get("decimals")
@@ -118,7 +130,7 @@ def _fare(offer: dict) -> Fare | None:
     names = [str(f.get("name")).strip() for f in (offer.get("fares") or {}).values() if isinstance(f, dict) and f.get("name")]
     name = " / ".join(dict.fromkeys(names)) or "Fare"
     return Fare(offer_id=str(offer["id"]), name=name, currency=str(code).upper(), each=each, total_minor=total,
-                expiration=offer.get("expiration"), passengers=tuple(ids))
+                expiration=offer.get("expiration"), passengers=tuple(ids), cabin=_cabin(offer))
 
 
 def _direction(leg: dict, origin: str, destination: str) -> str | None:
