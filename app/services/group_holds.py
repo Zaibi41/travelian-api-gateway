@@ -43,6 +43,7 @@ from app.core.agency_user import AgencyViewer, agency_id_of
 from app.core.field_visibility import BACK_OFFICE_ROLES, ISSUE_TICKETS, RECORD_PAYMENTS, BackOfficeUser
 from app.db import booking_people, group_holds as store
 from app.db import issuance as issuance_store
+from app.db.bookings import BookingRow
 from app.schemas.group_holds import (
     ContactError, FareTermsView, GroupHeldPriceChange, GroupHoldCustomer, GroupHoldFlight, GroupHoldPayment, GroupHoldRequest, GroupHoldTraveler, GroupHoldView,
     GroupIssueResult, GroupPriceCheck, age_on,
@@ -539,6 +540,14 @@ def source_record(ticket: GroupTicket, held_pnr: str | None) -> dict[str, str | 
 def fare_terms_view(stored: group_terms.Acknowledgement | None) -> FareTermsView | None:
     return None if stored is None else FareTermsView(text=stored.text, version=stored.version, acknowledged_by=stored.acknowledged_by,
                                                      acknowledged_by_user_id=stored.actor_user_id, acknowledged_at=stored.at)
+
+
+def releasable_from_list(row: BookingRow) -> bool:
+    """The Bookings list's Release hold: release()'s own rules, as far as the list row shows them (it still checks)."""
+    return (row.product == "group" and not row.is_ticket_sale and row.status == "held"
+            and (row.ticket_status or "not_issued") in ("not_issued", "requested")
+            and row.hold_expires_at is not None and row.hold_expires_at > _now()
+            and row.provider not in NO_RELEASE_SOURCES and provider_for(row.provider) is not None)
 
 
 def build_view(booking: store.GroupBooking, people: booking_people.People | None, viewer: BackOfficeUser, now: datetime) -> GroupHoldView:

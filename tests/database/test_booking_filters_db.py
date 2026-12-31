@@ -34,3 +34,17 @@ def test_creator_and_sale_flight_reach_the_list(database):
     assert [(o.value, o.label) for o in listed.filter_options.created_by] == [(FIN.user_id, "maker@example.test")]
     found = items[f"TSE-{entry.number}"]
     assert (found.airline_name, found.route, found.travel_date, found.trip_type) == ("Airblue", "LHE → JED", NOW.date(), "return")
+
+
+def test_group_seats_are_the_travelers_without_infants(database):
+    """gateway#96."""
+    connection, _, _ = database
+    connection.execute(sa.text(
+        "INSERT INTO bookings (id, reference, product, booking_status, payment_status, issuance_status, currency, total_minor,"
+        " supplier_cost_minor) VALUES ('b-96', 'TRV-GRP-96', 'group', 'held', 'unpaid', 'not_issued', 'PKR', 100, 90)"))
+    for position, kind in enumerate(("ADT", "CHD", "INF")):
+        connection.execute(sa.text(
+            "INSERT INTO booking_travelers (id, booking_id, position, passenger_type, title, first_name, last_name, id_type,"
+            " date_of_birth, selling_minor, cost_minor) VALUES (:i, 'b-96', :p, :t, 'Mr', 'Test', 'Traveler', 'PSPT', '2000-01-01', 0, 0)"),
+            {"i": f"t-96-{position}", "p": position, "t": kind})
+    assert {row.booking_id: row.seats for row in booking_store.list_dashboard_bookings()}["TRV-GRP-96"] == 2

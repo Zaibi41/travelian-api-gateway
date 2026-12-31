@@ -103,12 +103,21 @@ def due_ahead(booking: BookingRow, now: datetime) -> bool:
 
 
 def is_pending_issuance(booking: BookingRow, now: datetime) -> bool:
-    """Paid or confirmed and waiting for a ticket: also a fully paid hold, or one with issuance
-    requested or in progress, while its due time is ahead. Issued and unknown issuance are counted elsewhere."""
-    if booking.product != "flight" or booking.ticket_status in ("issued", "unknown") or not due_ahead(booking, now):
+    """Flights and Group Ticketing: paid or confirmed and waiting for a ticket: also a fully paid hold, or one with
+    issuance requested or in progress. Flights (and Ticket Sale Entries): only while the due time is ahead. A group
+    booking needs no due time: once paid in full its hold time no longer ends it (gateway#109). Issued and unknown
+    issuance are not pending."""
+    if booking.product not in TRACKED_PRODUCTS or booking.ticket_status in ("issued", "unknown"):
         return False
-    return (booking.status in {"payment_received", "confirmed"} or booking.ticket_status in ("requested", "processing")
-            or (booking.status in OPEN_HOLD and booking.payment_status == "paid"))
+    group_booking = booking.product == "group" and not booking.is_ticket_sale
+    if not group_booking and not due_ahead(booking, now):
+        return False
+    if booking.status in {"payment_received", "confirmed"}:
+        return True
+    in_progress = booking.ticket_status in ("requested", "processing")
+    if booking.status in OPEN_HOLD:
+        return in_progress or booking.payment_status == "paid"
+    return in_progress and not group_booking  # a group booking that ended (expired, cancelled, ...) is not waiting
 
 
 def is_payment_pending(booking: BookingRow, now: datetime) -> bool:
@@ -329,7 +338,7 @@ def build_booking_report(bookings: Iterable[BookingRow], period: Period, now: da
 def build_attention_queue(
     bookings: Iterable[BookingRow], query: DashboardQuery, now: datetime, window_hours: int, limit: int,
 ) -> AttentionQueue:
-    """Each booking once, under its most urgent kind, only while its due time is ahead; soonest due first.
+    """Each booking once, under its most urgent kind; soonest due first. A past due time is never shown.
     Ignores the date filter."""
     window = timedelta(hours=window_hours)
     items: list[AttentionItem] = []
@@ -337,8 +346,9 @@ def build_attention_queue(
         kind = attention_kind(booking, now, window)
         if kind is not None:
             items.append(AttentionItem(booking_id=booking.booking_id, reference=booking.pnr or booking.booking_id,
-                                       type=kind, due_at=booking.hold_expires_at))
-    latest = datetime.max.replace(tzinfo=now.tzinfo)  # Ticket Sale Entries have no due time: after the timed items
+                                       type=kind, due_at=booking.hold_expires_at if due_ahead(booking, now) else None))
+    # Ticket Sale Entries, and group bookings paid past their hold time or with none, have no due time: after the timed items.
+    latest = datetime.max.replace(tzinfo=now.tzinfo)
     items.sort(key=lambda item: (item.due_at or latest, ATTENTION_KINDS.index(item.type), item.booking_id))
     return AttentionQueue(total=len(items), items=items[:limit])
 

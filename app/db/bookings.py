@@ -46,6 +46,8 @@ class BookingRow:
     final_pnr: str | None = None
     #: False for bookings whose cost was filled in as the selling price (migration 0028): profit "not known".
     cost_known: bool = True
+    #: Group bookings: seats taken (travelers other than infants). None for other products.
+    seats: int | None = None
     #: The name of the user who made the booking; None for a website booking by a customer.
     created_by_name: str | None = None
     #: Who made the booking, for the back office's "Created by" filter (gateway#91): the user and their sign-in email.
@@ -75,7 +77,9 @@ _SELECT = text(
            b.supplier_cost_minor, b.import_source, b.agency_id, a.name AS agency_name, b.updated_at,
            NULLIF(TRIM(CONCAT(c.first_name, ' ', c.last_name)), '') AS customer_name, b.itinerary,
            b.supplier_response ->> 'final_pnr' AS final_pnr, b.cost_known,
-           NULLIF(TRIM(u.display_name), '') AS created_by_name, b.created_by_user_id, u.email AS created_by_email
+           NULLIF(TRIM(u.display_name), '') AS created_by_name, b.created_by_user_id, u.email AS created_by_email,
+           CASE WHEN b.product = 'group' THEN NULLIF((SELECT COUNT(*) FROM booking_travelers t
+                WHERE t.booking_id = b.id AND t.passenger_type <> 'INF'), 0) END AS seats
        FROM bookings b LEFT JOIN agencies a ON a.id = b.agency_id
        LEFT JOIN users u ON u.id = b.created_by_user_id
        LEFT JOIN booking_customers c ON c.booking_id = b.id
@@ -110,7 +114,7 @@ def _row(row) -> BookingRow:
         total_minor=row["total_minor"], supplier_cost_minor=row["supplier_cost_minor"],
         import_source=row["import_source"], agency_id=row["agency_id"],
         agency_name=row["agency_name"], updated_at=row["updated_at"], customer_name=row["customer_name"],
-        itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, final_pnr=row.get("final_pnr") or None,
+        itinerary=row["itinerary"] if isinstance(row["itinerary"], list) else None, seats=row.get("seats"), final_pnr=row.get("final_pnr") or None,
         cost_known=row.get("cost_known", True) is not False, created_by_name=row.get("created_by_name"),
         created_by_user_id=row.get("created_by_user_id"), created_by_email=row.get("created_by_email"),
     )
