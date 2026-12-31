@@ -14,6 +14,8 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Give up (and roll everything back, safe to run again) rather than queue behind a long request and stall all the others.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column("bookings", sa.Column("owner_user_id", sa.String(36),
                                         sa.ForeignKey("users.id", name="fk_bookings_owner_user", ondelete="SET NULL"), nullable=True))
     op.create_index("ix_bookings_owner_user_id", "bookings", ["owner_user_id"])

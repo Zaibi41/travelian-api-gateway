@@ -5,6 +5,8 @@ from datetime import date, timedelta
 from sqlalchemy import text
 
 from app.api.routes import saved_people as routes
+from app.api.routes.saved_people import AgencyPeopleViewer
+from app.core.field_visibility import MANAGE_PEOPLE, NONE
 from app.db import saved_people as store
 from tests.database.test_booking_people import ACTOR, save
 from tests.database.test_saved_people import ADMIN, STAFF, api, db, passport, person  # noqa: F401 (db is a fixture)
@@ -139,3 +141,16 @@ def test_expiry_limit_matches_document_validity():
         limit = routes._expiry_limit(today)
         assert pii.document_validity(limit, today) == "valid"
         assert pii.document_validity(limit - timedelta(days=1), today) == "expiring"
+
+
+def test_an_agency_never_gets_flags_or_notes(db):
+    theirs, _ = person("ag-1", first="Agency", last="Own")
+    agency = api(AgencyPeopleViewer(ACTOR, "agency_owner", NONE, frozenset({MANAGE_PEOPLE}), agency_id="ag-1"))
+    assert agency.put(f"{BASE}/{theirs.id}/flag", json={"reason": "Some reason"}).status_code == 403
+    assert agency.delete(f"{BASE}/{theirs.id}/flag").status_code == 403
+    assert agency.post(f"{BASE}/{theirs.id}/notes", json={"note": "x"}).status_code == 403
+    assert agency.get(f"{BASE}/{theirs.id}/notes").status_code == 403
+    assert agency.get(BASE, params={"flag": "normal"}).status_code == 403
+    for row in (agency.get(BASE).json()["results"][0], agency.get(f"{BASE}/{theirs.id}").json()):
+        assert not {"flag", "latest_note", "notes_count"} & set(row)
+    assert "flagged" not in agency.get(f"{BASE}/counts").json()

@@ -586,7 +586,7 @@ def build_detail(booking: BookingRow, visibility: FieldVisibility, people: Peopl
     if booking.itinerary:
         detail.itinerary = [BookingSegment.model_validate({**segment, "baggage": baggage.of_segment(segment).short(),
                                                            "baggage_detail": baggage.of_segment(segment).detail(),
-                                                           "cabin": segment.get("cabin_class")})
+                                                           "cabin": segment.get("cabin_class") or segment.get("cabin")})
                             for segment in booking.itinerary if isinstance(segment, dict)]
     if people and people.events:
         from app.services.group_holds import fare_terms_view  # late: group_holds imports this module's helpers

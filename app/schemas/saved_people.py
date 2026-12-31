@@ -49,9 +49,9 @@ class SavedPersonSummary(BaseModel):
     documents: list[SavedDocument] = []
     last_booking_at: datetime | None = None
     bookings_count: int = Field(0, description="Bookings this person is on, as customer or traveler.")
-    flag: SavedPersonFlag | None = Field(None, description="The restricted flag; omitted for a normal person.")
-    latest_note: str | None = None
-    notes_count: int = 0
+    flag: SavedPersonFlag | None = Field(None, description="The restricted flag; omitted for a normal person. Back office only.")
+    latest_note: str | None = Field(None, description="Back office only.")
+    notes_count: int | None = Field(None, description="Back office only; omitted until flags and notes are available.")
     match: Literal["document", "contact", "name"] | None = Field(None, description="Search only: what matched.")
 
 
@@ -225,7 +225,7 @@ class SavedPeopleCounts(BaseModel):
                                                  "date of birth is missing, the same email or phone), not kept separate by staff.")
     documents_expiring: int = Field(description="People with an ID card or passport expiring within 6 months (not yet expired).")
     missing_details: int = Field(description="People missing a name, date of birth or nationality.")
-    flagged: int | None = Field(None, description="Restricted people. Omitted until flags are available.")
+    flagged: int | None = Field(None, description="Restricted people. Back office only; omitted until flags are available.")
 
 
 class FlagInput(BaseModel):

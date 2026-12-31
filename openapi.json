@@ -5612,6 +5612,22 @@
             "title": "Source",
             "type": "string"
           },
+          "source_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Own airline ID or supplier. Only with the supplier names permission. Omitted when not known.",
+            "title": "Source Type"
+          },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
           },
@@ -5636,6 +5652,25 @@
               }
             ],
             "description": "Omitted without the cost and margin permission."
+          },
+          "supplier_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pnr_created",
+                  "pnr_active",
+                  "time_limit_near",
+                  "supplier_cancelled",
+                  "schedule_changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the airline or supplier says (flights and group). Back office only. Omitted when nothing is known.",
+            "title": "Supplier Status"
           },
           "test": {
             "anyOf": [
@@ -6185,6 +6220,18 @@
             "description": "Flights and Group Ticketing tabs: open holds not yet expired.",
             "title": "Hold Deadlines"
           },
+          "issued_today": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bookings and Ticket Sale Entries with a ticket issued today, Pakistan time (gateway#94). Omitted on the agency list.",
+            "title": "Issued Today"
+          },
           "on_hold": {
             "title": "On Hold",
             "type": "integer"
@@ -6304,6 +6351,21 @@
             ],
             "description": "Users who made a booking in this tab. Back office only.",
             "title": "Created By"
+          },
+          "issuers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FilterOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who issued tickets in this tab, for the issued_by filter (gateway#94). Ticket Sale Entries record no issuer. Omitted on the agency list.",
+            "title": "Issuers"
           },
           "providers": {
             "anyOf": [
@@ -6585,8 +6647,43 @@
             "description": "Group only: seats taken (travelers other than infants). Omitted when no traveler is recorded.",
             "title": "Seats"
           },
+          "source_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own_airline_id",
+                  "supplier"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Own airline ID or supplier. Back office with the supplier names permission only. Omitted when not known.",
+            "title": "Source Type"
+          },
           "statuses": {
             "$ref": "#/components/schemas/BookingStatuses"
+          },
+          "supplier_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pnr_created",
+                  "pnr_active",
+                  "time_limit_near",
+                  "supplier_cancelled",
+                  "schedule_changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the airline or supplier says (flights and group). Back office only. Omitted when nothing is known.",
+            "title": "Supplier Status"
           },
           "test": {
             "anyOf": [
@@ -6599,6 +6696,21 @@
             ],
             "description": "A booking of the Travelian Test provider (travelian#380): show it as TEST. It is in no total, ledger or report.",
             "title": "Test"
+          },
+          "ticket_numbers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ticket numbers in traveler order (gateway#94). Omitted when there are none, and on the agency list.",
+            "title": "Ticket Numbers"
           },
           "travel_date": {
             "anyOf": [
@@ -29722,7 +29834,7 @@
                 "type": "null"
               }
             ],
-            "description": "Restricted people. Omitted until flags are available.",
+            "description": "Restricted people. Back office only; omitted until flags are available.",
             "title": "Flagged"
           },
           "missing_details": {
@@ -30221,7 +30333,7 @@
                 "type": "null"
               }
             ],
-            "description": "The restricted flag; omitted for a normal person."
+            "description": "The restricted flag; omitted for a normal person. Back office only."
           },
           "id": {
             "title": "Id",
@@ -30252,6 +30364,7 @@
                 "type": "null"
               }
             ],
+            "description": "Back office only.",
             "title": "Latest Note"
           },
           "match": {
@@ -30305,9 +30418,16 @@
             "title": "Nationality"
           },
           "notes_count": {
-            "default": 0,
-            "title": "Notes Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only; omitted until flags and notes are available.",
+            "title": "Notes Count"
           },
           "other_names": {
             "anyOf": [
@@ -30547,7 +30667,7 @@
                 "type": "null"
               }
             ],
-            "description": "The restricted flag; omitted for a normal person."
+            "description": "The restricted flag; omitted for a normal person. Back office only."
           },
           "id": {
             "title": "Id",
@@ -30578,6 +30698,7 @@
                 "type": "null"
               }
             ],
+            "description": "Back office only.",
             "title": "Latest Note"
           },
           "match": {
@@ -30620,9 +30741,16 @@
             "title": "Nationality"
           },
           "notes_count": {
-            "default": 0,
-            "title": "Notes Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Back office only; omitted until flags and notes are available.",
+            "title": "Notes Count"
           },
           "other_names": {
             "anyOf": [
@@ -36225,6 +36353,31 @@
             "title": "Position",
             "type": "integer"
           },
+          "ticket_issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the ticket was issued (gateway#94). Back office only.",
+            "title": "Ticket Issued At"
+          },
+          "ticket_issued_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who issued it: name, or email when they have no name. Back office only.",
+            "title": "Ticket Issued By"
+          },
           "ticket_number": {
             "anyOf": [
               {
@@ -39593,7 +39746,7 @@
             }
           },
           {
-            "description": "Booking ID or PNR.",
+            "description": "Booking ID, PNR, ticket number, passenger name or phone.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -39607,7 +39760,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Booking ID or PNR.",
+              "description": "Booking ID, PNR, ticket number, passenger name or phone.",
               "title": "Q"
             }
           },
@@ -39739,7 +39892,8 @@
                     "payment_pending",
                     "paid_not_issued",
                     "unknown_issuance",
-                    "unassigned"
+                    "unassigned",
+                    "issued_today"
                   ],
                   "type": "string"
                 },
@@ -39749,6 +39903,25 @@
               ],
               "description": "List only the rows this card counts.",
               "title": "Card"
+            }
+          },
+          {
+            "description": "A user id from filter_options.issuers.",
+            "in": "query",
+            "name": "issued_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 36,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A user id from filter_options.issuers.",
+              "title": "Issued By"
             }
           },
           {
@@ -39874,6 +40047,53 @@
               ],
               "description": "Time left on the hold.",
               "title": "Ttl"
+            }
+          },
+          {
+            "description": "What the airline or supplier says.",
+            "in": "query",
+            "name": "supplier_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pnr_created",
+                    "pnr_active",
+                    "time_limit_near",
+                    "supplier_cancelled",
+                    "schedule_changed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the airline or supplier says.",
+              "title": "Supplier Status"
+            }
+          },
+          {
+            "description": "Requires the supplier names permission.",
+            "in": "query",
+            "name": "source_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "own_airline_id",
+                    "supplier"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Requires the supplier names permission.",
+              "title": "Source Type"
             }
           },
           {
@@ -42766,7 +42986,7 @@
     },
     "/v1/admin/customers/{person_id}/notes": {
       "get": {
-        "description": "Notes on a saved person, newest first.",
+        "description": "Notes on a saved person, newest first. Back office only.",
         "operationId": "person_notes_v1_admin_customers__person_id__notes_get",
         "parameters": [
           {

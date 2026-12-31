@@ -92,6 +92,8 @@ def test_agencies_never_get_the_owner(database):
     reference = save(connection, metadata)
     user(connection, metadata, AGENT, "Sara Staff")
     booking_owners.assign(reference, AGENT, ACTOR)
+    connection.execute(text("UPDATE bookings SET fare_breakdown = CAST('{\\"booked_minor\\": 100, \\"discount_minor\\": 5}' AS jsonb),"
+                            " source_type = 'supplier' WHERE reference = :r"), {"r": reference})
     connection.execute(text("INSERT INTO agencies (id, name, status) VALUES ('ag-88', 'Agency', 'active')"))
     connection.execute(text("UPDATE bookings SET agency_id = 'ag-88' WHERE reference = :r"), {"r": reference})
     app = FastAPI()
@@ -104,6 +106,9 @@ def test_agencies_never_get_the_owner(database):
         assert response.status_code == 200 and reference in response.text
         assert "owner" not in response.text.replace("agency_owner", "") and "Sara Staff" not in response.text
         assert "unassigned" not in response.text
+        # gateway#92, #102: nor the source type, supplier status or the price as recorded at booking time
+        for field in ("source_type", "supplier_status", "booked_price", "discount", "ticket_issued"):
+            assert field not in response.text, field
     assert client.get("/v1/agency/bookings", params={"card": "unassigned"}).status_code == 422
 
 

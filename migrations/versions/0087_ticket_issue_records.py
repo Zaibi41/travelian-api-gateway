@@ -1,6 +1,6 @@
 """Each ticket's issue time and issuer (gateway#94).
 
-Additive. Do not run automatically: the owner ships this migration by hand, right after the deploy and before issuing.
+Additive. Do not run automatically: the owner ships this migration by hand, after the deploy. Issuing works before it runs.
 - booking_travelers.ticket_issued_at and ticket_issued_by_user_id.
 Tickets already issued are filled from the booking's audit events: who started issuing (when it succeeded), else who first
 recorded ticket numbers (group bookings), else who recorded the booking as issued. No audit event: left empty.
@@ -10,12 +10,14 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0087_ticket_issue_records"
-down_revision = "0085_sale_date_old_sale"
+down_revision = "0086_booking_owner"
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
+    # Give up (and roll everything back, safe to run again) rather than queue behind a long request and stall all the others.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column("booking_travelers", sa.Column("ticket_issued_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("booking_travelers", sa.Column("ticket_issued_by_user_id", sa.String(36), nullable=True))
     op.execute("""

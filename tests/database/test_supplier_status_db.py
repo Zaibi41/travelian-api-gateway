@@ -28,11 +28,12 @@ def test_source_type_from_the_provider(database):
     add(connection, metadata, "TRV-OWN", "airsial")
     add(connection, metadata, "TRV-API", "sooperfare")
     add(connection, metadata, "TRV-GRP", "skypass", product="group")
+    add(connection, metadata, "TRV-OWNED", "travelian", product="group")  # Travelian's own group stock: not decided
     add(connection, metadata, "TRV-UNK", "SyntheticAir")
     add(connection, metadata, "TRV-HOT", "ratehawk", product="hotel")
     rows = read()
     assert {r: rows[r].source_type for r in rows} == {"TRV-OWN": "own_airline_id", "TRV-API": "supplier", "TRV-GRP": "supplier",
-                                                      "TRV-UNK": None, "TRV-HOT": None}
+                                                      "TRV-UNK": None, "TRV-HOT": None, "TRV-OWNED": None}
     connection.execute(text("UPDATE bookings SET provider_id = 'sooperfare' WHERE reference = 'TRV-OWN'"))
     assert read()["TRV-OWN"].source_type == "supplier"
 

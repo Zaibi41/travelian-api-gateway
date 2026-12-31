@@ -6,14 +6,14 @@ Additive: two new tables; nothing existing changes.
 - saved_person_notes: notes staff add to a saved person.
 
 Revision ID: 0089_saved_person_flags_notes
-Revises: 0085_sale_date_old_sale
+Revises: 0088_booking_fare_breakdown
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0089_saved_person_flags_notes"
-down_revision = "0085_sale_date_old_sale"
+down_revision = "0088_booking_fare_breakdown"
 branch_labels = None
 depends_on = None
 
@@ -31,6 +31,8 @@ def _time_column(name: str):
 
 
 def upgrade() -> None:
+    # Give up (and roll everything back, safe to run again) rather than queue behind a long request and stall all the others.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.create_table(
         "saved_person_flags",
         sa.Column("id", sa.String(36), primary_key=True),

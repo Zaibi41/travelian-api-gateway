@@ -157,6 +157,9 @@ async def _detail(viewer: BackOfficeUser, person_id: str) -> SavedPersonDetail:
     return detail(person, bookings, viewer, rows)
 
 
+FLAGS_BACK_OFFICE_ONLY = "Flags and notes are for Travelian's team only."
+
+
 def _now() -> datetime:
     return datetime.now(ZoneInfo(settings.dashboard_timezone))
 
@@ -182,6 +185,8 @@ async def search_people(viewer: Viewer,
                         customer_id: Annotated[str | None, Query(min_length=8, max_length=36, description="Travelers on this customer's bookings.")] = None):
     """With q: exact full document number first, then phone or email, then name prefix. Without q:
     the most recent people (latest booking first, then the most recently saved). Filters narrow either list."""
+    if flag and agency_id_of(viewer):
+        return refuse(403, "not_allowed", FLAGS_BACK_OFFICE_ONLY)
     now = _now()
     filters = store.PeopleFilters(
         today=now.date(), expiry_limit=_expiry_limit(now.date()), last_booking=period_range(last_booking, now),
@@ -321,6 +326,8 @@ async def merge_person(viewer: Viewer, person_id: PersonId, body: MergeRequest):
 @router.put("/{person_id}/flag", response_model=SavedPersonDetail, response_model_exclude_none=True)
 async def flag_person(viewer: Viewer, person_id: PersonId, body: FlagInput):
     """Flag a person as restricted, with a reason. Flagging again replaces the reason. Logged."""
+    if agency_id_of(viewer):
+        return refuse(403, "not_allowed", FLAGS_BACK_OFFICE_ONLY)
     if not viewer.can(MANAGE_PEOPLE):
         return refuse(403, "not_allowed", "Flagging people requires the manage people permission.")
     try:
@@ -333,6 +340,8 @@ async def flag_person(viewer: Viewer, person_id: PersonId, body: FlagInput):
 @router.delete("/{person_id}/flag", response_model=SavedPersonDetail, response_model_exclude_none=True)
 async def unflag_person(viewer: Viewer, person_id: PersonId):
     """Return a person to normal. The cleared flag is kept in the database. Logged."""
+    if agency_id_of(viewer):
+        return refuse(403, "not_allowed", FLAGS_BACK_OFFICE_ONLY)
     if not viewer.can(MANAGE_PEOPLE):
         return refuse(403, "not_allowed", "Flagging people requires the manage people permission.")
     try:
@@ -344,7 +353,9 @@ async def unflag_person(viewer: Viewer, person_id: PersonId):
 
 @router.get("/{person_id}/notes", response_model=list[SavedPersonNote])
 async def person_notes(viewer: Viewer, person_id: PersonId):
-    """Notes on a saved person, newest first."""
+    """Notes on a saved person, newest first. Back office only."""
+    if agency_id_of(viewer):
+        return refuse(403, "not_allowed", FLAGS_BACK_OFFICE_ONLY)
     try:
         rows = await run_in_threadpool(store.notes, owner_of(viewer), person_id)
     except store.PeopleError as exc:
@@ -354,6 +365,8 @@ async def person_notes(viewer: Viewer, person_id: PersonId):
 
 @router.post("/{person_id}/notes", response_model=list[SavedPersonNote], status_code=201)
 async def add_person_note(viewer: Viewer, person_id: PersonId, body: NoteInput):
+    if agency_id_of(viewer):
+        return refuse(403, "not_allowed", FLAGS_BACK_OFFICE_ONLY)
     if not viewer.can(MANAGE_PEOPLE):
         return refuse(403, "not_allowed", "Adding notes requires the manage people permission.")
     try:

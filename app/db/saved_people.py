@@ -95,7 +95,7 @@ class Person:
     flagged_at: datetime | None = None
     flagged_by_user_id: str | None = None
     latest_note: str | None = None
-    notes_count: int = 0
+    notes_count: int | None = None  # None: not available (agency people, or before migration 0089)
 
 
 @dataclass(frozen=True)
@@ -171,7 +171,8 @@ def _people(connection, where: str, params: dict[str, Any], match: str | None = 
     rows = connection.execute(text(f"{_PERSON_SELECT} WHERE {where}"), params).mappings().all()
     ids = [row["id"] for row in rows]
     docs = _documents(connection, ids)
-    extras = _flags_and_notes(connection, ids)
+    # Flags and notes are Travelian's internal fields: never read for an agency's people.
+    extras = _flags_and_notes(connection, [row["id"] for row in rows if row["owner_agency_id"] is None])
     return [Person(**row, documents=docs.get(row["id"], []), match=match, **extras.get(row["id"], {})) for row in rows]
 
 
@@ -189,17 +190,17 @@ def _require_flags(connection) -> None:
 def _flags_and_notes(connection, person_ids: list[str]) -> dict[str, dict[str, Any]]:
     if not person_ids or not flags_available(connection):
         return {}
-    found: dict[str, dict[str, Any]] = {}
+    found: dict[str, dict[str, Any]] = {person_id: {"notes_count": 0} for person_id in person_ids}
     for row in connection.execute(
         text("SELECT person_id, reason AS flag_reason, flagged_at, flagged_by_user_id FROM saved_person_flags"
              " WHERE person_id = ANY(:ids) AND cleared_at IS NULL"), {"ids": person_ids},
     ).mappings():
-        found.setdefault(row["person_id"], {}).update({k: v for k, v in row.items() if k != "person_id"})
+        found[row["person_id"]].update({k: v for k, v in row.items() if k != "person_id"})
     for row in connection.execute(
         text("SELECT person_id, count(*) AS notes_count, (array_agg(note ORDER BY created_at DESC))[1] AS latest_note"
              " FROM saved_person_notes WHERE person_id = ANY(:ids) GROUP BY person_id"), {"ids": person_ids},
     ).mappings():
-        found.setdefault(row["person_id"], {}).update({k: v for k, v in row.items() if k != "person_id"})
+        found[row["person_id"]].update({k: v for k, v in row.items() if k != "person_id"})
     return found
 
 
@@ -276,7 +277,8 @@ _DUPLICATE = """EXISTS (SELECT 1 FROM saved_people o WHERE o.owner_agency_id IS 
 
 
 def counts(owner: str | None, today: date, expiry_limit: date, new_in: tuple[datetime, datetime, bool] | None) -> dict[str, int | None]:
-    """The summary cards, over this owner's live (not merged) people. flagged is None until migration 0089 has run."""
+    """The summary cards, over this owner's live (not merged) people. flagged is None for an agency and until migration 0089
+    has run."""
     params: dict[str, Any] = {"owner": owner, "f_today": today, "f_limit": expiry_limit}
     new = "count(*)"
     if new_in:
@@ -284,17 +286,19 @@ def counts(owner: str | None, today: date, expiry_limit: date, new_in: tuple[dat
         new = f"count(*) FILTER (WHERE p.created_at >= :f_start AND p.created_at {'<' if end_exclusive else '<='} :f_end)"
         params |= {"f_start": start, "f_end": end}
     with agencies.application_engine().begin() as connection:
-        flagged = f"count(*) FILTER (WHERE {_FLAGGED})" if flags_available(connection) else "NULL"
+        flagged = f"count(*) FILTER (WHERE {_FLAGGED})" if owner is None and flags_available(connection) else "NULL"
         row = connection.execute(text(
             f"SELECT count(*) AS total, {new} AS new,"
-            f" count(*) FILTER (WHERE {_DUPLICATE}) AS possible_duplicates,"
             f" count(*) FILTER (WHERE {_HAS_DOCUMENT.format(_VALIDITY['expiring'])}) AS documents_expiring,"
             " count(*) FILTER (WHERE p.date_of_birth IS NULL OR coalesce(p.nationality, '') = ''"
             "   OR (p.passport_single_name AND trim(p.first_name) = '' AND trim(p.last_name) = '')"
             "   OR (NOT p.passport_single_name AND (trim(p.first_name) = '' OR trim(p.last_name) = ''))) AS missing_details,"
             f" {flagged} AS flagged"
             f" FROM saved_people p WHERE {_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"), params).mappings().one()
-    return dict(row)
+        duplicates = connection.scalar(text(
+            f"SELECT count(*) FROM saved_people p WHERE {_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"
+            f" AND {_DUPLICATE}"), {"owner": owner})
+    return {**row, "possible_duplicates": duplicates}
 
 
 # ---------- flags and notes ----------

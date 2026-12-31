@@ -11,12 +11,14 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0088_booking_fare_breakdown"
-down_revision = "0085_sale_date_old_sale"
+down_revision = "0087_ticket_issue_records"
 branch_labels = None
 depends_on = None
 
 
 def upgrade():
+    # Give up (and roll everything back, safe to run again) rather than queue behind a long request and stall all the others.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column("bookings", sa.Column("fare_breakdown", postgresql.JSONB(), nullable=True))
 
 
