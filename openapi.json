@@ -13380,6 +13380,19 @@
             "title": "Product",
             "type": "string"
           },
+          "route": {
+            "anyOf": [
+              {
+                "maxLength": 11,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group fares only: 'LHE-JED', the outbound journey's first and last airport; empty = all routes. Left out of an update: unchanged.",
+            "title": "Route"
+          },
           "source": {
             "anyOf": [
               {
@@ -13500,6 +13513,19 @@
             ],
             "title": "Product",
             "type": "string"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "maxLength": 11,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group fares only: 'LHE-JED', the outbound journey's first and last airport; empty = all routes. Left out of an update: unchanged.",
+            "title": "Route"
           },
           "source": {
             "anyOf": [
@@ -15995,6 +16021,23 @@
           "contact_email"
         ],
         "title": "GroupQuoteRequest",
+        "type": "object"
+      },
+      "GroupRouteList": {
+        "properties": {
+          "routes": {
+            "description": "The routes in the group stock the suppliers offer now, e.g. 'LHE-JED'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Routes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "routes"
+        ],
+        "title": "GroupRouteList",
         "type": "object"
       },
       "GroupSearchRequest": {
@@ -49743,6 +49786,42 @@
         "summary": "Group Departures",
         "tags": [
           "flight operations"
+        ]
+      }
+    },
+    "/v1/admin/flight-pricing/group-routes": {
+      "get": {
+        "description": "The routes a group rule can be limited to: those in the group stock the suppliers offer now.",
+        "operationId": "list_group_routes_v1_admin_flight_pricing_group_routes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupRouteList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Group suppliers unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Group Routes",
+        "tags": [
+          "admin flight pricing"
         ]
       }
     },

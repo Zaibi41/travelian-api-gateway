@@ -10,13 +10,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.test_provider import TEST_PROVIDER
 from app.core.field_visibility import BackOfficeUser, require_super_admin
 from app.db import flight_pricing_rules as store
 from app.schemas.fare_simulator import FareSimulation, FareSimulationResult
 from app.schemas.flight_pricing import (DeletedFlightPricingRule, FlightPricingRule, FlightPricingRuleInput, FlightPricingRuleList, FlightSupplier,
-                                        FlightSupplierList, SupplierSource)
+                                        FlightSupplierList, GroupRouteList, SupplierSource)
 from app.db.finance import Actor
 from app.services import fare_simulator, flight_pricing_rules as rules_service, public_booking, suppliers
+from app.services.group_ticketing import GroupInventoryUnavailable, fetch_all_group_inventory, route_of
 from app.vendors.flights.hitit import client as hitit
 from app.vendors.flights.kyte import client as kyte
 from app.vendors.flights.sooperfare import client as sooperfare
@@ -32,7 +34,7 @@ def _view(rule: store.Rule) -> FlightPricingRule:
     return FlightPricingRule(id=rule.id, supplier=rule.supplier, source=rule.source, airline_code=rule.airline_code,  # type: ignore[arg-type]
                              amount_minor=rule.amount_minor, active=rule.active, updated_at=rule.updated_at,
                              product=rule.product, channel=rule.channel, kind=rule.kind, percent_bp=rule.percent_bp,  # type: ignore[arg-type]
-                             basis=rule.basis)  # type: ignore[arg-type]
+                             basis=rule.basis, route=rule.route)  # type: ignore[arg-type]
 
 
 def _southair_configured() -> bool:
@@ -69,6 +71,17 @@ async def list_suppliers(_: SuperAdmin):
     ])
 
 
+@router.get("/group-routes", response_model=GroupRouteList, responses={503: {"description": "Group suppliers unavailable."}})
+async def list_group_routes(_: SuperAdmin):
+    """The routes a group rule can be limited to: those in the group stock the suppliers offer now."""
+    try:
+        groups = await fetch_all_group_inventory()
+    except GroupInventoryUnavailable:
+        raise HTTPException(503, "Group routes are not available.") from None
+    routes = {route_of(ticket) for group in groups for ticket in group.tickets if ticket.vendor != TEST_PROVIDER}
+    return GroupRouteList(routes=sorted(route for route in routes if route))
+
+
 @router.get("/rules", response_model=FlightPricingRuleList)
 async def list_rules(_: SuperAdmin):
     try:
@@ -84,7 +97,7 @@ async def create_rule(body: FlightPricingRuleInput, viewer: SuperAdmin):
     try:
         rule = await run_in_threadpool(lambda: store.create_rule(body.supplier, body.source, body.airline_code, body.amount_minor, body.active,
                                                                  Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel,
-                                                                 kind=body.kind, percent_bp=body.percent_bp, basis=body.basis))
+                                                                 kind=body.kind, percent_bp=body.percent_bp, basis=body.basis, route=body.route))
     except store.RuleRefused as error:
         raise _refused(error) from None
     except SQLAlchemyError:
@@ -98,7 +111,8 @@ async def update_rule(rule_id: RuleId, body: FlightPricingRuleInput, viewer: Sup
     try:
         rule = await run_in_threadpool(lambda: store.update_rule(rule_id, body.supplier, body.source, body.airline_code, body.amount_minor, body.active,
                                                                  Actor(viewer.user_id, viewer.role), product=body.product, channel=body.channel,
-                                                                 kind=body.kind, percent_bp=body.percent_bp, basis=body.basis))
+                                                                 kind=body.kind, percent_bp=body.percent_bp, basis=body.basis,
+                                                                 route=body.route if "route" in body.model_fields_set else store.KEEP_ROUTE))
     except store.RuleRefused as error:
         raise _refused(error) from None
     except SQLAlchemyError:

@@ -41,6 +41,8 @@ class FlightPricingRuleInput(BaseModel):
     supplier: Supplier
     source: str | None = Field(None, max_length=20, description="SooperFare only; empty = any source.")
     airline_code: str | None = Field(None, max_length=3, description="IATA code; empty = any airline.")
+    route: str | None = Field(None, max_length=11, description="Group fares only: 'LHE-JED', the outbound journey's first and last "
+                                                               "airport; empty = all routes. Left out of an update: unchanged.")
     kind: Kind = Field("fixed", description="fixed: amount_minor Rs per passenger. percent: percent_bp of the basis.")
     amount_minor: int = Field(0, description="kind fixed: Rs per passenger, in paisa (whole rupees): negative takes it off the "
                                              "selling price (even below the supplier's cost), positive adds it. 0 for a percentage.")
@@ -58,6 +60,10 @@ class FlightPricingRule(FlightPricingRuleInput):
 
 class FlightPricingRuleList(BaseModel):
     rules: list[FlightPricingRule]
+
+
+class GroupRouteList(BaseModel):
+    routes: list[str] = Field(description="The routes in the group stock the suppliers offer now, e.g. 'LHE-JED'.")
 
 
 class DeletedFlightPricingRule(BaseModel):
