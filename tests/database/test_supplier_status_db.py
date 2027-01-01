@@ -28,14 +28,35 @@ def test_source_type_from_the_provider(database):
     add(connection, metadata, "TRV-OWN", "airsial")
     add(connection, metadata, "TRV-API", "sooperfare")
     add(connection, metadata, "TRV-GRP", "skypass", product="group")
-    add(connection, metadata, "TRV-OWNED", "travelian", product="group")  # Travelian's own group stock: not decided
+    add(connection, metadata, "TRV-OWNED", "travelian", product="group")  # Travelian's "owned" stock comes from suppliers too
     add(connection, metadata, "TRV-UNK", "SyntheticAir")
+    add(connection, metadata, "TRV-KYTE", "kyte")
+    add(connection, metadata, "TRV-HIT", "hitit")
+    add(connection, metadata, "TRV-TEST", "travelian_test", product="group")
     add(connection, metadata, "TRV-HOT", "ratehawk", product="hotel")
     rows = read()
     assert {r: rows[r].source_type for r in rows} == {"TRV-OWN": "own_airline_id", "TRV-API": "supplier", "TRV-GRP": "supplier",
-                                                      "TRV-UNK": None, "TRV-HOT": None, "TRV-OWNED": None}
+                                                      "TRV-UNK": None, "TRV-HOT": None, "TRV-OWNED": "supplier",
+                                                      "TRV-KYTE": "supplier", "TRV-HIT": "supplier", "TRV-TEST": None}
     connection.execute(text("UPDATE bookings SET provider_id = 'sooperfare' WHERE reference = 'TRV-OWN'"))
     assert read()["TRV-OWN"].source_type == "supplier"
+
+
+def test_0091_updates_existing_bookings_and_downgrades(database):
+    connection, metadata, config = database
+    command.downgrade(config, "0090_source_type")
+    for reference, provider, product in (("TRV-OWNED", "travelian", "group"), ("TRV-KYTE", "kyte", "flight"),
+                                         ("TRV-HIT", "hitit", "flight"), ("TRV-OWN", "airsial", "flight")):
+        add(connection, metadata, reference, provider, product=product)
+    suppliers = text("SELECT id FROM suppliers WHERE id IN ('kyte', 'hitit') ORDER BY id")
+    before = {r: row.source_type for r, row in read().items()}
+    assert before == {"TRV-OWNED": None, "TRV-KYTE": None, "TRV-HIT": None, "TRV-OWN": "own_airline_id"}
+    command.upgrade(config, "head")
+    assert {r: row.source_type for r, row in read().items()} == {**before, "TRV-OWNED": "supplier", "TRV-KYTE": "supplier", "TRV-HIT": "supplier"}
+    assert connection.scalars(suppliers).all() == ["hitit", "kyte"]
+    command.downgrade(config, "0090_source_type")
+    assert {r: row.source_type for r, row in read().items()} == before
+    assert connection.scalars(suppliers).all() == []
 
 
 def test_supplier_cancellation(database):

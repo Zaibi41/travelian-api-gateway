@@ -72,9 +72,12 @@ def _booking_id(connection, reference: str) -> str | None:
     return connection.scalar(text("SELECT id FROM bookings WHERE reference = :r"), {"r": reference})
 
 
+_OWNER_ACTIONS = ("booking_assigned", "booking_unassigned")
+
+
 def _with_owner_names(connection, events) -> list:
-    """gateway#88: "booking_assigned" stores user ids; the audit trail shows the names, never the ids."""
-    ids = {v for e in events if e["action"] == "booking_assigned" for v in (e["details"] or {}).values()}
+    """gateway#88: "booking_assigned" and "booking_unassigned" store user ids; the audit trail shows the names, never the ids."""
+    ids = {v for e in events if e["action"] in _OWNER_ACTIONS for v in (e["details"] or {}).values()}
     if not ids:
         return events
     names = dict(connection.execute(
@@ -82,7 +85,7 @@ def _with_owner_names(connection, events) -> list:
         {"ids": sorted(ids)}).all())
     keys = {"owner_user_id": "owner", "previous_owner_user_id": "previous_owner"}
     return [{**e, "details": {keys[k]: names[v] for k, v in (e["details"] or {}).items() if k in keys and names.get(v)}}
-            if e["action"] == "booking_assigned" else e for e in events]
+            if e["action"] in _OWNER_ACTIONS else e for e in events]
 
 
 def read(reference: str) -> People | None:

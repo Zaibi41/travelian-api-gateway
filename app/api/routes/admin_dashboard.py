@@ -173,7 +173,7 @@ ACTIVITY_LABELS = {
     "customer_email_not_sent": "Email not sent", "customer_email_bounced": "Email bounced", "selling_price_set": "Selling price set",
     "online_payment_started": "Online payment started", "online_payment_failed": "Online payment failed",
     "online_payment_needs_review": "Online payment to review", "payment_slip_uploaded": "Payment slip uploaded",
-    "booking_assigned": "Booking assigned",
+    "booking_assigned": "Booking assigned", "booking_unassigned": "Booking owner removed",
 }
 
 

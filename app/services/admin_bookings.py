@@ -310,6 +310,14 @@ def _open_hold(booking: BookingRow, now: datetime) -> bool:
     return booking.status in OPEN_HOLD and booking.hold_expires_at is not None and booking.hold_expires_at > now
 
 
+def _needs_work(booking: BookingRow, now: datetime) -> bool:
+    """False for a cancelled or expired booking. A hold past its deadline is expired even before it is marked so, unless
+    money was taken or a ticket was asked for: someone still has to act on that."""
+    if booking.status in CLOSED:
+        return False
+    return not (ttl_bucket(booking, now) == "expired" and payment_status(booking) == "unpaid" and issuance_status(booking) == "not_issued")
+
+
 def owner_view(owners: dict[str, Owner] | None, reference: str) -> BookingOwnerView | None:
     owner = (owners or {}).get(reference)
     return BookingOwnerView(user_id=owner.user_id, name=owner.name) if owner else None
@@ -333,7 +341,7 @@ def card_rules(now: datetime, window_hours: int, owners: dict[str, Owner] | None
         # gateway#85: the dashboard's Unknown issuance card opens this (the same rule: flights with an unknown issuing outcome).
         "unknown_issuance": lambda b: is_unknown_issuance(b),
         # gateway#88: back office only (the agency route passes no owners and doesn't offer this card).
-        "unassigned": lambda b: owners is not None and not b.is_ticket_sale and b.booking_id not in owners,
+        "unassigned": lambda b: owners is not None and not b.is_ticket_sale and b.booking_id not in owners and _needs_work(b, now),
         # gateway#94: a ticket issued today (the dashboard's day, Pakistan time).
         "issued_today": lambda b: any(t.issued_at is not None and t.issued_at.astimezone(now.tzinfo).date() == now.date()
                                       for t in (tickets or {}).get(b.booking_id, ())),

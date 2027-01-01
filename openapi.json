@@ -6281,7 +6281,7 @@
                 "type": "null"
               }
             ],
-            "description": "Back office only (gateway#88): bookings with no owner. Ticket Sale Entries have no owner and aren't counted.",
+            "description": "Back office only (gateway#88): bookings with no owner that still need work: not cancelled, not expired (also an unpaid hold past its deadline). Ticket Sale Entries have no owner and aren't counted.",
             "title": "Unassigned"
           },
           "unknown_issuance": {
@@ -40250,6 +40250,55 @@
       }
     },
     "/v1/admin/bookings/{booking_id}/assign": {
+      "delete": {
+        "description": "Remove the booking's owner. Who may assign may remove; logged on the booking (who, previous owner).",
+        "operationId": "unassign_booking_v1_admin_bookings__booking_id__assign_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Booking Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not back office, or asked for a field it may not see."
+          },
+          "404": {
+            "description": "No such booking."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Booking data is not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unassign Booking",
+        "tags": [
+          "admin bookings"
+        ]
+      },
       "post": {
         "description": "gateway#88: set the booking's owner. Back office only; logged on the booking (who, to whom, previous owner).",
         "operationId": "assign_booking_v1_admin_bookings__booking_id__assign_post",

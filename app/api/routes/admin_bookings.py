@@ -694,3 +694,17 @@ async def assign_booking(viewer: Viewer, body: AssignBooking, booking_id: Annota
         logger.warning("Booking not assigned")
         raise HTTPException(503, "The booking couldn't be assigned.") from None
     return BookingAssigned(owner={"user_id": owner.user_id, "name": owner.name})
+
+
+@router.delete("/{booking_id}/assign", status_code=204, responses={404: {"description": "No such booking."}})
+async def unassign_booking(viewer: Viewer, booking_id: Annotated[str, Path(max_length=64)]):
+    """Remove the booking's owner. Who may assign may remove; logged on the booking (who, previous owner)."""
+    booking = await _visible_booking(viewer, booking_id)
+    try:
+        await run_in_threadpool(booking_owners.unassign, booking.booking_id, viewer.user_id)
+    except booking_owners.AssignRefused as error:
+        raise HTTPException(error.status, error.message) from None
+    except SQLAlchemyError:
+        logger.warning("Booking owner not removed")
+        raise HTTPException(503, "The owner couldn't be removed.") from None
+    return Response(status_code=204)

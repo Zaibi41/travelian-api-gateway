@@ -66,6 +66,35 @@ def test_assign_shows_the_owner_everywhere_and_logs_it(database):
     assert all(e.actor_user_id == ACTOR for e in events)
 
 
+def test_remove_owner_is_logged_once(database):
+    connection, metadata, _ = database
+    reference = save(connection, metadata)
+    user(connection, metadata, AGENT, "Sara Staff")
+    booking_owners.assign(reference, AGENT, ACTOR)
+    assert api().delete(f"/v1/admin/bookings/{reference}/assign").status_code == 204
+    body, item = listed(api(), reference)
+    assert body["cards"]["unassigned"] == 1 and "owner" not in item
+    assert api().delete(f"/v1/admin/bookings/{reference}/assign").status_code == 204  # no owner: not logged again
+    events = [e for e in booking_people.read(reference).events if e.action == "booking_unassigned"]
+    assert [(e.actor_user_id, e.details) for e in events] == [(ACTOR, {"previous_owner": "Sara Staff"})]
+    assert api().delete("/v1/admin/bookings/TRV-NOPE00/assign").status_code == 404
+    assert api(None).delete(f"/v1/admin/bookings/{reference}/assign").status_code == 403
+
+
+@pytest.mark.parametrize("status, payment, hours, waiting", [
+    ("cancelled", "unpaid", 5, False), ("expired", "unpaid", -5, False), ("held", "unpaid", -5, False),
+    ("held", "unpaid", 5, True), ("held", "paid", -5, True), ("held", "part_paid", -5, True), ("ticket_issued", "paid", -5, True),
+])
+def test_unassigned_is_only_bookings_that_still_need_work(database, status, payment, hours, waiting):
+    connection, metadata, _ = database
+    reference = save(connection, metadata)
+    connection.execute(text("UPDATE bookings SET booking_status = :s, payment_status = :p,"
+                            " hold_expires_at = now() + make_interval(hours => :h) WHERE reference = :r"),
+                       {"s": status, "p": payment, "h": hours, "r": reference})
+    assert listed(api(), reference)[0]["cards"]["unassigned"] == int(waiting)
+    assert (listed(api(), reference, card="unassigned")[1] is not None) is waiting
+
+
 @pytest.mark.parametrize("target, role, active", [("u-agency", "agency_owner", True), ("u-customer", "customer", True),
                                                   ("u-off", "staff", False), ("u-nobody", None, True)])
 def test_only_active_back_office_users_can_own(database, target, role, active):
