@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.db import agencies
+from app.db.finance import SYSTEM, Actor, audit
 
 METHODS = ("bank_transfer", "jazzcash", "1link")
 #: Travelian's own cash (travelian#546, migration 0083): only "Customer paid into" on a Ticket Sale Entry. It is left out of
@@ -117,12 +118,27 @@ def add(method: str, label: str, actor_user_id: str | None = None, *, bank_name:
     return account
 
 
-def deactivate(account_id: str) -> Account:
+def _records_deactivator(connection) -> bool:
+    """True once migration 0092 has run. Asked each time, so nothing needs a restart when it does."""
+    return connection.scalar(text("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('payment_accounts')"
+                                  " AND attname = 'deactivated_by_user_id' AND NOT attisdropped)"))
+
+
+def deactivate(account_id: str, actor: Actor = SYSTEM) -> Account:
     """Stop offering the account for new payments. Past payments keep it (booking_payments.account_id
-    and received_into are untouched); accounts are never deleted."""
+    and received_into are untouched); accounts are never deleted. Who did it is kept on the account and in the
+    audit log (the command line has no signed-in user: "system")."""
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text("UPDATE payment_accounts SET active = false, deactivated_at = now() WHERE id = :id AND active AND method <> 'cash' "
                                       f"RETURNING {_COLUMNS}"), {"id": account_id}).mappings().one_or_none()
+        if row:
+            # After the UPDATE above, which waits for a migration that is running.
+            if _records_deactivator(connection):
+                connection.execute(text("UPDATE payment_accounts SET deactivated_by_user_id = :u WHERE id = :id"),
+                                   {"u": actor.user_id, "id": account_id})
+            # "account" comes first: the audit log's summary line shows its name.
+            audit(connection, actor, "receiving_account_deactivated", "payment_account", account_id,
+                  after={"account": account_id, "active": False})
     if not row:
         raise AccountError("No active account with that id.", 404)
     return Account(**row)
@@ -133,6 +149,8 @@ def reactivate(account_id: str) -> Account:
         with agencies.application_engine().begin() as connection:
             row = connection.execute(text("UPDATE payment_accounts SET active = true, deactivated_at = NULL WHERE id = :id AND NOT active AND method <> 'cash' "
                                           f"RETURNING {_COLUMNS}"), {"id": account_id}).mappings().one_or_none()
+            if row and _records_deactivator(connection):
+                connection.execute(text("UPDATE payment_accounts SET deactivated_by_user_id = NULL WHERE id = :id"), {"id": account_id})
     except IntegrityError:
         raise AccountError("An active account with this name and method already exists.", 409) from None
     if not row:

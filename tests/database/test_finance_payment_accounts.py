@@ -4,13 +4,15 @@
 import uuid
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.api.routes.payment_accounts import finance_router, router
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
-from app.db import booking_payments
+from app.db import booking_payments, finance, payment_accounts
 from tests.database.test_booking_payments import AT
 from tests.database.test_booking_people import ACTOR, save
 
@@ -113,6 +115,59 @@ def test_deactivating_keeps_past_payments_and_stops_new_ones(database):
         booking_payments.record(reference, amount_minor=10_000, currency="PKR", method="bank_transfer", account_id=account["id"],
                                 payer_reference="TXN-2", received_at=AT, actor_user_id=ACTOR)
     assert error.value.status == 422
+
+
+def _audited(connection):
+    return [tuple(row) for row in connection.execute(text(
+        "SELECT actor_user_id, actor_role, entity_type, entity_id FROM finance_audit_log"
+        " WHERE action = 'receiving_account_deactivated' ORDER BY id"))]
+
+
+def _deactivated_by(connection):
+    return connection.scalar(text("SELECT deactivated_by_user_id FROM payment_accounts"))
+
+
+def test_who_deactivated_is_kept_on_the_account_and_in_the_audit_log(admin):
+    """gateway#95."""
+    connection, client, user_id = admin
+    account = client.post(PATH, json={"method": "jazzcash", "label": "JazzCash business wallet"}).json()
+    assert client.post(f"{PATH}/{account['id']}/deactivate").status_code == 200
+    assert _deactivated_by(connection) == user_id
+    assert _audited(connection) == [(user_id, "super_admin", "payment_account", account["id"])]
+    entries, total = finance.list_audit(action="receiving_account_deactivated")
+    assert total == 1 and entries[0].before is None
+    assert entries[0].after == {"account": account["id"], "active": False}
+    assert finance.audit_names(entries)[account["id"]] == "JazzCash business wallet"
+
+    assert client.post(f"{PATH}/{account['id']}/deactivate").status_code == 404   # a refused one logs nothing
+    assert len(_audited(connection)) == 1
+
+    assert client.post(f"{PATH}/{account['id']}/activate").status_code == 200
+    assert _deactivated_by(connection) is None and len(_audited(connection)) == 1   # the history stays in the log
+
+
+def test_deactivating_from_the_command_line_is_logged_as_system(admin):
+    connection, client, _ = admin
+    account = client.post(PATH, json={"method": "1link", "label": "1Link collections"}).json()
+    payment_accounts.deactivate(account["id"])
+    assert _deactivated_by(connection) is None
+    assert _audited(connection) == [(None, "system", "payment_account", account["id"])]
+
+
+def test_deactivating_works_before_migration_0092_and_the_migration_fills_in_who(admin):
+    connection, client, user_id = admin
+    config = Config("alembic.ini")
+    config.attributes["connection"] = connection
+    command.downgrade(config, "0091_supplier_stock_kyte_hitit")
+
+    account = client.post(PATH, json={"method": "jazzcash", "label": "JazzCash business wallet"}).json()
+    assert client.post(f"{PATH}/{account['id']}/deactivate").status_code == 200
+    assert client.post(f"{PATH}/{account['id']}/activate").status_code == 200
+    assert client.post(f"{PATH}/{account['id']}/deactivate").status_code == 200
+    assert [row[0] for row in _audited(connection)] == [user_id, user_id]
+
+    command.upgrade(config, "head")
+    assert _deactivated_by(connection) == user_id
 
 
 @pytest.mark.parametrize("role, grants", [
