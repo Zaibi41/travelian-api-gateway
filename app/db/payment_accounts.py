@@ -136,9 +136,8 @@ def deactivate(account_id: str, actor: Actor = SYSTEM) -> Account:
             if _records_deactivator(connection):
                 connection.execute(text("UPDATE payment_accounts SET deactivated_by_user_id = :u WHERE id = :id"),
                                    {"u": actor.user_id, "id": account_id})
-            # "account" comes first: the audit log's summary line shows its name.
             audit(connection, actor, "receiving_account_deactivated", "payment_account", account_id,
-                  after={"account": account_id, "active": False})
+                  before={"active": True}, after={"active": False})
     if not row:
         raise AccountError("No active account with that id.", 404)
     return Account(**row)
@@ -160,14 +159,15 @@ def reactivate(account_id: str) -> Account:
 
 def update_details(account_id: str, *, bank_name: str | None, account_title: str | None, account_number: str | None,
                    qr_asset_key: str | None, iban: str | None = None, remove_qr: bool = False,
-                   logo_asset_key: str | None = None, remove_logo: bool = False) -> Account:
+                   logo_asset_key: str | None = None, remove_logo: bool = False, actor: Actor = SYSTEM) -> Account:
     """Bank name, title, full number, IBAN, QR image key and bank logo key. A field left out (None) keeps its value;
-    remove_qr / remove_logo clear the image (a new key wins over it)."""
+    remove_qr / remove_logo clear the image (a new key wins over it). What changed is written to the audit log."""
     number = clean_number(account_number) if account_number else None
     values = {"bank": _clean(bank_name, "bank name"), "title": _clean(account_title, "account title"),
               "masked": mask_number(number) if number else None, "qr": qr_asset_key or None, "number": number,
               "iban": clean_iban(iban) if iban else None, "logo": logo_asset_key or None}
     with agencies.application_engine().begin() as connection:
+        old = connection.execute(text(f"{_SELECT} WHERE id = :id AND method <> 'cash' FOR UPDATE"), {"id": account_id}).mappings().one_or_none()
         row = connection.execute(text(
             "UPDATE payment_accounts SET bank_name = COALESCE(:bank, bank_name), account_title = COALESCE(:title, account_title),"
             " account_number_masked = COALESCE(:masked, account_number_masked),"
@@ -175,9 +175,24 @@ def update_details(account_id: str, *, bank_name: str | None, account_title: str
             " logo_asset_key = CASE WHEN CAST(:logo AS text) IS NOT NULL THEN CAST(:logo AS text) WHEN CAST(:remove_logo AS boolean) THEN NULL ELSE logo_asset_key END,"
             " account_number = COALESCE(:number, account_number), iban = COALESCE(:iban, iban)"
             f" WHERE id = :id AND method <> 'cash' RETURNING {_COLUMNS}"), {**values, "id": account_id, "remove_qr": remove_qr, "remove_logo": remove_logo}).mappings().one_or_none()
+        if row:
+            _audit_edit(connection, actor, old, row)
     if not row:
         raise AccountError("No account with that id.", 404)
     return Account(**row)
+
+
+def _audit_edit(connection, actor: Actor, old, new) -> None:
+    """Old and new values of the details that changed; for the images only that they were replaced or removed.
+    Only the account roles are shown these (app.api.routes.finance)."""
+    changed = [key for key in ("bank_name", "account_title", "account_number", "iban") if old[key] != new[key]]
+    before = {key: old[key] for key in changed}
+    after = {key: new[key] for key in changed}
+    for key, name in (("qr_asset_key", "qr_image"), ("logo_asset_key", "bank_logo")):
+        if old[key] != new[key]:
+            after[name] = "replaced" if new[key] else "removed"
+    if after:
+        audit(connection, actor, "receiving_account_edited", "payment_account", new["id"], before=before, after=after)
 
 
 def cash_account(connection, actor_user_id: str | None) -> tuple[str, str]:

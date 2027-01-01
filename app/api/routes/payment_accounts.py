@@ -112,7 +112,8 @@ async def update_payment_account(account_id: str, body: UpdateReceivingAccountRe
         account = await run_in_threadpool(lambda: store.update_details(
             account_id, bank_name=body.bank_name, account_title=body.account_title, account_number=body.account_number,
             qr_asset_key=_qr_key(body.qr_asset_key), iban=body.iban, remove_qr=body.remove_qr,
-            logo_asset_key=_logo_key(body.logo_asset_key), remove_logo=body.remove_logo))
+            logo_asset_key=_logo_key(body.logo_asset_key), remove_logo=body.remove_logo,
+            actor=Actor(viewer.user_id, viewer.role)))
     except store.AccountError as error:
         raise _refused(error) from None
     return _view(account)

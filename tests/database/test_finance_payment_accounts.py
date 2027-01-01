@@ -3,6 +3,8 @@
 
 import uuid
 
+from unittest.mock import patch
+
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -12,6 +14,7 @@ from sqlalchemy import text
 
 from app.api.routes.payment_accounts import finance_router, router
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
+from app.core.config import settings
 from app.db import booking_payments, finance, payment_accounts
 from tests.database.test_booking_payments import AT
 from tests.database.test_booking_people import ACTOR, save
@@ -135,9 +138,8 @@ def test_who_deactivated_is_kept_on_the_account_and_in_the_audit_log(admin):
     assert _deactivated_by(connection) == user_id
     assert _audited(connection) == [(user_id, "super_admin", "payment_account", account["id"])]
     entries, total = finance.list_audit(action="receiving_account_deactivated")
-    assert total == 1 and entries[0].before is None
-    assert entries[0].after == {"account": account["id"], "active": False}
-    assert finance.audit_names(entries)[account["id"]] == "JazzCash business wallet"
+    assert total == 1 and entries[0].before == {"active": True} and entries[0].after == {"active": False}
+    assert entries[0].subject == "JazzCash business wallet"
 
     assert client.post(f"{PATH}/{account['id']}/deactivate").status_code == 404   # a refused one logs nothing
     assert len(_audited(connection)) == 1
@@ -168,6 +170,52 @@ def test_deactivating_works_before_migration_0092_and_the_migration_fills_in_who
 
     command.upgrade(config, "head")
     assert _deactivated_by(connection) == user_id
+
+
+def _audit_page(client):
+    return client.get("/v1/admin/finance/audit-log", params={"entity_type": "payment_account"})
+
+
+def test_every_edit_is_logged_with_old_and_new_values_and_only_super_admin_sees_them(database):
+    """gateway#95, the owner's follow-up."""
+    from app.api.routes.finance import router as finance_router_all
+
+    connection, _, _ = database
+
+    def audit_client(role, grants=()):
+        client, user_id = client_as(connection, role, grants)
+        client.app.include_router(finance_router_all, prefix="/v1")
+        return client, user_id
+
+    client, user_id = audit_client("super_admin")
+    account = client.post(PATH, json={"method": "bank_transfer", "label": "Meezan Bank current account", "bank_name": "Meezan Bank",
+                                      "account_number": "0101-0105555555"}).json()
+    path = f"{PATH}/{account['id']}"
+    with patch.object(settings, "assets_public_base_url", "https://assets.example.test"):
+        assert client.patch(path, json={"account_number": "0101-0106666666", "iban": "PK36 SCBL 0000 0011 2345 6702",
+                                        "qr_asset_key": "payment-qr/a.png", "logo_asset_key": "site/bank-logo/a.png"}).status_code == 200
+        # Nothing changed (left out, or the same value again): nothing logged.
+        assert client.patch(path, json={}).status_code == 200
+        assert client.patch(path, json={"bank_name": "Meezan Bank", "qr_asset_key": "payment-qr/a.png"}).status_code == 200
+        assert client.patch(path, json={"remove_qr": True, "remove_logo": True}).status_code == 200
+
+    entries = _audit_page(client).json()["entries"]
+    assert [(e["action"], e["actor_user_id"], e["subject"]) for e in entries] == [
+        ("receiving_account_edited", user_id, "Meezan Bank current account")] * 2
+    removed, edited = entries
+    assert edited["at"] and edited["before"] == {"account_number": "0101-0105555555", "iban": None}
+    assert edited["after"] == {"account_number": "0101-0106666666", "iban": "PK36SCBL0000001123456702",
+                               "qr_image": "replaced", "bank_logo": "replaced"}
+    assert removed["before"] == {} and removed["after"] == {"qr_image": "removed", "bank_logo": "removed"}
+
+    # Staff with the Finance permission (and cost and supplier names) open the audit log, but not the account's values.
+    staff, _ = audit_client("staff", ("finance", "see_cost_and_margin", "see_supplier_names"))
+    seen = _audit_page(staff)
+    assert seen.status_code == 200 and len(seen.json()["entries"]) == 2
+    assert all(e["before"] is None and e["after"] is None for e in seen.json()["entries"])
+    assert "0101-010" not in seen.text and "PK36" not in seen.text
+    for role in ("agency_owner", "customer"):
+        assert _audit_page(audit_client(role)[0]).status_code == 403
 
 
 @pytest.mark.parametrize("role, grants", [
