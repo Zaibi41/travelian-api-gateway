@@ -64,8 +64,9 @@ class BookingListCards(BaseModel):
         None, description="Flights tab only (gateway#85): issuing timed out or was unclear, so a ticket may or may not exist; check with the "
                           "supplier (the dashboard's Unknown issuance).",
     )
-    unassigned: int | None = Field(None, description="Back office only (gateway#88): bookings with no owner. Ticket Sale Entries "
-                                                     "have no owner and aren't counted.")
+    unassigned: int | None = Field(None, description="Back office only (gateway#88): bookings with no owner that still need work: not "
+                                                     "cancelled, not expired (also an unpaid hold past its deadline). Ticket Sale Entries have no owner "
+                                                     "and aren't counted.")
 
 
 class BookingListItem(BaseModel):

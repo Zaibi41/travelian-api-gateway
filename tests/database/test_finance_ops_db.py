@@ -60,7 +60,7 @@ def booking_id(connection, reference: str) -> str:
 
 def test_seeded_suppliers_in_two_sections(database):
     names = {(b.supplier.section, b.supplier.name) for b in ledger.balances()}
-    assert ("api", "South Air") in names and ("api", "Sooperfare") in names
+    assert {n for s, n in names if s == "api"} == {"South Air", "Sooperfare", "Kyte", "Hitit (PIA)"}
     assert {n for s, n in names if s == "direct"} == {"AirSial", "AirBlue", "Fly Jinnah / Air Arabia", "Salam Air", "Centrum Air", "Fly Nas",
                                                     "Fly Dubai", "PIA"}
     assert next(b for b in ledger.balances() if b.supplier.id == "pia").status == "not_set_up"

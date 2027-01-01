@@ -84,3 +84,15 @@ def assign(reference: str, user_id: str, actor_user_id: str) -> Owner:
                 details["previous_owner_user_id"] = booking["owner_user_id"]
             _event(connection, booking["id"], actor_user_id, "booking_assigned", details)
     return Owner(user["id"], user["name"])
+
+
+def unassign(reference: str, actor_user_id: str) -> None:
+    """Remove the booking's owner and log it. A booking without an owner changes and logs nothing."""
+    with agencies.application_engine().begin() as connection:
+        booking = connection.execute(text("SELECT id, owner_user_id FROM bookings WHERE reference = :r FOR UPDATE"),
+                                     {"r": reference}).mappings().one_or_none()
+        if booking is None:
+            raise AssignRefused(404, "Booking not found.")
+        if booking["owner_user_id"]:
+            connection.execute(text("UPDATE bookings SET owner_user_id = NULL WHERE id = :b"), {"b": booking["id"]})
+            _event(connection, booking["id"], actor_user_id, "booking_unassigned", {"previous_owner_user_id": booking["owner_user_id"]})
