@@ -9,6 +9,7 @@ from app.schemas.group_ticketing import GroupInventory, GroupTicket
 from app.core.test_provider import TEST_PROVIDER
 from app.db import test_ledger
 from app.services import suppliers
+from app.services.group_arrival import correct_arrival_dates
 from app.services.vendor_fanout import gather_vendor_calls
 from app.vendors.group_ticketing.al_ayyan.inventory import fetch_inventory as fetch_al_ayyan_inventory
 from app.vendors.group_ticketing.al_ayyan.inventory import is_configured as al_ayyan_is_configured
@@ -130,7 +131,7 @@ async def fetch_all_group_inventory(viewer=None) -> list[GroupInventory]:
     if not results:
         raise GroupInventoryUnavailable("Group inventory is temporarily unavailable")
 
-    return [group for vendor_groups in results.values() for group in vendor_groups]
+    return correct_arrival_dates([group for vendor_groups in results.values() for group in vendor_groups])
 
 
 def staff_only_vendors() -> set[str]:
