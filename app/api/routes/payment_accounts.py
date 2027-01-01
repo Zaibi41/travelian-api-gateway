@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.field_visibility import BackOfficeUser, require_back_office, require_finance_accounts
 from app.db import payment_accounts as store
+from app.db.finance import Actor
 from app.schemas.admin_bookings import (
     AddReceivingAccountRequest, PaymentAccount, PaymentAccountList, ReceivingAccount, ReceivingAccountList,
     UpdateReceivingAccountRequest,
@@ -96,7 +97,7 @@ async def deactivate_payment_account(account_id: str,
                                      viewer: Annotated[BackOfficeUser, Depends(require_finance_accounts)]) -> ReceivingAccount:
     """Stop offering the account for new payments. Payments already recorded keep it."""
     try:
-        account = await run_in_threadpool(store.deactivate, account_id)
+        account = await run_in_threadpool(store.deactivate, account_id, Actor(viewer.user_id, viewer.role))
     except store.AccountError as error:
         raise _refused(error) from None
     return _view(account)
@@ -111,7 +112,8 @@ async def update_payment_account(account_id: str, body: UpdateReceivingAccountRe
         account = await run_in_threadpool(lambda: store.update_details(
             account_id, bank_name=body.bank_name, account_title=body.account_title, account_number=body.account_number,
             qr_asset_key=_qr_key(body.qr_asset_key), iban=body.iban, remove_qr=body.remove_qr,
-            logo_asset_key=_logo_key(body.logo_asset_key), remove_logo=body.remove_logo))
+            logo_asset_key=_logo_key(body.logo_asset_key), remove_logo=body.remove_logo,
+            actor=Actor(viewer.user_id, viewer.role)))
     except store.AccountError as error:
         raise _refused(error) from None
     return _view(account)

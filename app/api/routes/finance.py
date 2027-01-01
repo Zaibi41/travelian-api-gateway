@@ -19,7 +19,7 @@ from fastapi import Path as PathParam
 from starlette.concurrency import run_in_threadpool
 
 from app.core.authentication import AuthenticatedUser, require_authenticated_user
-from app.core.field_visibility import FINANCE, BackOfficeUser, _back_office_user, require_finance
+from app.core.field_visibility import FINANCE, FINANCE_ACCOUNT_ROLES, BackOfficeUser, _back_office_user, require_finance
 from app.core.test_provider import is_test_reference
 from app.db import test_ledger
 from app.db.reconciliation import SUPPLIER_KINDS
@@ -82,6 +82,8 @@ async def audit_log(viewer: Annotated[BackOfficeUser, Depends(require_finance)],
             hide_cost(view)
         if not viewer.visibility.supplier_names:
             view.subject_supplier = None
+        if view.entity_type == "payment_account" and viewer.role not in FINANCE_ACCOUNT_ROLES:
+            view.before = view.after = view.reason = None   # account details: only for who may see the accounts
         views.append(view)
     names = await run_in_threadpool(store.audit_names, views)
     people = [AuditPerson(id=person_id, name=name) for person_id, name in await run_in_threadpool(store.audit_people)]

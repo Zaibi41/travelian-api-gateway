@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.db import agencies
+from app.db.finance import SYSTEM, Actor, audit
 
 METHODS = ("bank_transfer", "jazzcash", "1link")
 #: Travelian's own cash (travelian#546, migration 0083): only "Customer paid into" on a Ticket Sale Entry. It is left out of
@@ -117,12 +118,26 @@ def add(method: str, label: str, actor_user_id: str | None = None, *, bank_name:
     return account
 
 
-def deactivate(account_id: str) -> Account:
+def _records_deactivator(connection) -> bool:
+    """True once migration 0092 has run. Asked each time, so nothing needs a restart when it does."""
+    return connection.scalar(text("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('payment_accounts')"
+                                  " AND attname = 'deactivated_by_user_id' AND NOT attisdropped)"))
+
+
+def deactivate(account_id: str, actor: Actor = SYSTEM) -> Account:
     """Stop offering the account for new payments. Past payments keep it (booking_payments.account_id
-    and received_into are untouched); accounts are never deleted."""
+    and received_into are untouched); accounts are never deleted. Who did it is kept on the account and in the
+    audit log (the command line has no signed-in user: "system")."""
     with agencies.application_engine().begin() as connection:
         row = connection.execute(text("UPDATE payment_accounts SET active = false, deactivated_at = now() WHERE id = :id AND active AND method <> 'cash' "
                                       f"RETURNING {_COLUMNS}"), {"id": account_id}).mappings().one_or_none()
+        if row:
+            # After the UPDATE above, which waits for a migration that is running.
+            if _records_deactivator(connection):
+                connection.execute(text("UPDATE payment_accounts SET deactivated_by_user_id = :u WHERE id = :id"),
+                                   {"u": actor.user_id, "id": account_id})
+            audit(connection, actor, "receiving_account_deactivated", "payment_account", account_id,
+                  before={"active": True}, after={"active": False})
     if not row:
         raise AccountError("No active account with that id.", 404)
     return Account(**row)
@@ -133,6 +148,8 @@ def reactivate(account_id: str) -> Account:
         with agencies.application_engine().begin() as connection:
             row = connection.execute(text("UPDATE payment_accounts SET active = true, deactivated_at = NULL WHERE id = :id AND NOT active AND method <> 'cash' "
                                           f"RETURNING {_COLUMNS}"), {"id": account_id}).mappings().one_or_none()
+            if row and _records_deactivator(connection):
+                connection.execute(text("UPDATE payment_accounts SET deactivated_by_user_id = NULL WHERE id = :id"), {"id": account_id})
     except IntegrityError:
         raise AccountError("An active account with this name and method already exists.", 409) from None
     if not row:
@@ -142,14 +159,15 @@ def reactivate(account_id: str) -> Account:
 
 def update_details(account_id: str, *, bank_name: str | None, account_title: str | None, account_number: str | None,
                    qr_asset_key: str | None, iban: str | None = None, remove_qr: bool = False,
-                   logo_asset_key: str | None = None, remove_logo: bool = False) -> Account:
+                   logo_asset_key: str | None = None, remove_logo: bool = False, actor: Actor = SYSTEM) -> Account:
     """Bank name, title, full number, IBAN, QR image key and bank logo key. A field left out (None) keeps its value;
-    remove_qr / remove_logo clear the image (a new key wins over it)."""
+    remove_qr / remove_logo clear the image (a new key wins over it). What changed is written to the audit log."""
     number = clean_number(account_number) if account_number else None
     values = {"bank": _clean(bank_name, "bank name"), "title": _clean(account_title, "account title"),
               "masked": mask_number(number) if number else None, "qr": qr_asset_key or None, "number": number,
               "iban": clean_iban(iban) if iban else None, "logo": logo_asset_key or None}
     with agencies.application_engine().begin() as connection:
+        old = connection.execute(text(f"{_SELECT} WHERE id = :id AND method <> 'cash' FOR UPDATE"), {"id": account_id}).mappings().one_or_none()
         row = connection.execute(text(
             "UPDATE payment_accounts SET bank_name = COALESCE(:bank, bank_name), account_title = COALESCE(:title, account_title),"
             " account_number_masked = COALESCE(:masked, account_number_masked),"
@@ -157,9 +175,24 @@ def update_details(account_id: str, *, bank_name: str | None, account_title: str
             " logo_asset_key = CASE WHEN CAST(:logo AS text) IS NOT NULL THEN CAST(:logo AS text) WHEN CAST(:remove_logo AS boolean) THEN NULL ELSE logo_asset_key END,"
             " account_number = COALESCE(:number, account_number), iban = COALESCE(:iban, iban)"
             f" WHERE id = :id AND method <> 'cash' RETURNING {_COLUMNS}"), {**values, "id": account_id, "remove_qr": remove_qr, "remove_logo": remove_logo}).mappings().one_or_none()
+        if row:
+            _audit_edit(connection, actor, old, row)
     if not row:
         raise AccountError("No account with that id.", 404)
     return Account(**row)
+
+
+def _audit_edit(connection, actor: Actor, old, new) -> None:
+    """Old and new values of the details that changed; for the images only that they were replaced or removed.
+    Only the account roles are shown these (app.api.routes.finance)."""
+    changed = [key for key in ("bank_name", "account_title", "account_number", "iban") if old[key] != new[key]]
+    before = {key: old[key] for key in changed}
+    after = {key: new[key] for key in changed}
+    for key, name in (("qr_asset_key", "qr_image"), ("logo_asset_key", "bank_logo")):
+        if old[key] != new[key]:
+            after[name] = "replaced" if new[key] else "removed"
+    if after:
+        audit(connection, actor, "receiving_account_edited", "payment_account", new["id"], before=before, after=after)
 
 
 def cash_account(connection, actor_user_id: str | None) -> tuple[str, str]:

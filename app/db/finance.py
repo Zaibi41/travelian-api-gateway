@@ -156,11 +156,12 @@ def list_audit(*, kind: str | None = None, actor_user_id: str | None = None, act
         total = connection.scalar(text(f"SELECT count(*){_AUDIT_FROM} WHERE {clause}"), params)
         rows = connection.execute(text(
             "SELECT l.*, b.reference AS booking_reference, coalesce(nullif(a.display_name, ''), a.email) AS actor_name,"
-            " coalesce(nullif(tu.display_name, ''), tu.email) AS user_name, ag.name AS agency_name,"
+            " coalesce(nullif(tu.display_name, ''), tu.email) AS user_name, ag.name AS agency_name, pa.label AS account_label,"
             " t.number AS sale_number, t.passenger_name, t.sale_minor, t.pnr AS sale_pnr, s.name AS sale_supplier"
             f"{_AUDIT_FROM} LEFT JOIN users a ON a.id = l.actor_user_id"
             " LEFT JOIN users tu ON l.entity_type = 'user' AND tu.id = l.entity_id"
             " LEFT JOIN agencies ag ON l.entity_type IN ('agency', 'agency_wallet') AND ag.id = l.entity_id"
+            " LEFT JOIN payment_accounts pa ON l.entity_type = 'payment_account' AND pa.id = l.entity_id"
             " LEFT JOIN ticket_sale_entries t ON l.entity_type = 'ticket_sale' AND t.id = l.entity_id LEFT JOIN suppliers s ON s.id = t.supplier_id"
             f" WHERE {clause} ORDER BY l.at DESC, l.id DESC LIMIT :limit OFFSET :offset"), params).mappings().all()
     return [AuditEntry(r["id"], r["at"], r["actor_user_id"], r["actor_role"], r["action"], r["entity_type"], r["entity_id"],
@@ -172,7 +173,7 @@ def _subject(row) -> str | None:
     if row["sale_number"] is not None:
         whole, paisa = divmod(row["sale_minor"], 100)
         return f"#{row['sale_number']} – {row['passenger_name']} – Rs {whole:,}" + (f".{paisa:02d}" if paisa else "")
-    return row["user_name"] or row["agency_name"]
+    return row["user_name"] or row["agency_name"] or row["account_label"]
 
 
 # ---------------------------------------------------------------------------------------------------------------- bookings
