@@ -66,6 +66,10 @@ Ticket fields:
 
 Root/group/ticket wrappers contain no added vendor names or per-vendor success/failure summary. Leg dictionaries retain adapter-mapped detail. This is a normalized subset of supported fields, not a promise to forward every raw supplier field. Similar records from different suppliers are retained, not silently merged or deduplicated.
 
+## Arrival dates
+
+An overnight flight can arrive with the departure date as its arrival date. On the combined inventory (every supplier), an arrival that is not after its departure, each read in its airport's time zone, is moved on by one day. Nothing else changes: a missing or unreadable date, time or time zone is left as sent, a missing arrival date is not added, raw segments and ticket IDs are unchanged, and stored bookings and quotations are not rewritten.
+
 ## Aggregation and failures
 
 - Every configured adapter is called concurrently, within the gateway's fan-out concurrency and timeout settings.
