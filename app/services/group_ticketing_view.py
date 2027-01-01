@@ -25,7 +25,7 @@ from app.schemas.group_ticketing import GroupInventory, GroupSource, GroupTicket
 from app.services import group_terms, supplier_logos
 from app.services.baggage import Baggage, from_group
 from app.services import suppliers
-from app.services.group_ticketing import group_ticket_id, stock_label
+from app.services.group_ticketing import group_ticket_id, route_of, stock_label
 
 from uuid import NAMESPACE_URL, uuid5
 
@@ -176,8 +176,8 @@ def type_costs(ticket: GroupTicket) -> dict[str, GroupMoney]:
 
 def selling_price(cost: GroupMoney | None, ticket: GroupTicket | None = None, channel: str = "b2c",
                   agency_id: str | None = None) -> GroupMoney | None:
-    """Listing price + percent + fixed, rounded up to a whole unit, then the pricing rule for the ticket's supplier, airline
-    and channel (Rs per passenger or a percentage of the listing price, may be negative), then the agency's own rule
+    """Listing price + percent + fixed, rounded up to a whole unit, then the pricing rule for the ticket's supplier, route,
+    airline and channel (Rs per passenger or a percentage of the listing price, may be negative), then the agency's own rule
     (agency_id; app.services.agency_pricing, never below the listing price). An unset markup counts as 0. None when there is no listing price, or a
     rule would leave nothing to pay."""
     if cost is None:
@@ -206,7 +206,7 @@ def pricing_rule(ticket: GroupTicket, currency: str, channel: str, cost_minor: i
     from app.services import flight_pricing_rules
 
     return flight_pricing_rules.adjustment(ticket.vendor, None, _airline_of(ticket), currency, product="groups", channel=channel,
-                                             cost_minor=cost_minor)
+                                             cost_minor=cost_minor, route=route_of(ticket))
 
 
 def _airline_of(ticket: GroupTicket) -> str | None:

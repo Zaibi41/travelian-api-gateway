@@ -41,3 +41,18 @@ One model for both products (`app/services/pricing.py`, `app/db/booking_pricing.
   profit is n/a when any paid booking in it has no real cost.
 - **Group supplier price check**: providers return the supplier cost for all held seats (Dhillu & Sahi `total_amount`
   as is), so an odd total is never cut by dividing per adult.
+
+## Pricing rules for group fares (Pricing Rules > Group, gateway#106)
+
+Rows of `flight_pricing_rules` with `product = 'groups'`, edited by Super Admin through
+`/v1/admin/flight-pricing/rules` and audited (`pricing_rule_added/changed/deleted`).
+
+- A rule names a channel (`b2c`: website and Travelian staff; `b2b`: agencies; `both`), a group supplier, optionally one
+  route (`LHE-JED`: where the outbound journey starts and ends; migration 0093) and/or one airline, and a fixed Rs amount
+  or a percentage of the supplier's fare, plus or minus, per passenger.
+- **Selling price** = supplier price + `GROUP_TICKETING_MARKUP_*`, rounded up to a rupee, **plus** the one matching rule,
+  then the agency's own rule (never below cost). With no matching rule the price is the markup setting alone.
+- **One rule applies**: airline and route > airline > route > the whole supplier; between two equally specific ones, the
+  single channel (B2C or B2B) over Both.
+- `GET /v1/admin/flight-pricing/group-routes` lists the routes in the group stock offered now.
+- Bookings keep the price they were made at.

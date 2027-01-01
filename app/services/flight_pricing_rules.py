@@ -3,7 +3,8 @@
 A fare matches a rule when the rule's supplier is the fare's supplier, and its source (SooperFare only) and airline are
 the fare's or "any". The most specific matching rule applies, alone: airline and source > airline > source > the whole
 supplier; between two equally specific ones, the one for a single channel (B2C or B2B). Flights and group fares have
-their own rules. A rule is per passenger per fare (a return trip priced as two fares, one each way, gets one on each):
+their own rules. Group rules have no source but may name a route, which ranks where the source does: airline and route >
+airline > route > the whole supplier. A rule is per passenger per fare (a return trip priced as two fares, one each way, gets one on each):
 a fixed Rs amount, or a percentage (plus or minus) of the passenger's supplier fare: its total, or its base fare when the
 rule says so and the supplier sends one (otherwise the total). A percentage is rounded to a whole rupee. Rules are in
 rupees: a fare in another currency gets none.
@@ -54,7 +55,8 @@ def channel_for(role: str | None) -> str:
 
 
 def matching_rule(supplier: str | None, source: str | None, airline_code: str | None,
-                  rules: Iterable[store.Rule] | None = None, *, product: str = "flights", channel: str = "b2c") -> store.Rule | None:
+                  rules: Iterable[store.Rule] | None = None, *, product: str = "flights", channel: str = "b2c",
+                  route: str | None = None) -> store.Rule | None:
     supplier = (supplier or "").lower()
     source = (source or "").upper() or None
     airline_code = (airline_code or "").upper() or None
@@ -66,7 +68,9 @@ def matching_rule(supplier: str | None, source: str | None, airline_code: str | 
             continue
         if rule.airline_code is not None and rule.airline_code != airline_code:
             continue
-        rank = (4 if rule.airline_code else 0) + (2 if rule.source else 0) + (1 if rule.channel != "both" else 0)
+        if rule.route is not None and rule.route != route:
+            continue
+        rank = (4 if rule.airline_code else 0) + (2 if rule.source or rule.route else 0) + (1 if rule.channel != "both" else 0)
         if rank > best_rank:
             best, best_rank = rule, rank
     return best
@@ -107,19 +111,20 @@ NO_RULE = Adjust()
 
 
 def rule_adjust(supplier: str | None, source: str | None, airline_code: str | None, currency: str | None,
-                *, product: str = "flights", channel: str = "b2c") -> Adjust:
+                *, product: str = "flights", channel: str = "b2c", route: str | None = None) -> Adjust:
     """The matching rule (none when none applies or the fare isn't in rupees)."""
     if (currency or "").upper() != "PKR":
         return NO_RULE
-    rule = matching_rule(supplier, source, airline_code, product=product, channel=channel)
+    rule = matching_rule(supplier, source, airline_code, product=product, channel=channel, route=route)
     return Adjust(((rule, Decimal(1)),)) if rule else NO_RULE
 
 
 def adjustment(supplier: str | None, source: str | None, airline_code: str | None, currency: str | None,
-               *, product: str = "flights", channel: str = "b2c", cost_minor: int = 0, base_minor: int | None = None) -> int:
+               *, product: str = "flights", channel: str = "b2c", cost_minor: int = 0, base_minor: int | None = None,
+               route: str | None = None) -> int:
     """The matching rule's amount in minor units per passenger, for this supplier price (0 when none applies or the fare
     isn't in rupees)."""
-    return rule_adjust(supplier, source, airline_code, currency, product=product, channel=channel).minor(cost_minor, base_minor)
+    return rule_adjust(supplier, source, airline_code, currency, product=product, channel=channel, route=route).minor(cost_minor, base_minor)
 
 
 def _fare_rule(ref, currency: str | None) -> store.Rule | None:

@@ -38,6 +38,20 @@ def sector_codes(sector: str | None) -> tuple[str, str] | None:
     return (parts[0], parts[-1]) if len(parts) >= 2 and all(len(part) == 3 and part.isalpha() for part in (parts[0], parts[-1])) else None
 
 
+def route_of(ticket: GroupTicket) -> str | None:
+    """The route a pricing rule names: where the outbound journey starts and ends, e.g. 'LHE-JED' (also for a return
+    fare). From the outbound flights, else the sector; None when neither says."""
+    outbound = [leg for leg in ticket.legs or [] if leg.direction == "outbound"]
+    if outbound and outbound[0].origin and outbound[-1].destination:
+        ends = [outbound[0].origin, outbound[-1].destination]
+    else:
+        parts = [part.strip() for part in (ticket.sector or "").split("-") if part.strip()]
+        # A sector that comes back to where it started ('LHE-JED-LHE') is a return: the outbound ends at the second airport.
+        ends = [parts[0], parts[1] if parts[0].upper() == parts[-1].upper() else parts[-1]] if len(parts) >= 2 else []
+    codes = [str(code).strip().upper() for code in ends]
+    return "-".join(codes) if len(codes) == 2 and all(len(code) == 3 and code.isalpha() for code in codes) else None
+
+
 def stock_label(vendor: str) -> str:
     """'owned' for Travelian's own group stock, 'supplier' otherwise. Safe for every viewer: it never names the supplier."""
     return "owned" if vendor == OWNED_SOURCE else "supplier"
