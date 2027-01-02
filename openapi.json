@@ -13407,6 +13407,7 @@
             "title": "Source"
           },
           "supplier": {
+            "description": "The supplier. all: group fares only, every group supplier without a matching rule of its own.",
             "enum": [
               "southair",
               "sooperfare",
@@ -13416,7 +13417,8 @@
               "skypass",
               "al_haider",
               "al_ayyan",
-              "fsd_ameer_e_millat"
+              "fsd_ameer_e_millat",
+              "all"
             ],
             "title": "Supplier",
             "type": "string"
@@ -13541,6 +13543,7 @@
             "title": "Source"
           },
           "supplier": {
+            "description": "The supplier. all: group fares only, every group supplier without a matching rule of its own.",
             "enum": [
               "southair",
               "sooperfare",
@@ -13550,7 +13553,8 @@
               "skypass",
               "al_haider",
               "al_ayyan",
-              "fsd_ameer_e_millat"
+              "fsd_ameer_e_millat",
+              "all"
             ],
             "title": "Supplier",
             "type": "string"
@@ -13785,7 +13789,8 @@
               "skypass",
               "al_haider",
               "al_ayyan",
-              "fsd_ameer_e_millat"
+              "fsd_ameer_e_millat",
+              "all"
             ],
             "title": "Code",
             "type": "string"

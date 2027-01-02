@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Supplier = Literal["southair", "sooperfare", "kyte", "hitit", "dhillu_sahi", "skypass", "al_haider", "al_ayyan", "fsd_ameer_e_millat"]
+Supplier = Literal["southair", "sooperfare", "kyte", "hitit", "dhillu_sahi", "skypass", "al_haider", "al_ayyan", "fsd_ameer_e_millat", "all"]
 Product = Literal["flights", "groups"]
 Channel = Literal["b2c", "b2b", "both"]
 Kind = Literal["fixed", "percent"]
@@ -38,7 +38,7 @@ class FlightSupplierList(BaseModel):
 class FlightPricingRuleInput(BaseModel):
     product: Product = Field("flights", description="Flights, or group fares.")
     channel: Channel = Field("both", description="b2c: the website and Travelian staff; b2b: agency users; both.")
-    supplier: Supplier
+    supplier: Supplier = Field(description="The supplier. all: group fares only, every group supplier without a matching rule of its own.")
     source: str | None = Field(None, max_length=20, description="SooperFare only; empty = any source.")
     airline_code: str | None = Field(None, max_length=3, description="IATA code; empty = any airline.")
     route: str | None = Field(None, max_length=11, description="Group fares only: 'LHE-JED', the outbound journey's first and last "
