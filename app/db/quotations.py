@@ -11,8 +11,11 @@ from uuid import uuid4
 from sqlalchemy import text
 
 from app.db import agencies
+from app.db.archive import not_archived
 
 EXPIRING_WINDOW = timedelta(hours=2)
+#: An archived quotation (migration 0095) is not listed, opened, shared or copied from.
+_LIVE = not_archived("q")
 
 _SELECT = """SELECT q.id, q.share_token, q.agency_id, a.name AS agency_name, a.contact_phone, a.contact_email, a.website, a.tagline, a.office_address, q.created_by_user_id, q.number, q.tax_minor, u.display_name AS prepared_by, q.customer_name, q.search_request,
        q.itinerary, q.currency, q.fare_minor, q.markup_minor, q.valid_until, q.status, q.sent_at, q.accepted_at, q.revision, q.created_at,
@@ -142,7 +145,7 @@ def insert(*, agency_id: str | None, user_id: str, customer_name: str | None, se
 def of_booking(reference: str, agency_id: str) -> Quotation | None:
     """The agency's latest quotation that was turned into this booking."""
     with agencies.application_engine().begin() as connection:
-        row = connection.execute(text(_SELECT + " WHERE bk.reference = :reference AND q.agency_id = :agency ORDER BY q.created_at DESC LIMIT 1"),
+        row = connection.execute(text(_SELECT + f" WHERE {_LIVE} AND bk.reference = :reference AND q.agency_id = :agency ORDER BY q.created_at DESC LIMIT 1"),
                                  {"reference": reference, "agency": agency_id}).mappings().first()
     return _quotation(row) if row else None
 
@@ -189,8 +192,8 @@ def latest_manual_request(agency_id: str | None, product: str) -> dict | None:
     """The stored request (it keeps the markup typed) of the newest manual quotation of this product and scope."""
     with agencies.application_engine().begin() as connection:
         return connection.scalar(
-            text("SELECT search_request FROM quotations WHERE agency_id IS NOT DISTINCT FROM :agency AND source = 'manual'"
-                 " AND product = :product ORDER BY created_at DESC LIMIT 1"), {"agency": agency_id, "product": product})
+            text("SELECT search_request FROM quotations q WHERE agency_id IS NOT DISTINCT FROM :agency AND source = 'manual'"
+                 f" AND product = :product AND {_LIVE} ORDER BY created_at DESC LIMIT 1"), {"agency": agency_id, "product": product})
 
 
 def accept(quotation_id: str) -> Quotation | None:
@@ -205,10 +208,10 @@ def latest_markup(agency_id: str | None) -> tuple[int, int, float | None] | None
     """(fare_minor, markup_minor, markup_percent) of the newest flight quotation of this scope (None: Travelian's own)."""
     with agencies.application_engine().begin() as connection:
         row = connection.execute(
-            text("SELECT fare_minor, markup_minor, search_request->>'markup_percent' AS percent FROM quotations"
+            text("SELECT fare_minor, markup_minor, search_request->>'markup_percent' AS percent FROM quotations q"
                  " WHERE agency_id IS NOT DISTINCT FROM :agency AND search_request->>'product' IS DISTINCT FROM 'group'"
                  " AND source <> 'manual'"
-                 " ORDER BY created_at DESC LIMIT 1"), {"agency": agency_id}).mappings().one_or_none()
+                 f" AND {_LIVE} ORDER BY created_at DESC LIMIT 1"), {"agency": agency_id}).mappings().one_or_none()
     if row is None:
         return None
     return int(row["fare_minor"]), int(row["markup_minor"]), float(row["percent"]) if row["percent"] is not None else None
@@ -216,13 +219,13 @@ def latest_markup(agency_id: str | None) -> tuple[int, int, float | None] | None
 
 def get(quotation_id: str) -> Quotation | None:
     with agencies.application_engine().begin() as connection:
-        row = connection.execute(text(_SELECT + " WHERE q.id = :id"), {"id": quotation_id}).mappings().one_or_none()
+        row = connection.execute(text(_SELECT + f" WHERE {_LIVE} AND q.id = :id"), {"id": quotation_id}).mappings().one_or_none()
     return _quotation(row) if row else None
 
 
 def get_by_token(token: str) -> Quotation | None:
     with agencies.application_engine().begin() as connection:
-        row = connection.execute(text(_SELECT + " WHERE q.share_token = :token"), {"token": token}).mappings().one_or_none()
+        row = connection.execute(text(_SELECT + f" WHERE {_LIVE} AND q.share_token = :token"), {"token": token}).mappings().one_or_none()
     return _quotation(row) if row else None
 
 
@@ -230,7 +233,7 @@ def listing(*, agency_id: str | None, scoped: bool, status: str | None, q: str |
             now: datetime | None = None) -> tuple[int, list[Quotation]]:
     """Newest first. `scoped`: only this agency's quotations (an agency user); otherwise every quotation (back office)."""
     now = now or datetime.now(timezone.utc)
-    where, params = [], {"now": now, "soon": now + EXPIRING_WINDOW, "limit": limit, "offset": offset}
+    where, params = [_LIVE], {"now": now, "soon": now + EXPIRING_WINDOW, "limit": limit, "offset": offset}
     if scoped:
         where.append("q.agency_id = :agency")
         params["agency"] = agency_id
@@ -301,7 +304,7 @@ def link_booking(quotation_id: str, booking_id: str) -> Quotation | None:
 
 def pending_count(*, agency_id: str | None, scoped: bool, now: datetime | None = None) -> int:
     """Quotes drafted but not sent or accepted (and still valid). `scoped`: only this agency's (an agency user); otherwise all."""
-    where, params = ["q.status = 'draft'", "q.valid_until > :now"], {"now": now or datetime.now(timezone.utc)}
+    where, params = [_LIVE, "q.status = 'draft'", "q.valid_until > :now"], {"now": now or datetime.now(timezone.utc)}
     if scoped:
         where.append("q.agency_id = :agency")
         params["agency"] = agency_id

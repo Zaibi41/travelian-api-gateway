@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from app.core import pii
 from app.db import agencies
+from app.db.archive import not_archived
 
 # Kept identical to the frozen copy in migration 0017.
 BACKFILL_SQL = """
@@ -155,7 +156,7 @@ def _documents(connection, person_ids: list[str]) -> dict[str, list[Document]]:
     return found
 
 
-_LINKED_BOOKINGS = """FROM bookings b WHERE b.id IN (
+_LINKED_BOOKINGS = f"""FROM bookings b WHERE {not_archived('b')} AND b.id IN (
             SELECT booking_id FROM booking_customers WHERE person_id = p.id
             UNION SELECT booking_id FROM booking_travelers WHERE person_id = p.id)"""
 _LAST_BOOKING = f"(SELECT max(b.created_at) {_LINKED_BOOKINGS})"
@@ -268,7 +269,7 @@ def _filter_clause(connection, filters: PeopleFilters | None) -> tuple[str, dict
 # Same name, and the same date of birth, or the same email or phone where one date of birth is missing. A shared phone or
 # email alone never counts (many customers carry the agency's own, travelian#538). Pairs staff chose to keep separate
 # are left out.
-_DUPLICATE = """EXISTS (SELECT 1 FROM saved_people o WHERE o.owner_agency_id IS NOT DISTINCT FROM :owner AND o.merged_into_id IS NULL
+_DUPLICATE = f"""EXISTS (SELECT 1 FROM saved_people o WHERE o.owner_agency_id IS NOT DISTINCT FROM :owner AND o.merged_into_id IS NULL AND {not_archived('o')}
     AND o.id <> p.id AND lower(o.first_name) = lower(p.first_name) AND lower(o.last_name) = lower(p.last_name)
     AND (o.date_of_birth = p.date_of_birth OR ((o.date_of_birth IS NULL OR p.date_of_birth IS NULL)
          AND (o.email_normalized = p.email_normalized OR o.phone_normalized = p.phone_normalized)))
@@ -294,9 +295,9 @@ def counts(owner: str | None, today: date, expiry_limit: date, new_in: tuple[dat
             "   OR (p.passport_single_name AND trim(p.first_name) = '' AND trim(p.last_name) = '')"
             "   OR (NOT p.passport_single_name AND (trim(p.first_name) = '' OR trim(p.last_name) = ''))) AS missing_details,"
             f" {flagged} AS flagged"
-            f" FROM saved_people p WHERE {_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"), params).mappings().one()
+            f" FROM saved_people p WHERE {_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')}"), params).mappings().one()
         duplicates = connection.scalar(text(
-            f"SELECT count(*) FROM saved_people p WHERE {_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"
+            f"SELECT count(*) FROM saved_people p WHERE {_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')}"
             f" AND {_DUPLICATE}"), {"owner": owner})
     return {**row, "possible_duplicates": duplicates}
 
@@ -374,7 +375,7 @@ def _move_flags_and_notes(connection, actor: str, source_id: str, target_id: str
 def load(connection, owner: str | None, person_id: str, lock: bool = False) -> Person:
     if lock:
         connection.execute(text("SELECT 1 FROM saved_people WHERE id = :id FOR UPDATE"), {"id": person_id})
-    found = _people(connection, f"p.id = :id AND {_owner_clause('p.owner_agency_id')}", {"id": person_id, "owner": owner})
+    found = _people(connection, f"p.id = :id AND {not_archived('p')} AND {_owner_clause('p.owner_agency_id')}", {"id": person_id, "owner": owner})
     if not found:
         raise PeopleError(404, "person_not_found", "Saved person not found.")
     return found[0]
@@ -397,15 +398,15 @@ def possible_duplicates(connection, owner: str | None, first: str, last: str, bi
     """Live people of this owner with the same name and date of birth, or the same email or phone."""
     found: list[tuple[Person, str]] = []
     if birth is not None:
-        for person in _people(connection, f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND p.date_of_birth = :dob"
+        for person in _people(connection, f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')} AND p.date_of_birth = :dob"
                               " AND lower(p.first_name) = lower(:first) AND lower(p.last_name) = lower(:last)",
                               {"owner": owner, "dob": birth, "first": first.strip(), "last": last.strip()}):
             found.append((person, "same_name_and_birth_date"))
     if email:
-        found += [(p, "same_email") for p in _people(connection, f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"
+        found += [(p, "same_email") for p in _people(connection, f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')}"
                                                      " AND p.email_normalized = :email", {"owner": owner, "email": email})]
     if phone:
-        found += [(p, "same_phone") for p in _people(connection, f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"
+        found += [(p, "same_phone") for p in _people(connection, f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')}"
                                                      " AND p.phone_normalized = :phone", {"owner": owner, "phone": phone})]
     seen, unique = set(), []
     for person, reason in found:
@@ -464,7 +465,7 @@ def search(owner: str | None, q: str, limit: int = 20, filters: PeopleFilters | 
     results: list[Person] = []
     with agencies.application_engine().begin() as connection:
         extra, filtered = _filter_clause(connection, filters)
-        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL{extra}"
+        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')}{extra}"
         numbers = {pii.normalize_document(q), pii.normalize_document(q, "NATI", "PAK")} - {""}
         if numbers:
             results += _people(connection, f"{live} AND p.id IN (SELECT person_id FROM saved_person_documents WHERE removed_at IS NULL"
@@ -506,7 +507,7 @@ def typeahead(owner: str | None, q: str, kind: str, limit: int = 8) -> list[Pers
     q = " ".join(q.split())
     if len(q) < 2:
         return []
-    live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL"
+    live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')}"
     results: list[Person] = []
     with agencies.application_engine().begin() as connection:
         numbers = {pii.normalize_document(q), pii.normalize_document(q, "NATI", "PAK")} - {""}
@@ -547,7 +548,7 @@ def recent(owner: str | None, limit: int = 50, filters: PeopleFilters | None = N
     never booked last), then the most recently saved or edited. Merged people excluded."""
     with agencies.application_engine().begin() as connection:
         extra, filtered = _filter_clause(connection, filters)
-        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL{extra}"
+        live = f"{_owner_clause('p.owner_agency_id')} AND p.merged_into_id IS NULL AND {not_archived('p')}{extra}"
         return _people(connection, f"{live} ORDER BY last_booking_at DESC NULLS LAST, p.updated_at DESC, p.id LIMIT :limit",
                        {"owner": owner, "limit": limit, **filtered})
 

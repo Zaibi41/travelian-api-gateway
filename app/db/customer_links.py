@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import text
 
 from app.db import agencies
+from app.db.archive import not_archived
 
 
 @dataclass(frozen=True)
@@ -63,4 +64,4 @@ def booking_for(token_hash: str, now: datetime) -> str | None:
     with agencies.application_engine().begin() as connection:
         return connection.scalar(text(
             "SELECT b.reference FROM booking_customer_links l JOIN bookings b ON b.id = l.booking_id"
-            " WHERE l.token_hash = :h AND l.revoked_at IS NULL AND l.expires_at > :now"), {"h": token_hash, "now": now})
+            " WHERE l.token_hash = :h AND l.revoked_at IS NULL AND l.expires_at > :now AND " + not_archived("b")), {"h": token_hash, "now": now})

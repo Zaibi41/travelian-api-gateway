@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from app.core.test_provider import is_test_reference
 from app.db import agencies
+from app.db.archive import not_archived
 from app.db.booking_payments import payment_status
 from app.db import online_attempts
 from app.db.supplier_bookings import _event
@@ -58,7 +59,7 @@ def summary(reference: str) -> dict | None:
             "SELECT b.id, b.reference, b.product, b.provider_id, b.pnr, b.booking_status, b.payment_status, b.issuance_status,"
             " b.hold_expires_at, b.currency, b.total_minor, b.itinerary, b.supplier_response ->> 'final_pnr' AS final_pnr,"
             " COALESCE((SELECT SUM(p.amount_minor) FROM booking_payments p WHERE p.booking_id = b.id), 0) AS paid_minor"
-            " FROM bookings b WHERE b.reference = :r"), {"r": reference}).mappings().one_or_none()
+            " FROM bookings b WHERE b.reference = :r AND " + not_archived("b")), {"r": reference}).mappings().one_or_none()
     return dict(row) if row else None
 
 
@@ -241,7 +242,7 @@ def lookup(reference: str, contact: str, *, trusted: bool = False) -> dict | Non
                  " b.currency, b.total_minor, b.pnr, b.itinerary, b.supplier_response ->> 'final_pnr' AS final_pnr,"
                  " c.email, c.phone_code, c.phone,"
                  " (SELECT COALESCE(SUM(amount_minor), 0) FROM booking_payments p WHERE p.booking_id = b.id) AS paid_minor"
-                 " FROM bookings b JOIN booking_customers c ON c.booking_id = b.id WHERE b.reference = :r"),
+                 " FROM bookings b JOIN booking_customers c ON c.booking_id = b.id WHERE b.reference = :r AND " + not_archived("b")),
             {"r": reference.strip().upper()},
         ).mappings().one_or_none()
         if row is None:
