@@ -3,7 +3,8 @@
 A fare matches a rule when the rule's supplier is the fare's supplier, and its source (SooperFare only) and airline are
 the fare's or "any". The most specific matching rule applies, alone: airline and source > airline > source > the whole
 supplier; between two equally specific ones, the one for a single channel (B2C or B2B). Flights and group fares have
-their own rules. Group rules have no source but may name a route, which ranks where the source does: airline and route >
+their own rules. A group rule may also be for all suppliers: it applies only when none of the fare's own supplier's rules
+does. Group rules have no source but may name a route, which ranks where the source does: airline and route >
 airline > route > the whole supplier. A rule is per passenger per fare (a return trip priced as two fares, one each way, gets one on each):
 a fixed Rs amount, or a percentage (plus or minus) of the passenger's supplier fare: its total, or its base fare when the
 rule says so and the supplier sends one (otherwise the total). A percentage is rounded to a whole rupee. Rules are in
@@ -62,7 +63,8 @@ def matching_rule(supplier: str | None, source: str | None, airline_code: str | 
     airline_code = (airline_code or "").upper() or None
     best, best_rank = None, -1
     for rule in _active_rules() if rules is None else rules:
-        if not rule.active or rule.product != product or rule.supplier != supplier or rule.channel not in (channel, "both"):
+        every = rule.supplier == store.ALL_SUPPLIERS and product == "groups" and supplier in store.GROUP_SUPPLIERS
+        if not rule.active or rule.product != product or not (every or rule.supplier == supplier) or rule.channel not in (channel, "both"):
             continue
         if rule.source is not None and rule.source != source:
             continue
@@ -70,7 +72,8 @@ def matching_rule(supplier: str | None, source: str | None, airline_code: str | 
             continue
         if rule.route is not None and rule.route != route:
             continue
-        rank = (4 if rule.airline_code else 0) + (2 if rule.source or rule.route else 0) + (1 if rule.channel != "both" else 0)
+        rank = ((0 if every else 8) + (4 if rule.airline_code else 0) + (2 if rule.source or rule.route else 0)
+                + (1 if rule.channel != "both" else 0))
         if rank > best_rank:
             best, best_rank = rule, rank
     return best

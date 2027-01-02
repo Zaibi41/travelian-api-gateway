@@ -19,7 +19,9 @@ from app.db.finance import Actor, audit
 
 SUPPLIERS = ("southair", "sooperfare", "kyte", "hitit")
 GROUP_SUPPLIERS = ("dhillu_sahi", "skypass", "al_haider", "al_ayyan", "fsd_ameer_e_millat")
-PRODUCTS = {"flights": SUPPLIERS, "groups": GROUP_SUPPLIERS}
+#: A group rule for every group supplier (migration 0094). A named supplier's rule wins over it.
+ALL_SUPPLIERS = "all"
+PRODUCTS = {"flights": SUPPLIERS, "groups": (*GROUP_SUPPLIERS, ALL_SUPPLIERS)}
 CHANNELS = ("b2c", "b2b", "both")
 #: SooperFare's own sources (its provider identifiers) and what each one is.
 SOOPERFARE_SOURCES = {"PK": "PIA", "PA": "Airblue", "PF": "AirSial", "ONEAPI": "OneAPI (Fly Jinnah)", "Z8": "South Air", "SABRE": "Sabre (GDS)"}
@@ -139,6 +141,14 @@ def _route_not_ready(error: ProgrammingError) -> RuleRefused:
                        "route_not_ready")
 
 
+def _refused_by_database(error: IntegrityError, supplier: str, route: str | None) -> RuleRefused:
+    """A duplicate, or an all-suppliers rule saved before migration 0094 has allowed it (a check violation, 23514)."""
+    if supplier == ALL_SUPPLIERS and getattr(error.orig, "sqlstate", None) == "23514":
+        return RuleRefused(503, "Rules for all suppliers can't be saved until the database is updated. Choose one supplier for now.",
+                           "all_suppliers_not_ready")
+    return _duplicate(route)
+
+
 def list_rules(active_only: bool = False) -> list[Rule]:
     with agencies.application_engine().begin() as connection:
         rows = connection.execute(text(_SELECT + (" WHERE active" if active_only else "")
@@ -174,8 +184,8 @@ def create_rule(supplier: str, source: str | None, airline_code: str | None, amo
                                 "act": active, "k": kind, "pct": percent_bp, "b": basis, "u": actor.user_id, "route": route})
             rule = _rule(connection.execute(text(_SELECT + " WHERE id = :id"), {"id": rule_id}).mappings().one())
             _audit(connection, actor, "pricing_rule_added", rule_id, None, rule)
-    except IntegrityError:
-        raise _duplicate(route) from None
+    except IntegrityError as error:
+        raise _refused_by_database(error, supplier, route) from None
     except ProgrammingError as error:
         raise _route_not_ready(error) from None
     return rule
@@ -209,8 +219,8 @@ def update_rule(rule_id: str, supplier: str, source: str | None, airline_code: s
                                 "act": active, "k": kind, "pct": percent_bp, "b": basis, "u": actor.user_id, "route": route})
             rule = _rule(connection.execute(text(_SELECT + " WHERE id = :id"), {"id": rule_id}).mappings().one())
             _audit(connection, actor, "pricing_rule_changed", rule_id, before, rule)
-    except IntegrityError:
-        raise _duplicate(None if route is KEEP_ROUTE else route) from None
+    except IntegrityError as error:
+        raise _refused_by_database(error, supplier, None if route is KEEP_ROUTE else route) from None
     except ProgrammingError as error:
         raise _route_not_ready(error) from None
     return rule

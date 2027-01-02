@@ -175,3 +175,20 @@ def test_website_and_agency_searches_show_their_channels_rule_and_no_cost(db):  
     assert website["selling_price"]["amount_minor"] == 10_100_000 and agency["selling_price"]["amount_minor"] == 9_800_000
     for shown in (website, agency):
         assert not {"supplier", "supplier_cost", "pnr", "group_source"} & set(shown)
+
+
+def test_an_all_suppliers_rule_applies_only_where_the_supplier_has_none(db):  # noqa: F811
+    client = api()
+    ticket = inventory()[0].tickets[0]
+    ticket.legs = [GroupLeg(direction="outbound", flight_number="9P 750", origin="ISB", destination="JED")]
+
+    def added(channel="b2c"):
+        return view.pricing_rule(ticket, "PKR", channel, 10_000_000)
+
+    created(client, supplier="all", amount_minor=-25_000)
+    created(client, supplier="all", amount_minor=-30_000, route="ISB-JED", airline_code="9P", channel="b2b")
+    assert (added(), added("b2b")) == (-25_000, -30_000)
+    created(client, amount_minor=50_000)                            # the supplier's own rule, even a less specific one
+    assert (added(), added("b2b")) == (50_000, 50_000)
+    assert client.post(URL, json={**GROUP, "supplier": "all", "amount_minor": 100}).status_code == 409
+    assert client.post(URL, json={"product": "flights", "supplier": "all", "amount_minor": 100}).status_code == 422
