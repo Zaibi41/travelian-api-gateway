@@ -11,8 +11,9 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.field_visibility import BackOfficeUser, require_super_admin
 from app.db import suppliers as store
-from app.schemas.suppliers import SupplierChange, SupplierList, SupplierOrder, SupplierRow, TestFlightSwitches, TestFlightSwitchesChange
+from app.schemas.suppliers import GroupTestFares, SupplierChange, SupplierList, SupplierOrder, SupplierRow, TestFlightSwitches, TestFlightSwitchesChange
 from app.services import public_booking, suppliers as service
+from app.vendors.flights.travelian_test.fares import TRIP_MINOR
 
 router = APIRouter(prefix="/admin/suppliers", tags=["admin integrations"],
                    responses={401: {}, 403: {"description": "Super Admin only."}, 503: {"description": "Not available."}})
@@ -71,7 +72,7 @@ def _switches() -> TestFlightSwitches:
     stored = store.stored()
     on = {code: stored.get(code, {}).get("enabled", service.default_enabled(code)) for code in service.TEST_SWITCHES.values()}
     return TestFlightSwitches(admin_panel=on[service.TEST_SWITCHES["admin"]], agencies=on[service.TEST_SWITCHES["agency"]],
-                              website=on[service.TEST_SWITCHES["website"]])
+                              website=on[service.TEST_SWITCHES["website"]], price_minor=TRIP_MINOR)
 
 
 @router.get("/test-flight", response_model=TestFlightSwitches)
@@ -102,6 +103,36 @@ async def change_test_flight_switches(body: TestFlightSwitchesChange, viewer: Su
     service.forget()
     public_booking.forget_flight_prices()  # the website's cached results were made with the old switches
     public_booking.forget_group_results()
+    return result
+
+
+def _test_fares() -> GroupTestFares:
+    code = service.GROUP_TEST_FARES_SWITCH
+    return GroupTestFares(show=store.stored().get(code, {}).get("enabled", service.default_enabled(code)))
+
+
+@router.get("/group-test-fares", response_model=GroupTestFares)
+async def get_group_test_fares(_: SuperAdmin) -> GroupTestFares:
+    """The "Show test fares" switch of the group suppliers."""
+    try:
+        return await run_in_threadpool(_test_fares)
+    except SQLAlchemyError:
+        raise HTTPException(503, "The switch is not available right now.") from None
+
+
+@router.put("/group-test-fares", response_model=GroupTestFares)
+async def change_group_test_fares(body: GroupTestFares, viewer: SuperAdmin) -> GroupTestFares:
+    """Show or hide suppliers' test listings for everyone but Super Admin and Admin. Super Admin only; audited."""
+    def save() -> GroupTestFares:
+        store.change(viewer, service.GROUP_TEST_FARES_SWITCH, {"enabled": body.show})
+        return _test_fares()
+
+    try:
+        result = await run_in_threadpool(save)
+    except SQLAlchemyError:
+        raise HTTPException(503, "The switch is not available right now. Nothing was changed.") from None
+    service.forget()
+    public_booking.forget_group_results()  # the website's cached results were made with the old switch
     return result
 
 

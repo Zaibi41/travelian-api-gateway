@@ -61,6 +61,7 @@ class TestFlightSwitches(BaseModel):
     admin_panel: bool = Field(description="Staff in the admin panel. On by default.")
     agencies: bool = Field(description="Agency accounts that have the Travelian Test provider turned on for them. On by default.")
     website: bool = Field(description="The public website, for real customers. Off by default.")
+    price_minor: int = Field(description="The price of a test trip per passenger, in paisa.")
 
 
 class TestFlightSwitchesChange(BaseModel):
@@ -69,3 +70,9 @@ class TestFlightSwitchesChange(BaseModel):
     admin_panel: bool | None = None
     agencies: bool | None = None
     website: bool | None = None
+
+
+class GroupTestFares(BaseModel):
+    """Whether suppliers' test listings ("TEST" as the airline name) are shown to everyone. Super Admin only."""
+    model_config = ConfigDict(extra="forbid")
+    show: bool = Field(description="Off by default: only Super Admin and Admin see test listings.")

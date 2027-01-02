@@ -128,9 +128,9 @@ def test_the_switches_are_saved_by_super_admin_only_and_audited(ready):
     from app.schemas.suppliers import TestFlightSwitchesChange
 
     admin = SimpleNamespace(user_id=ACTOR, role="super_admin")
-    assert route._switches().model_dump() == {"admin_panel": True, "agencies": True, "website": False}  # the defaults
+    assert route._switches().model_dump() == {"admin_panel": True, "agencies": True, "website": False, "price_minor": 2000}  # the defaults
     saved = run(route.change_test_flight_switches(TestFlightSwitchesChange(website=True, agencies=False), admin))
-    assert saved.model_dump() == {"admin_panel": True, "agencies": False, "website": True}
+    assert saved.model_dump() == {"admin_panel": True, "agencies": False, "website": True, "price_minor": 2000}
     assert ready.scalar(sa.text("SELECT count(*) FROM finance_audit_log WHERE action IN ('supplier_turned_on', 'supplier_turned_off')"
                                 " AND entity_id IN ('travelian_test_agency', 'travelian_test_website')")) == 2
     assert not [r for r in route.router.routes if getattr(r, "path", "").endswith("/test-flight")

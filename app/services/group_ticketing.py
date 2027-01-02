@@ -147,12 +147,14 @@ def ticket_currency(ticket) -> str:
 
 def ticket_hidden_for(ticket, viewer) -> bool:
     """Whether this viewer may not be served this group fare: a supplier only staff may see for now, a Testing supplier
-    (Super Admin and Admin only), a supplier the agency doesn't have or, for agencies and the website, a fare priced in a currency other than PKR (issue 377).
+    (Super Admin and Admin only), a supplier the agency doesn't have, a test listing while "Show test fares" is off or, for agencies and the website, a fare priced in a currency other than PKR (issue 377).
     `viewer` is a user or a role name; None is the strictest (agency machine integrations)."""
     from app.core.field_visibility import BACK_OFFICE_ROLES
 
     role = viewer if isinstance(viewer, str) or viewer is None else getattr(viewer, "role", None)
     if role not in BACK_OFFICE_ROLES and ticket.vendor in staff_only_vendors():
+        return True
+    if suppliers.test_listing_hidden(ticket.vendor, getattr(ticket, "airline", None), viewer):
         return True
     return not suppliers.visible_to(ticket.vendor, viewer) or not suppliers.currency_allowed(ticket_currency(ticket), role)
 

@@ -245,3 +245,16 @@ def test_migration_0063_adds_the_status_and_keeps_existing_rows_testing_where_ne
     command.downgrade(config, "0062_agency_website")
     assert "status" not in {c["name"] for c in sa.inspect(connection).get_columns("supplier_settings")}
     command.upgrade(config, "head")
+
+
+def test_show_test_fares_is_off_until_a_super_admin_turns_it_on_and_is_audited(admin):
+    client, connection = admin
+    assert client.get(f"{URL}/group-test-fares").json() == {"show": False}
+    assert client.put(f"{URL}/group-test-fares", json={"show": True}).json() == {"show": True}
+    assert client.get(f"{URL}/group-test-fares").json() == {"show": True}
+    assert asyncio.run(service.enabled(service.GROUP_TEST_FARES_SWITCH))
+    assert connection.scalar(text("SELECT action FROM finance_audit_log WHERE entity_id = 'group_test_fares'")) == "supplier_turned_on"
+    assert client.put(f"{URL}/group-test-fares", json={"show": False}).json() == {"show": False}
+    sign_in(connection, 2)
+    assert client.get(f"{URL}/group-test-fares").status_code == 403
+    assert client.put(f"{URL}/group-test-fares", json={"show": True}).status_code == 403

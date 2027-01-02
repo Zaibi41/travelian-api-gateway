@@ -14,12 +14,13 @@ from sqlalchemy import text
 from app.core.test_provider import TEST_PROVIDER
 from app.db import agencies
 from app.schemas.group_ticketing import GroupInventory, GroupLeg, GroupTicket
+from app.vendors.flights.travelian_test.fares import TRIP_MINOR
 
 NAME = TEST_PROVIDER
 SEATS = 6
 DAYS = 14
 ORIGIN, DESTINATION = "LHE", "DXB"
-PRICE_RS = "20"
+PRICE_RS = str(TRIP_MINOR // 100)  # the same price as a test flight
 FLIGHT = "TT200"
 AIRLINE = "Test Air"
 #: Bookings that still use a seat: held (not past its time), being paid, or ticketed.

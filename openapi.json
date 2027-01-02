@@ -16229,6 +16229,22 @@
         "title": "GroupSupplierBookingResult",
         "type": "object"
       },
+      "GroupTestFares": {
+        "additionalProperties": false,
+        "description": "Whether suppliers' test listings (\"TEST\" as the airline name) are shown to everyone. Super Admin only.",
+        "properties": {
+          "show": {
+            "description": "Off by default: only Super Admin and Admin see test listings.",
+            "title": "Show",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "show"
+        ],
+        "title": "GroupTestFares",
+        "type": "object"
+      },
       "GroupTicketNumber": {
         "properties": {
           "position": {
@@ -34056,6 +34072,11 @@
             "title": "Agencies",
             "type": "boolean"
           },
+          "price_minor": {
+            "description": "The price of a test trip per passenger, in paisa.",
+            "title": "Price Minor",
+            "type": "integer"
+          },
           "website": {
             "description": "The public website, for real customers. Off by default.",
             "title": "Website",
@@ -34065,7 +34086,8 @@
         "required": [
           "admin_panel",
           "agencies",
-          "website"
+          "website",
+          "price_minor"
         ],
         "title": "TestFlightSwitches",
         "type": "object"
@@ -50908,6 +50930,96 @@
           }
         ],
         "summary": "List Suppliers",
+        "tags": [
+          "admin integrations"
+        ]
+      }
+    },
+    "/v1/admin/suppliers/group-test-fares": {
+      "get": {
+        "description": "The \"Show test fares\" switch of the group suppliers.",
+        "operationId": "get_group_test_fares_v1_admin_suppliers_group_test_fares_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupTestFares"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Group Test Fares",
+        "tags": [
+          "admin integrations"
+        ]
+      },
+      "put": {
+        "description": "Show or hide suppliers' test listings for everyone but Super Admin and Admin. Super Admin only; audited.",
+        "operationId": "change_group_test_fares_v1_admin_suppliers_group_test_fares_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupTestFares"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupTestFares"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Super Admin only."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Not available."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Group Test Fares",
         "tags": [
           "admin integrations"
         ]
