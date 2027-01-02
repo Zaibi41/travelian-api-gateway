@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.test_provider import TEST_PROVIDER, not_test_sql
 from app.db import agencies
+from app.db.archive import not_archived
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,7 @@ _SELECT = text(
        LEFT JOIN users u ON u.id = b.created_by_user_id
        LEFT JOIN booking_customers c ON c.booking_id = b.id
        WHERE b.booking_status NOT IN ('hold_pending', 'hold_failed')"""
+    + " AND " + not_archived("b")
 )
 
 
@@ -154,7 +156,7 @@ def list_agency_dashboard_bookings(agency_id: str) -> list[BookingRow]:
 def agency_owns(reference: str, agency_id: str) -> bool:
     """The booking belongs to this agency (same rule as the agency lists: stamped with it, or made by one of its users)."""
     with agencies.application_engine().begin() as connection:
-        return connection.execute(text("SELECT 1 FROM bookings b WHERE b.reference = :ref" + _AGENCY_SCOPE), {"ref": reference, "agency_id": agency_id}).first() is not None
+        return connection.execute(text("SELECT 1 FROM bookings b WHERE b.reference = :ref AND " + not_archived("b") + _AGENCY_SCOPE), {"ref": reference, "agency_id": agency_id}).first() is not None
 
 
 def stamp_agency(reference: str, agency_id: str) -> None:

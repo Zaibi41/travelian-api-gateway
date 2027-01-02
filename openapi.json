@@ -3843,6 +3843,68 @@
         "title": "ApplyCreditRequest",
         "type": "object"
       },
+      "ArchivedList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ArchivedRecord"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ArchivedList",
+        "type": "object"
+      },
+      "ArchivedRecord": {
+        "properties": {
+          "agency_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Name"
+          },
+          "archived_at": {
+            "format": "date-time",
+            "title": "Archived At",
+            "type": "string"
+          },
+          "archived_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "archived_at"
+        ],
+        "title": "ArchivedRecord",
+        "type": "object"
+      },
       "AssignBooking": {
         "properties": {
           "user_id": {
@@ -39384,6 +39446,190 @@
         "summary": "End Announcement",
         "tags": [
           "admin announcements"
+        ]
+      }
+    },
+    "/v1/admin/archive/{kind}": {
+      "get": {
+        "operationId": "archived_v1_admin_archive__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "booking",
+                "quotation",
+                "customer"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchivedList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Archived",
+        "tags": [
+          "archive"
+        ]
+      }
+    },
+    "/v1/admin/archive/{kind}/{record_id}": {
+      "post": {
+        "operationId": "archive_v1_admin_archive__kind___record_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "booking",
+                "quotation",
+                "customer"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The booking reference, or the quotation's or customer's id.",
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "description": "The booking reference, or the quotation's or customer's id.",
+              "maxLength": 64,
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Archive",
+        "tags": [
+          "archive"
+        ]
+      }
+    },
+    "/v1/admin/archive/{kind}/{record_id}/restore": {
+      "post": {
+        "operationId": "restore_v1_admin_archive__kind___record_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "booking",
+                "quotation",
+                "customer"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The booking reference, or the quotation's or customer's id.",
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "description": "The booking reference, or the quotation's or customer's id.",
+              "maxLength": 64,
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore",
+        "tags": [
+          "archive"
         ]
       }
     },
