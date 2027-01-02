@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import monotonic
@@ -122,7 +123,9 @@ async def current() -> dict[str, dict]:
 
 
 #: Switches that stay off until a Super Admin turns them on (no supplier_settings row = off).
-DEFAULT_OFF = frozenset({TEST_WEBSITE_SWITCH})
+#: "Show test fares" (Integrations, Group Tickets): off = a supplier's test listing is for Super Admin and Admin only.
+GROUP_TEST_FARES_SWITCH = "group_test_fares"
+DEFAULT_OFF = frozenset({TEST_WEBSITE_SWITCH, GROUP_TEST_FARES_SWITCH})
 
 
 def default_enabled(code: str) -> bool:
@@ -225,6 +228,17 @@ def test_surface_on(viewer) -> bool:
     the public website: off unless turned on."""
     surface = test_surface(viewer)
     return surface is not None and _settings.get(TEST_SWITCHES[surface], {}).get("enabled", default_enabled(TEST_SWITCHES[surface]))
+
+
+def is_test_listing(airline: str | None) -> bool:
+    """A supplier's own test entry: the word "test" in the airline name."""
+    return bool(airline and re.search(r"\btest\b", airline, re.IGNORECASE))
+
+
+def test_listing_hidden(code: str, airline: str | None, viewer) -> bool:
+    """Whether a group fare is a supplier's test entry this viewer may not see. Travelian Test has its own switches."""
+    return (code != TEST_PROVIDER and is_test_listing(airline) and not on_now(GROUP_TEST_FARES_SWITCH)
+            and _role_of(viewer) not in TESTING_ROLES)
 
 
 def test_any_on() -> bool:
